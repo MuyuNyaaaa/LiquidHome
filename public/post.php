@@ -6,8 +6,10 @@ $siteName = 'LiquidHome';
 try {
     $siteContent = lh_public_content();
     $siteName = (string) ($siteContent['site_name'] ?? 'LiquidHome');
-    foreach (lh_public_posts() as $candidate) {
-        if (($candidate['id'] ?? '') === ($_GET['id'] ?? '')) { $post = $candidate; break; }
+    if (!empty($siteContent['posts_enabled'])) {
+        foreach (lh_public_posts() as $candidate) {
+            if (($candidate['id'] ?? '') === ($_GET['id'] ?? '')) { $post = $candidate; break; }
+        }
     }
 } catch (Throwable $error) {}
 if (!$post) http_response_code(404);

@@ -57,6 +57,7 @@ final class LiquidSmtpClient
         if ($this->host === '' || $this->port < 1 || $this->port > 65535) {
             throw new RuntimeException('SMTP 服务器地址或端口配置无效。');
         }
+        lh_assert_safe_host($this->host, true);
         $scheme = $this->encryption === 'ssl' ? 'ssl://' : 'tcp://';
         $ctx = stream_context_create([
             'ssl' => [

@@ -1,0 +1,14 @@
+.git
+.github
+storage
+public/uploads/*
+!public/uploads/.gitkeep
+dist-demo
+db-data
+uploads
+.env
+.env.*
+scripts
+*.log
+*.tmp
+*.bak

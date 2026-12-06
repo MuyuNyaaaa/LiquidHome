@@ -86,7 +86,34 @@ function lh_ip_in_cidr(string $ip, string $cidr): bool
 }
 
 /**
- * 获取客户端真实 IP：默认仅信任 REMOTE_ADDR，仅当命中 TRUSTED_PROXIES 时才采信转发头
+ * 从 IPv4-mapped IPv6（::ffff:0:0/96）中提取标准 IPv4 地址
+ */
+function lh_extract_mapped_ipv4(string $ip): ?string
+{
+    $bin = @inet_pton($ip);
+    if ($bin === false || strlen($bin) !== 16) {
+        return null;
+    }
+    if (substr($bin, 0, 12) === str_repeat("\x00", 10) . "\xff\xff") {
+        $v4 = @inet_ntop(substr($bin, 12, 4));
+        return is_string($v4) ? $v4 : null;
+    }
+    return null;
+}
+
+function lh_is_trusted_proxy(string $ip, array $trustedList): bool
+{
+    foreach ($trustedList as $cidr) {
+        if (lh_ip_in_cidr($ip, $cidr)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * 获取客户端真实 IP：默认仅信任 REMOTE_ADDR；
+ * 仅当 REMOTE_ADDR 命中 TRUSTED_PROXIES 时，才从右向左剥离代理 IP 取真实客户端 IP
  */
 function lh_client_ip(): string
 {
@@ -97,30 +124,45 @@ function lh_client_ip(): string
     }
 
     $trustedList = array_filter(array_map('trim', explode(',', $trustedRaw)));
-    $isTrusted = false;
-    foreach ($trustedList as $cidr) {
-        if (lh_ip_in_cidr($remote, $cidr)) {
-            $isTrusted = true;
-            break;
-        }
-    }
-    if (!$isTrusted) {
+    if (!lh_is_trusted_proxy($remote, $trustedList)) {
         return filter_var($remote, FILTER_VALIDATE_IP) ? $remote : '0.0.0.0';
     }
 
-    foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR'] as $header) {
-        $val = trim((string) ($_SERVER[$header] ?? ''));
-        if ($val === '') {
-            continue;
-        }
-        foreach (explode(',', $val) as $candidate) {
-            $ip = trim($candidate);
-            if (filter_var($ip, FILTER_VALIDATE_IP)) {
+    $xff = trim((string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+    if ($xff !== '') {
+        $parts = array_reverse(array_map('trim', explode(',', $xff)));
+        foreach ($parts as $ip) {
+            if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+                continue;
+            }
+            if (!lh_is_trusted_proxy($ip, $trustedList)) {
                 return $ip;
             }
         }
     }
+
+    foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_REAL_IP'] as $header) {
+        $ip = trim((string) ($_SERVER[$header] ?? ''));
+        if ($ip !== '' && filter_var($ip, FILTER_VALIDATE_IP)) {
+            return $ip;
+        }
+    }
     return filter_var($remote, FILTER_VALIDATE_IP) ? $remote : '0.0.0.0';
+}
+
+/**
+ * 持久化限流辅助：只读检查是否已超限（不增加计数）
+ */
+function lh_rate_is_blocked(string $action, int $limit, ?string $subject = null): bool
+{
+    $actor = $subject ?? lh_client_ip();
+    $key = hash_hmac('sha256', $action . '|' . $actor, lh_secret());
+    $limits = lh_read('limits');
+    $entry = $limits[$key] ?? null;
+    if (!is_array($entry) || (int) ($entry['until'] ?? 0) < time()) {
+        return false;
+    }
+    return (int) ($entry['count'] ?? 0) >= $limit;
 }
 
 /**
@@ -360,31 +402,21 @@ function lh_validate_image_upload(?array $file, int $maxBytes = 10485760, int $m
 }
 
 /**
- * 远程服务端点 SSRF 防护
- * 始终阻断云元数据网段（169.254.0.0/16, fd00:ec2::254）与非 HTTP(S) 协议
+ * 校验主机名并解析验证全部 IP（阻止云元数据/链路本地/非标准数字 IP/DNS 解析失败）
+ * 返回解析得到的合法 IP 列表
  */
-function lh_assert_safe_remote_endpoint(string $url): string
+function lh_assert_safe_host(string $bareHost, bool $allowPrivate = true): array
 {
-    $url = rtrim(trim($url), '/');
-    $parts = @parse_url($url);
-    if (
-        !$parts ||
-        !in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true) ||
-        empty($parts['host']) ||
-        isset($parts['user']) ||
-        isset($parts['pass']) ||
-        isset($parts['query']) ||
-        isset($parts['fragment'])
-    ) {
-        throw new InvalidArgumentException('服务地址必须是干净的 HTTP/HTTPS URL，不能包含认证信息或查询参数。');
+    $bareHost = strtolower(trim(trim($bareHost), '[]'));
+    if ($bareHost === '' || preg_match('/[\s\x00-\x1F]/', $bareHost)) {
+        throw new InvalidArgumentException('目标主机地址格式无效。');
     }
 
-    $host = strtolower((string) $parts['host']);
-    if (!preg_match('~^[a-z0-9.\-:\[\]]+$~D', $host) || !preg_match('~^(/[a-zA-Z0-9_\-]+)*$~D', (string) ($parts['path'] ?? ''))) {
-        throw new InvalidArgumentException('服务地址格式不正确。');
+    // 拦截十进制整数 IP（如 2852039166）、十六进制 IP（0xa9fea9fe）及八进制伪装（0251.0376...）
+    if (preg_match('/^(?:0x[0-9a-f]+|\d+)$/i', $bareHost) || preg_match('/^0[0-7]+\./', $bareHost)) {
+        throw new InvalidArgumentException('禁止使用非标准数字格式的 IP 地址。');
     }
 
-    $bareHost = trim($host, '[]');
     $ips = [];
     if (filter_var($bareHost, FILTER_VALIDATE_IP)) {
         $ips[] = $bareHost;
@@ -400,16 +432,79 @@ function lh_assert_safe_remote_endpoint(string $url): string
                 }
             }
         }
+        if (!$ips) {
+            $v4 = @gethostbynamel($bareHost);
+            if (is_array($v4)) {
+                $ips = array_merge($ips, $v4);
+            }
+        }
     }
 
-    $allowPrivate = strtolower((string) (getenv('ALLOW_PRIVATE_NETEASE_ENDPOINT') ?: 'true')) === 'true';
+    if (!$ips) {
+        throw new InvalidArgumentException('无法解析目标主机地址，连接已拒绝。');
+    }
+
     foreach ($ips as $ip) {
-        // 永远封死链路本地 / 云元数据地址
-        if (lh_ip_in_cidr($ip, '169.254.0.0/16') || lh_ip_in_cidr($ip, 'fe80::/10') || strcasecmp($ip, 'fd00:ec2::254') === 0) {
-            throw new InvalidArgumentException('出于安全限制，禁止连接元数据或链路本地地址。');
+        $checkIps = [$ip];
+        $mappedV4 = lh_extract_mapped_ipv4($ip);
+        if ($mappedV4 !== null) {
+            $checkIps[] = $mappedV4;
         }
-        if (!$allowPrivate && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-            throw new InvalidArgumentException('当前环境未允许连接内网或回环服务地址。');
+        foreach ($checkIps as $cip) {
+            if (
+                lh_ip_in_cidr($cip, '169.254.0.0/16') ||
+                lh_ip_in_cidr($cip, 'fe80::/10') ||
+                lh_ip_in_cidr($cip, '0.0.0.0/8') ||
+                strcasecmp($cip, 'fd00:ec2::254') === 0
+            ) {
+                throw new InvalidArgumentException('出于安全限制，禁止连接元数据或链路本地地址。');
+            }
+            if (!$allowPrivate && filter_var($cip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                throw new InvalidArgumentException('当前环境未允许连接内网或回环服务地址。');
+            }
+        }
+    }
+
+    return $ips;
+}
+
+/**
+ * 远程服务端点 SSRF 防护（fail-closed）
+ * - 默认禁止私网/回环，仅当 ALLOW_PRIVATE_NETEASE_ENDPOINT=true 时允许
+ * - 永远封死云元数据、IPv4-mapped IPv6 绕过与非标准数字 IP
+ * - 公网目标强制使用 HTTPS，防止 Cookie 明文传输
+ */
+function lh_assert_safe_remote_endpoint(string $url, bool $requireHttpsOnPublic = true): string
+{
+    $url = rtrim(trim($url), '/');
+    $parts = @parse_url($url);
+    $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+    if (
+        !$parts ||
+        !in_array($scheme, ['http', 'https'], true) ||
+        empty($parts['host']) ||
+        isset($parts['user']) ||
+        isset($parts['pass']) ||
+        isset($parts['query']) ||
+        isset($parts['fragment'])
+    ) {
+        throw new InvalidArgumentException('服务地址必须是干净的 HTTP/HTTPS URL，不能包含认证信息或查询参数。');
+    }
+
+    $host = strtolower((string) $parts['host']);
+    if (!preg_match('~^[a-z0-9.\-:\[\]]+$~D', $host) || !preg_match('~^(/[a-zA-Z0-9_\-]+)*$~D', (string) ($parts['path'] ?? ''))) {
+        throw new InvalidArgumentException('服务地址格式不正确。');
+    }
+
+    $allowPrivate = strtolower((string) (getenv('ALLOW_PRIVATE_NETEASE_ENDPOINT') ?: 'false')) === 'true';
+    $ips = lh_assert_safe_host($host, $allowPrivate);
+
+    if ($requireHttpsOnPublic && $scheme !== 'https') {
+        foreach ($ips as $ip) {
+            $cip = lh_extract_mapped_ipv4($ip) ?? $ip;
+            if (filter_var($cip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false) {
+                throw new InvalidArgumentException('公网音乐接口服务必须使用 HTTPS 协议以保护账号凭据。');
+            }
         }
     }
 

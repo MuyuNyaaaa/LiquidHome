@@ -15,8 +15,12 @@ try {
     if ($action === 'music') {
         lh_json_response(['success' => true, 'data' => lh_music_tracks()]);
     }
-    $posts = lh_public_posts();
+    $postsEnabled = !empty(lh_public_content()['posts_enabled']);
+    $posts = $postsEnabled ? lh_public_posts() : [];
     if ($action === 'post') {
+        if (!$postsEnabled) {
+            lh_json_response(['success' => false, 'message' => '帖子栏目暂未开启。'], 404);
+        }
         $targetId = (string) ($_GET['id'] ?? '');
         foreach ($posts as $post) {
             if (($post['id'] ?? '') === $targetId) {
@@ -26,6 +30,9 @@ try {
         lh_json_response(['success' => false, 'message' => '帖子不存在或尚未公开。'], 404);
     }
     if ($action === 'posts') {
+        if (!$postsEnabled) {
+            lh_json_response(['success' => false, 'message' => '帖子栏目暂未开启。'], 403);
+        }
         lh_json_response(['success' => true, 'data' => $posts]);
     }
     if ($action !== 'index') {

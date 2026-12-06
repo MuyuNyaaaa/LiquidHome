@@ -9,7 +9,9 @@ function lh_wall_visitor(): string
     if (!preg_match('/^[a-f0-9]{64}$/', $cookie)) {
         $cookie = bin2hex(random_bytes(32));
         $base = str_replace('\\', '/', dirname(dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/admin/community.php'))));
-        $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https'
+            || (int) ($_SERVER['SERVER_PORT'] ?? 80) === 443;
         setcookie('site_wall_visitor', $cookie, [
             'expires'  => time() + 31536000,
             'path'     => rtrim($base, '/') . '/',

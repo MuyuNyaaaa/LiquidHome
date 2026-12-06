@@ -237,6 +237,51 @@ function lh_restore_backup_array(array $bundle): void
             continue;
         }
         $payload = $bundle['data'][$kind];
-        lh_update($kind, static fn(): array => $payload, true, '恢复整站备份前自动快照');
+
+        // 恢复数据时重新执行 XSS 净化与 URL 白名单校验，防止通过篡改备份重算校验和绕过过滤
+        if ($kind === 'posts') {
+            $cleanPosts = [];
+            foreach ($payload as $post) {
+                if (!is_array($post)) {
+                    continue;
+                }
+                $post['title'] = lh_limit_str(trim((string) ($post['title'] ?? '')), 150);
+                $post['subtitle'] = lh_limit_str(trim((string) ($post['subtitle'] ?? '')), 250);
+                $post['content'] = lh_sanitize_html((string) ($post['content'] ?? ''));
+                $cov = trim((string) ($post['cover'] ?? ''));
+                $post['cover'] = $cov === '' ? '' : lh_safe_url($cov, true);
+                $cleanPosts[] = $post;
+            }
+            $payload = $cleanPosts;
+        } elseif ($kind === 'content') {
+            foreach (['avatar', 'bg_image'] as $imgKey) {
+                if (!empty($payload[$imgKey]) && is_string($payload[$imgKey])) {
+                    $payload[$imgKey] = lh_safe_url($payload[$imgKey], true);
+                }
+            }
+            if (!empty($payload['icp_url']) && is_string($payload['icp_url'])) {
+                $payload['icp_url'] = lh_safe_url($payload['icp_url'], false);
+            }
+            if (isset($payload['announcement']['link']) && is_string($payload['announcement']['link'])) {
+                $payload['announcement']['link'] = lh_safe_url($payload['announcement']['link'], false);
+            }
+            if (isset($payload['projects']) && is_array($payload['projects'])) {
+                $cleanProj = [];
+                foreach ($payload['projects'] as $p) {
+                    if (!is_array($p)) {
+                        continue;
+                    }
+                    $lnk = lh_safe_url((string) ($p['link'] ?? ''), false);
+                    if ($lnk === '') {
+                        continue;
+                    }
+                    $p['link'] = $lnk;
+                    $cleanProj[] = $p;
+                }
+                $payload['projects'] = $cleanProj;
+            }
+        }
+
+        lh_update($kind, static fn(): array => $payload, true, '恢复内容备份前自动快照');
     }
 }

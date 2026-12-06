@@ -388,7 +388,11 @@
             if (button) { button.setAttribute('data-contact-copy', value); button.disabled = !value; }
             if (text && text.tagName === 'A') {
                 if (type === 'email' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) text.href = 'mailto:' + value;
-                else if (type === 'github' && /^[a-zA-Z0-9-]+$/.test(value)) text.href = 'https://github.com/' + value;
+                else if (type === 'github') {
+                    var ghHandle = value.trim().replace(/^https?:\/\/(?:www\.)?github\.com\//i, '').replace(/^@/, '').replace(/\/+$/, '');
+                    if (/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/.test(ghHandle)) text.href = 'https://github.com/' + ghHandle;
+                    else text.removeAttribute('href');
+                }
                 else text.removeAttribute('href');
             }
         });

@@ -395,7 +395,7 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
             <section class="lh-section" data-pane="security" hidden>
                 <div class="lh-tabs" data-subtabs="security">
                     <button type="button" class="lh-tab is-active" data-subtab="sec-history">内容版本快照</button>
-                    <button type="button" class="lh-tab" data-subtab="sec-backup">整站数据备份与恢复</button>
+                    <button type="button" class="lh-tab" data-subtab="sec-backup">内容数据备份与恢复</button>
                     <button type="button" class="lh-tab" data-subtab="sec-logs">操作审计日志</button>
                     <button type="button" class="lh-tab" data-subtab="sec-pass">修改管理员密码</button>
                 </div>
@@ -410,7 +410,7 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
 
                 <div class="lh-card" data-subpane="sec-backup" hidden>
                     <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;">
-                        <div><h2 class="lh-card-title" style="margin:0;">整站 JSON 备份与恢复</h2><p class="lh-card-desc" style="margin:4px 0 0;">含 SHA-256 校验和验证，恢复前会自动为当前数据建立快照。</p></div>
+                        <div><h2 class="lh-card-title" style="margin:0;">内容 JSON 备份与恢复（不含媒体文件）</h2><p class="lh-card-desc" style="margin:4px 0 0;">含 SHA-256 校验和验证，恢复前会自动为当前数据建立快照。</p></div>
                         <div class="lh-row">
                             <input type="file" id="restoreFileInput" accept=".json,application/json" hidden>
                             <button type="button" class="lh-btn" id="uploadRestoreBtn">上传备份 JSON 恢复</button>

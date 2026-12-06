@@ -30,15 +30,63 @@ $checks = [
     ['label' => 'public/uploads/ 上传目录', 'ok' => $uploadsOk, 'req' => '需可写权限'],
 ];
 
+$remoteAddr = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+$isLocalLoopback = in_array($remoteAddr, ['127.0.0.1', '::1'], true)
+    && empty($_SERVER['HTTP_X_FORWARDED_FOR'])
+    && empty($_SERVER['HTTP_X_REAL_IP']);
+
+function lh_install_token_expected(): string
+{
+    $envToken = trim((string) (getenv('INSTALL_TOKEN') ?: ''));
+    if ($envToken !== '') {
+        return $envToken;
+    }
+    lh_protect_storage_dir();
+    $tokenPath = LH_STORAGE_DIR . '/.install_token';
+    if (is_file($tokenPath)) {
+        $existing = trim((string) @file_get_contents($tokenPath));
+        if ($existing !== '') {
+            return $existing;
+        }
+    }
+    $generated = bin2hex(random_bytes(16));
+    if (@file_put_contents($tokenPath, $generated, LOCK_EX) === false) {
+        throw new RuntimeException('无法生成安装口令文件，请检查 storage/ 目录权限。');
+    }
+    @chmod($tokenPath, 0600);
+    return $generated;
+}
+
+function lh_verify_install_gate(string $providedToken, bool $isLoopback): void
+{
+    if ($isLoopback && trim((string) (getenv('INSTALL_TOKEN') ?: '')) === '') {
+        return;
+    }
+    $expected = lh_install_token_expected();
+    if ($providedToken === '' || !hash_equals($expected, trim($providedToken))) {
+        throw new InvalidArgumentException('安装口令不正确，请在服务器 storage/.install_token（或 .env 的 INSTALL_TOKEN）中查看。');
+    }
+}
+
+if (!$isLocalLoopback || trim((string) (getenv('INSTALL_TOKEN') ?: '')) !== '') {
+    try {
+        lh_install_token_expected();
+    } catch (Throwable $e) {
+        $errorMsg = $e->getMessage();
+    }
+}
+
 // 处理 AJAX 数据库连通性测试
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_GET['action'] ?? '') === 'test_db') {
     try {
         lh_origin_check();
+        lh_rate_limit('install_test_db', 15, 60);
         $body = lh_read_json_body(16384);
         $token = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? $body['csrf_token'] ?? '');
         if (!lh_verify_csrf($token)) {
             lh_json_response(['success' => false, 'message' => '安全令牌无效，请刷新页面。'], 403);
         }
+        lh_verify_install_gate((string) ($body['install_token'] ?? ''), $isLocalLoopback);
         $driver = in_array($body['storage_driver'] ?? '', ['mysql', 'sqlite', 'file'], true)
             ? (string) $body['storage_driver']
             : 'mysql';
@@ -72,10 +120,22 @@ $form = [
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $wroteDbCfg = false;
+    $mutex = null;
     try {
         lh_origin_check();
         if (!lh_verify_csrf((string) ($_POST['csrf_token'] ?? ''))) {
             throw new InvalidArgumentException('页面安全令牌无效，请刷新后重试。');
+        }
+        lh_verify_install_gate((string) ($_POST['install_token'] ?? ''), $isLocalLoopback);
+
+        lh_protect_storage_dir();
+        $mutex = @fopen(LH_STORAGE_DIR . '/.install.mutex', 'c');
+        if (!$mutex || !@flock($mutex, LOCK_EX)) {
+            throw new RuntimeException('安装正在进行中或存储目录不可写。');
+        }
+        if (lh_is_installed()) {
+            header('Location: index.php');
+            exit;
         }
 
         $driver = in_array($form['storage_driver'], ['mysql', 'sqlite', 'file'], true) ? $form['storage_driver'] : 'file';
@@ -134,11 +194,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             return $c;
         });
 
-        lh_update('admin', static function () use ($username, $password, $siteName): array {
+        $sessionVer = bin2hex(random_bytes(16));
+        lh_update('admin', static function () use ($username, $password, $siteName, $sessionVer): array {
             return [
-                'username'      => $username,
-                'password_hash' => password_hash($password, PASSWORD_DEFAULT),
-                'smtp'          => [
+                'username'        => $username,
+                'password_hash'   => password_hash($password, PASSWORD_DEFAULT),
+                'session_version' => $sessionVer,
+                'smtp'            => [
                     'enabled'    => false,
                     'host'       => '',
                     'port'       => 465,
@@ -148,18 +210,24 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     'from_name'  => $siteName ?: 'LiquidHome',
                     'from_email' => '',
                 ],
-                'installed_at'  => gmdate('c'),
+                'installed_at'    => gmdate('c'),
             ];
         });
 
-        // 初始化应用密钥与安装锁
+        // 初始化应用密钥与安装锁（写入失败则中止安装）
         lh_secret();
-        @file_put_contents(lh_install_lock_path(), gmdate('c') . "\n", LOCK_EX);
+        if (@file_put_contents(lh_install_lock_path(), gmdate('c') . "\n", LOCK_EX) === false) {
+            throw new RuntimeException('无法写入安装锁文件 storage/install.lock，请检查存储目录权限。');
+        }
         @chmod(lh_install_lock_path(), 0600);
+        if (is_file(LH_STORAGE_DIR . '/.install_token')) {
+            @unlink(LH_STORAGE_DIR . '/.install_token');
+        }
 
         session_regenerate_id(true);
         $_SESSION['lh_admin_logged_in'] = true;
         $_SESSION['lh_admin_user'] = $username;
+        $_SESSION['lh_session_ver'] = $sessionVer;
         $_SESSION['lh_csrf_token'] = bin2hex(random_bytes(32));
         lh_append_log('install', '完成系统初始化安装（存储模式：' . $driver . '）', 'success', $username);
 
@@ -170,6 +238,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             @unlink(lh_db_config_path());
         }
         $errorMsg = $e->getMessage();
+    } finally {
+        if (is_resource($mutex)) {
+            @flock($mutex, LOCK_UN);
+            @fclose($mutex);
+        }
     }
 }
 ?>
@@ -215,6 +288,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
             <form method="post" autocomplete="off" id="installForm">
                 <input type="hidden" name="csrf_token" value="<?= lh_escape($csrf) ?>">
+
+                <?php if (!$isLocalLoopback || trim((string) (getenv('INSTALL_TOKEN') ?: '')) !== ''): ?>
+                <div class="lh-field">
+                    <label for="installToken">一次性安装口令（请查看服务器 <code>storage/.install_token</code> 或环境变量 <code>INSTALL_TOKEN</code>）</label>
+                    <input class="lh-input" id="installToken" name="install_token" type="password" autocomplete="off" required placeholder="输入安装口令以防止公网抢先初始化">
+                </div>
+                <?php endif; ?>
 
                 <div class="lh-field">
                     <label for="storageDriver">数据存储方式</label>
@@ -314,6 +394,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     credentials: 'same-origin',
                     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
                     body: JSON.stringify({
+                        install_token: (document.getElementById('installToken') || {}).value || '',
                         storage_driver: driver.value,
                         db_host: document.getElementById('dbHost').value,
                         db_port: document.getElementById('dbPort').value,

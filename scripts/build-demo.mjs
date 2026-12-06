@@ -89,7 +89,11 @@ function buildStaticAdminPages() {
         .replace(/<\?=\s*lh_escape\(\$siteName\)\s*\?>/g, 'LiquidHome')
         .replace(/<\?=\s*lh_escape\(\$avatarSrc\)\s*\?>/g, '../assets/avatar-default.svg')
         .replace(/<\?=\s*lh_escape\(\$adminUser\)\s*\?>/g, 'demo_admin')
-        .replace(/<\?=\s*lh_escape\(LH_APP_VERSION\)\s*\?>/g, '1.0.0-demo')
+        .replace(/<\?=\s*lh_escape\(LH_APP_VERSION\)\s*\?>/g, '1.1.0-demo')
+        .replace(
+            /<form method="post" action="logout\.php"[\s\S]*?<\/form>/i,
+            '<a class="lh-btn lh-btn-sm lh-btn-danger" style="width:100%;" href="../index.html">退出演示</a>'
+        )
         .replace(
             '<div class="lh-topbar-actions">',
             '<div class="lh-topbar-actions"><span class="lh-badge lh-badge-accent">沙盒演示模式 · 改动仅存在当前浏览器</span><button type="button" class="lh-btn lh-btn-sm" id="lhDemoResetBtn">重置演示数据</button>'
@@ -459,6 +463,7 @@ function buildDemoMockJs() {
             return jsonRes({ success: true, message: '演示快照操作已完成' });
         }
         if (ep === 'save-background.php') return jsonRes({ success: true, message: '演示环境背景已模拟保存', data: { bg_mode: 'default', bg_image: '' } });
+        if (ep === 'private-media.php') return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#2d213c"/><text x="60" y="45" fill="#efbdff" font-size="12" text-anchor="middle">Demo Image</text></svg>', { status: 200, headers: { 'Content-Type': 'image/svg+xml' } });
         if (ep === 'logout.php') return jsonRes({ success: true, message: '已退出演示后台' });
 
         if (ep === 'api.php') {

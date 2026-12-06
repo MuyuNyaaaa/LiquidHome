@@ -295,17 +295,32 @@ function lh_version(string $id): array
     return $value;
 }
 
+function lh_private_uploads_dir(string $subDir = 'msg_images'): string
+{
+    $subDir = trim(preg_replace('/[^a-zA-Z0-9_-]/', '', $subDir) ?: 'msg_images');
+    lh_protect_storage_dir();
+    $dir = LH_STORAGE_DIR . '/private_uploads/' . $subDir;
+    lh_ensure_dir($dir, 0750);
+    return $dir;
+}
+
+function lh_delete_private_upload(string $filename, string $subDir = 'msg_images'): void
+{
+    $name = basename(trim($filename));
+    if ($name === '' || !preg_match('/^[a-zA-Z0-9_-]+\.(?:jpe?g|png|gif|webp)$/i', $name)) {
+        return;
+    }
+    $path = lh_private_uploads_dir($subDir) . '/' . $name;
+    if (is_file($path)) {
+        @unlink($path);
+    }
+}
+
 function lh_is_installed(): bool
 {
-    if (is_file(lh_install_lock_path())) {
-        try {
-            $admin = lh_read('admin');
-            if (!empty($admin['username']) && !empty($admin['password_hash'])) {
-                return true;
-            }
-        } catch (Throwable $e) {
-            return false;
-        }
+    // 只要安装锁或数据库配置存在，即锁定安装入口，防止数据库短暂故障时被误判为未安装
+    if (is_file(lh_install_lock_path()) || is_file(lh_db_config_path())) {
+        return true;
     }
     if (lh_storage_driver() === 'file') {
         $path = lh_storage_path('admin');

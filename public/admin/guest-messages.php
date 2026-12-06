@@ -16,6 +16,7 @@ try {
         if ($method !== 'POST') {
             lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
         }
+        lh_origin_check();
         lh_rate_limit('guest_message', 5, 60);
         $body = lh_read_json_body(16384);
         $message = trim((string) ($body['message'] ?? ''));

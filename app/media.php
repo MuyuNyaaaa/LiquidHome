@@ -93,6 +93,82 @@ function lh_delete_local_upload(string $relPath, string $subDir): void
 }
 
 /**
+ * 通过 GD 重绘去除图片中的 EXIF/GPS/拍摄设备等敏感元数据，并自动修正旋转方向
+ */
+function lh_reencode_strip_exif(string $path, string $mime): void
+{
+    if ($mime === 'image/gif' || !function_exists('imagecreatetruecolor')) {
+        return;
+    }
+    $info = @getimagesize($path);
+    if (!$info || ($info[0] * $info[1]) > 25000000) {
+        return;
+    }
+    $readers = [
+        'image/jpeg' => 'imagecreatefromjpeg',
+        'image/png'  => 'imagecreatefrompng',
+        'image/webp' => 'imagecreatefromwebp',
+    ];
+    $reader = $readers[$mime] ?? '';
+    if ($reader === '' || !function_exists($reader)) {
+        return;
+    }
+    $src = @$reader($path);
+    if (!$src) {
+        return;
+    }
+    try {
+        if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
+            $exif = @exif_read_data($path);
+            $orientation = (int) ($exif['Orientation'] ?? 1);
+            if (in_array($orientation, [2, 4, 5, 7], true)) {
+                imageflip($src, IMG_FLIP_HORIZONTAL);
+            }
+            $rotation = [3 => 180, 4 => 180, 5 => -90, 6 => -90, 7 => 90, 8 => 90][$orientation] ?? 0;
+            if ($rotation !== 0) {
+                $rotated = imagerotate($src, $rotation, 0);
+                if ($rotated) {
+                    imagedestroy($src);
+                    $src = $rotated;
+                }
+            }
+        }
+        $w = imagesx($src);
+        $h = imagesy($src);
+        $dst = imagecreatetruecolor($w, $h);
+        if (!$dst) {
+            return;
+        }
+        try {
+            imagealphablending($dst, false);
+            imagesavealpha($dst, true);
+            $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
+            imagefill($dst, 0, 0, $transparent);
+            imagecopy($dst, $src, 0, 0, 0, 0, $w, $h);
+            $tmp = $path . '.clean.tmp';
+            $ok = false;
+            if ($mime === 'image/jpeg') {
+                $ok = @imagejpeg($dst, $tmp, 90);
+            } elseif ($mime === 'image/png') {
+                $ok = @imagepng($dst, $tmp, 6);
+            } elseif ($mime === 'image/webp' && function_exists('imagewebp')) {
+                $ok = @imagewebp($dst, $tmp, 88);
+            }
+            if ($ok && is_file($tmp) && filesize($tmp) > 0) {
+                @rename($tmp, $path);
+                @chmod($path, 0644);
+            } elseif (is_file($tmp)) {
+                @unlink($tmp);
+            }
+        } finally {
+            imagedestroy($dst);
+        }
+    } finally {
+        imagedestroy($src);
+    }
+}
+
+/**
  * 保存单张图片到 public/uploads/<subdir>/
  */
 function lh_save_single_upload(array $file, string $subDir, string $prefix, int $maxBytes = 10485760): string
@@ -106,6 +182,7 @@ function lh_save_single_upload(array $file, string $subDir, string $prefix, int 
     if (!@move_uploaded_file($validated['tmp_name'], $dest)) {
         throw new RuntimeException('无法保存上传的图片，请检查 public/uploads 目录写入权限。');
     }
+    lh_reencode_strip_exif($dest, $validated['mime']);
     @chmod($dest, 0644);
     return 'uploads/' . trim($subDir, '/') . '/' . $filename;
 }
@@ -146,11 +223,13 @@ function lh_upload_photo_wall_batch(array $files, ?array $previews = null, ?arra
             $warnings[] = lh_limit_str((string) $origName, 60) . '：文件保存失败';
             continue;
         }
+        lh_reencode_strip_exif($dest, $validated['mime']);
         @chmod($dest, 0644);
 
+        // 剥离元数据后默认图注留空，避免泄露原文件名
         $photo = [
             'url'     => 'uploads/photo_wall/' . $filename,
-            'caption' => lh_limit_str(pathinfo((string) $origName, PATHINFO_FILENAME), 200),
+            'caption' => '',
         ];
 
         // 缩略图

@@ -37,6 +37,11 @@
 .post-reader-content table { display: block; max-width: 100%; overflow: auto; }
 .post-reader-content pre { max-width: 100%; overflow: auto; }
 .post-reader-content a { color: #efbdff; }
+.post-reader-pager { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 24px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.12); }
+.post-reader-pager button { min-height: 36px; padding: 6px 14px; border: 1px solid rgba(255,255,255,.22); border-radius: 12px; background: rgba(255,255,255,.06); color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+.post-reader-pager button:hover:not(:disabled) { background: rgba(239,189,255,.14); border-color: rgba(239,189,255,.45); }
+.post-reader-pager button:disabled { opacity: .45; cursor: not-allowed; }
+.post-reader-page-info { font-size: 13px; color: rgba(255,255,255,.78); }
 .standalone-post { padding: 28px; margin-bottom: 80px; }
 .standalone-post h1 { font-size: clamp(24px,4vw,36px); margin-bottom: 12px; }
 .standalone-post-meta { color: rgba(255,255,255,.62); font-size: 13px; margin-bottom: 22px; }

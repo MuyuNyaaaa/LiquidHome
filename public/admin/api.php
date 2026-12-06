@@ -39,23 +39,24 @@ try {
         if ($method !== 'POST') {
             lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
         }
+        lh_origin_check();
         lh_rate_limit('save_message', 6, 120);
         $body = lh_read_json_body(3 * 1024 * 1024);
         if (!empty($body['website'])) {
             lh_json_response(['success' => false, 'message' => '提交未通过验证。'], 422);
         }
         $name = lh_limit_str(trim((string) ($body['name'] ?? '')), 50);
-        $contact = lh_limit_str(trim((string) ($body['email'] ?? $body['contact'] ?? '')), 120);
+        $contact = lh_limit_str(trim((string) ($body['email'] ?? $body['contact'] ?? '')), 254);
         $message = trim((string) ($body['message'] ?? ''));
         if ($message === '' || lh_strlen($message) > 2000) {
             lh_json_response(['success' => false, 'message' => '请输入 1–2000 字留言内容。'], 422);
         }
 
-        $imagePath = '';
+        $imageName = '';
         if (!empty($body['image']) && is_string($body['image'])) {
             $rawImg = trim($body['image']);
             if (preg_match('/^data:image\/(jpeg|png|gif|webp);base64,([a-zA-Z0-9+\/=]+)$/i', $rawImg, $m)) {
-                $bin = base64_decode($m[2], true);
+                $bin = base64_decode($m[1 + 1], true);
                 if ($bin === false || strlen($bin) > 2 * 1024 * 1024) {
                     lh_json_response(['success' => false, 'message' => '附带图片不能超过 2MB。'], 422);
                 }
@@ -65,37 +66,53 @@ try {
                 if (!$info || !isset($extMap[$mime])) {
                     lh_json_response(['success' => false, 'message' => '附带图片格式无效，仅支持 JPG/PNG/GIF/WebP。'], 422);
                 }
-                $msgDir = LH_UPLOADS_DIR . '/msg_images';
-                lh_ensure_dir($msgDir, 0755);
+                $msgDir = lh_private_uploads_dir('msg_images');
+                $existingImgs = glob($msgDir . '/msg_*.*') ?: [];
+                if (count($existingImgs) >= 300) {
+                    lh_json_response(['success' => false, 'message' => '留言附图存储暂满，请联系站长清理后再上传图片。'], 429);
+                }
                 $filename = 'msg_' . bin2hex(random_bytes(8)) . '.' . $extMap[$mime];
                 $dest = $msgDir . '/' . $filename;
                 if (@file_put_contents($dest, $bin, LOCK_EX) === false) {
-                    lh_json_response(['success' => false, 'message' => '附带图片保存失败，请检查上传目录权限。'], 500);
+                    lh_json_response(['success' => false, 'message' => '附带图片保存失败，请检查存储目录权限。'], 500);
                 }
-                @chmod($dest, 0644);
-                $imagePath = 'uploads/msg_images/' . $filename;
-            } else {
-                $imagePath = lh_safe_url($rawImg, true);
+                lh_reencode_strip_exif($dest, $mime);
+                @chmod($dest, 0600);
+                $imageName = $filename;
             }
         }
 
         $entry = [
-            'id'         => 'msg_' . bin2hex(random_bytes(8)),
-            'name'       => $name !== '' ? $name : '匿名访客',
-            'contact'    => $contact,
-            'message'    => lh_limit_str($message, 2000),
-            'image'      => $imagePath,
-            'time'       => date('Y-m-d H:i:s'),
-            'read'       => false,
-            'reply'      => '',
-            'reply_time' => '',
+            'id'           => 'msg_' . bin2hex(random_bytes(8)),
+            'name'         => $name !== '' ? $name : '匿名访客',
+            'contact'      => $contact,
+            'message'      => lh_limit_str($message, 2000),
+            'image'        => $imageName,
+            'time'         => date('Y-m-d H:i:s'),
+            'read'         => false,
+            'reply'        => '',
+            'reply_time'   => '',
             'public_reply' => false,
         ];
 
-        lh_update('messages', static function (array $items) use ($entry): array {
+        $evictedImages = [];
+        lh_update('messages', static function (array $items) use ($entry, &$evictedImages): array {
             array_unshift($items, $entry);
-            return array_slice($items, 0, 1000);
+            if (count($items) > 1000) {
+                $evicted = array_slice($items, 1000);
+                foreach ($evicted as $old) {
+                    if (is_array($old) && !empty($old['image'])) {
+                        $evictedImages[] = (string) $old['image'];
+                    }
+                }
+                $items = array_slice($items, 0, 1000);
+            }
+            return $items;
         });
+        foreach ($evictedImages as $oldImg) {
+            lh_delete_private_upload($oldImg, 'msg_images');
+            lh_delete_local_upload($oldImg, 'msg_images');
+        }
         lh_json_response(['success' => true, 'message' => '消息已发送，感谢你的联系！']);
     }
 
@@ -110,10 +127,11 @@ try {
             if (!is_array($item) || empty($item['reply']) || empty($item['public_reply'])) {
                 continue;
             }
+            // 公开回复区仅展示站长回复，默认隐藏访客私信称呼与原文
             $replies[] = [
                 'id'              => (string) ($item['id'] ?? ''),
-                'name'            => lh_limit_str((string) ($item['name'] ?? '匿名访客'), 40),
-                'message_preview' => lh_limit_str((string) ($item['message'] ?? ''), 120),
+                'name'            => '站长精选回复',
+                'message_preview' => '',
                 'reply_preview'   => lh_limit_str((string) ($item['reply'] ?? ''), 300),
                 'reply_time'      => (string) ($item['reply_time'] ?? ''),
             ];
@@ -646,6 +664,7 @@ try {
                 return $next;
             });
             if ($oldImg !== '') {
+                lh_delete_private_upload($oldImg, 'msg_images');
                 lh_delete_local_upload($oldImg, 'msg_images');
             }
             lh_append_log('delete_message', '删除联系消息：' . $id);
@@ -751,6 +770,10 @@ try {
 
         case 'restore_backup': {
             if (!empty($_FILES['backup']['tmp_name']) && is_uploaded_file((string) $_FILES['backup']['tmp_name'])) {
+                $size = (int) ($_FILES['backup']['size'] ?? 0);
+                if ($size <= 0 || $size > 20 * 1024 * 1024) {
+                    lh_json_response(['success' => false, 'message' => '备份文件体积无效或超过 20MB 限制。'], 422);
+                }
                 $raw = @file_get_contents((string) $_FILES['backup']['tmp_name']);
                 $bundle = json_decode((string) $raw, true);
                 if (!is_array($bundle)) {
@@ -803,7 +826,18 @@ try {
                 $admin['vrc_ingest_secret'] = $secret;
                 return $admin;
             });
-            lh_append_log('save_vrc_secret', $secret === '' ? '清空了 VRChat Bridge 密钥' : '更新了 VRChat Bridge 密钥');
+            if ($secret === '') {
+                // 清空密钥时同步清除遗留 VRChat 状态缓存，防止暴露旧世界与在线详情
+                lh_update('vrc_status', static fn(): array => [
+                    'configured'  => false,
+                    'available'   => false,
+                    'updated_at'  => '',
+                    'ttl_seconds' => 20,
+                    'profile'     => null,
+                    'message'     => '',
+                ]);
+            }
+            lh_append_log('save_vrc_secret', $secret === '' ? '清空了 VRChat Bridge 密钥并清除状态缓存' : '更新了 VRChat Bridge 密钥');
             lh_json_response(['success' => true, 'message' => 'VRChat Bridge 密钥设置已保存。']);
         }
 

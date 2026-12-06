@@ -132,6 +132,9 @@ function lh_db_connect(array $cfg): PDO
         if ($host === '' || $dbname === '' || $user === '' || $port < 1 || $port > 65535) {
             throw new InvalidArgumentException('请完整填写 MySQL 主机、端口、数据库名和用户名。');
         }
+        if (!preg_match('/^[a-zA-Z0-9.\-:\[\]]+$/', $host) || !preg_match('/^[a-zA-Z0-9_\-$]+$/', $dbname)) {
+            throw new InvalidArgumentException('数据库主机或库名包含非法字符。');
+        }
         $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, $port, $dbname);
         return new PDO($dsn, $user, $pass, $options);
     }
@@ -241,8 +244,11 @@ function lh_db_test(array $cfg): array
         $pdo = lh_db_connect($cfg);
         $ver = (string) $pdo->getAttribute(PDO::ATTR_SERVER_VERSION);
         return ['ok' => true, 'message' => '数据库连接成功！（' . strtoupper($driver) . ' ' . $ver . '）'];
+    } catch (InvalidArgumentException $e) {
+        return ['ok' => false, 'message' => $e->getMessage()];
     } catch (Throwable $e) {
-        return ['ok' => false, 'message' => '连接失败：' . $e->getMessage()];
+        error_log('[LiquidHome DB Test] ' . $e->getMessage());
+        return ['ok' => false, 'message' => '无法连接到目标数据库，请核对主机、端口、库名及账号密码是否正确。'];
     }
 }
 
@@ -250,7 +256,7 @@ function lh_db_read_kind(string $kind, array $default = []): array
 {
     $tables = lh_db_tables();
     $pdo = lh_db_pdo();
-    $stmt = $pdo->prepare("SELECT payload FROM `{$tables['store']}` WHERE kind = ?");
+    $stmt = $pdo->prepare("SELECT payload FROM {$tables['store']} WHERE kind = ?");
     $stmt->execute([$kind]);
     $row = $stmt->fetch();
     if (!$row || !isset($row['payload'])) {

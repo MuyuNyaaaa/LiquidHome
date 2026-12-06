@@ -4,13 +4,13 @@ services:
     container_name: liquidhome
     restart: unless-stopped
     ports:
-      - "${APP_PORT:-8080}:80"
+      - "127.0.0.1:${APP_PORT:-8080}:80"
     env_file:
       - path: .env
         required: false
     environment:
       APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Shanghai}
-      ALLOW_PRIVATE_NETEASE_ENDPOINT: ${ALLOW_PRIVATE_NETEASE_ENDPOINT:-true}
+      ALLOW_PRIVATE_NETEASE_ENDPOINT: ${ALLOW_PRIVATE_NETEASE_ENDPOINT:-false}
     volumes:
       - ./storage:/var/www/html/storage
       - ./uploads:/var/www/html/public/uploads
@@ -21,15 +21,19 @@ services:
   #   container_name: liquidhome-db
   #   restart: unless-stopped
   #   environment:
-  #     MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASS:-ChangeThisRootPass!}
+  #     MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASS:?请在 .env 中配置 DB_ROOT_PASS}
   #     MARIADB_DATABASE: ${DB_NAME:-liquidhome}
   #     MARIADB_USER: ${DB_USER:-liquidhome}
-  #     MARIADB_PASSWORD: ${DB_PASS:-ChangeThisUserPass!}
+  #     MARIADB_PASSWORD: ${DB_PASS:?请在 .env 中配置 DB_PASS}
   #   volumes:
-  #     - ./db-data:/var/lib/mysql
+  #     - mariadb_data:/var/lib/mysql
 
-  # 可选：若需要启用网易云音乐歌单联动，取消下方注释并在后台填写 http://netease-api:3000
+  # 可选：若需要启用网易云音乐歌单联动，取消下方注释，将 .env 中 ALLOW_PRIVATE_NETEASE_ENDPOINT 设为 true 并在后台填写 http://netease-api:3000
   # netease-api:
   #   image: binaryify/netease_cloud_music_api:latest
   #   container_name: liquidhome-netease-api
   #   restart: unless-stopped
+
+# 若启用 MariaDB 容器，取消下方 volumes 注释：
+# volumes:
+#   mariadb_data:

@@ -26,20 +26,39 @@
         try { var url = new URL(raw, location.href); return /^https?:$/.test(url.protocol) ? url.href : ''; }
         catch (error) { return ''; }
     }
+    var SAFE_HTML_TAGS = new Set([
+        'p', 'br', 'div', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+        'ul', 'ol', 'li', 'blockquote', 'pre', 'code',
+        'strong', 'em', 'b', 'i', 'u', 's', 'del', 'hr',
+        'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+        'figure', 'figcaption'
+    ]);
     function safeHtml(html) {
         var doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
-        doc.querySelectorAll('script,style,iframe,object,embed,form,input,button,textarea,select,link,meta,svg,math,template').forEach(function (node) { node.remove(); });
-        doc.body.querySelectorAll('*').forEach(function (node) {
+        doc.querySelectorAll('script,style,iframe,object,embed,form,input,button,textarea,select,link,meta,svg,math,template,base,noscript').forEach(function (node) { node.remove(); });
+        Array.from(doc.body.querySelectorAll('*')).forEach(function (node) {
+            var tag = node.tagName.toLowerCase();
+            if (!SAFE_HTML_TAGS.has(tag)) {
+                var parent = node.parentNode;
+                if (parent) {
+                    while (node.firstChild) parent.insertBefore(node.firstChild, node);
+                    parent.removeChild(node);
+                }
+                return;
+            }
             Array.from(node.attributes).forEach(function (attribute) {
                 var name = attribute.name.toLowerCase();
-                if (!['href', 'src', 'alt', 'title', 'class', 'colspan', 'rowspan', 'width', 'height'].includes(name)) node.removeAttribute(attribute.name);
+                var allowedAttr = ['alt', 'title', 'class', 'colspan', 'rowspan', 'width', 'height'].includes(name)
+                    || (tag === 'a' && name === 'href')
+                    || (tag === 'img' && name === 'src');
+                if (!allowedAttr) node.removeAttribute(attribute.name);
                 else if (name === 'href' || name === 'src') {
                     var url = safeUrl(attribute.value, name === 'src');
                     if (url) node.setAttribute(name, url); else node.removeAttribute(name);
                 }
             });
-            if (node.tagName === 'A') { node.rel = 'noopener noreferrer'; node.target = '_blank'; }
-            if (node.tagName === 'IMG') { node.loading = 'lazy'; node.decoding = 'async'; }
+            if (tag === 'a') { node.rel = 'noopener noreferrer'; node.target = '_blank'; }
+            if (tag === 'img') { node.loading = 'lazy'; node.decoding = 'async'; }
         });
         return doc.body.innerHTML;
     }

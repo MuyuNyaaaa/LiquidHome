@@ -29,7 +29,21 @@ function lh_session_start(): void
 function lh_is_logged_in(): bool
 {
     lh_session_start();
-    return !empty($_SESSION['lh_admin_logged_in']) && $_SESSION['lh_admin_logged_in'] === true && !empty($_SESSION['lh_admin_user']);
+    if (empty($_SESSION['lh_admin_logged_in']) || $_SESSION['lh_admin_logged_in'] !== true || empty($_SESSION['lh_admin_user'])) {
+        return false;
+    }
+    try {
+        $admin = lh_read('admin');
+        $serverVer = (string) ($admin['session_version'] ?? '');
+        $sessVer = (string) ($_SESSION['lh_session_ver'] ?? '');
+        if ($serverVer === '' || $sessVer === '' || !hash_equals($serverVer, $sessVer)) {
+            $_SESSION = [];
+            return false;
+        }
+        return true;
+    } catch (Throwable $e) {
+        return false;
+    }
 }
 
 function lh_csrf_token(): string
@@ -50,14 +64,18 @@ function lh_verify_csrf(string $token): bool
 
 function lh_origin_check(): void
 {
-    $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
-    if ($origin === '') {
-        return;
-    }
-    $host = strtolower((string) parse_url($origin, PHP_URL_HOST));
-    $port = parse_url($origin, PHP_URL_PORT);
-    $authority = $host . ($port ? ':' . $port : '');
     $serverHost = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+    $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
+    $checkUrl = $origin;
+    if ($checkUrl === '') {
+        $checkUrl = trim((string) ($_SERVER['HTTP_REFERER'] ?? ''));
+        if ($checkUrl === '') {
+            return;
+        }
+    }
+    $host = strtolower((string) parse_url($checkUrl, PHP_URL_HOST));
+    $port = parse_url($checkUrl, PHP_URL_PORT);
+    $authority = $host . ($port ? ':' . $port : '');
     if ($serverHost === '' || $authority !== $serverHost) {
         throw new InvalidArgumentException('跨域请求已被拒绝，请在本站页面中操作。');
     }
@@ -100,8 +118,9 @@ function lh_login(string $username, string $password): array
     if (!lh_is_installed()) {
         return ['success' => false, 'message' => '尚未完成初始化安装，请先访问 install.php。'];
     }
-    $rate = lh_rate_check('admin_login', 10, 900);
-    if (!$rate['allowed']) {
+
+    $userScope = 'admin_login_u|' . strtolower(trim($username));
+    if (lh_rate_is_blocked('admin_login_ip', 10) || lh_rate_is_blocked($userScope, 8)) {
         lh_append_log('login', '触发登录失败次数保护，已临时锁定', 'failed', $username);
         return ['success' => false, 'message' => '登录尝试过于频繁，请 15 分钟后再试。'];
     }
@@ -116,14 +135,27 @@ function lh_login(string $username, string $password): array
     $userOk = hash_equals($storedUser, $username);
     $passOk = password_verify($password, $storedHash);
     if (!$userOk || !$passOk) {
+        // 仅在登录失败时累加 IP 与用户名维度计数
+        lh_rate_check('admin_login_ip', 10, 900);
+        lh_rate_check($userScope, 8, 900);
         lh_append_log('login', '后台登录失败：用户名或密码错误', 'failed', $username);
         return ['success' => false, 'message' => '用户名或密码错误。'];
+    }
+
+    $sessionVer = (string) ($admin['session_version'] ?? '');
+    if ($sessionVer === '') {
+        $sessionVer = bin2hex(random_bytes(16));
+        lh_update('admin', static function (array $cur) use ($sessionVer): array {
+            $cur['session_version'] = $sessionVer;
+            return $cur;
+        });
     }
 
     lh_session_start();
     session_regenerate_id(true);
     $_SESSION['lh_admin_logged_in'] = true;
     $_SESSION['lh_admin_user'] = $storedUser;
+    $_SESSION['lh_session_ver'] = $sessionVer;
     $_SESSION['lh_csrf_token'] = bin2hex(random_bytes(32));
 
     lh_append_log('login', '后台登录成功', 'success', $storedUser);
@@ -153,12 +185,15 @@ function lh_change_password(string $oldPassword, string $newPassword): array
         lh_append_log('change_password', '修改密码失败：原密码验证未通过', 'failed');
         return ['success' => false, 'message' => '原密码不正确。'];
     }
-    lh_update('admin', static function (array $current) use ($newPassword): array {
+    $newSessionVer = bin2hex(random_bytes(16));
+    lh_update('admin', static function (array $current) use ($newPassword, $newSessionVer): array {
         $current['password_hash'] = password_hash($newPassword, PASSWORD_DEFAULT);
+        $current['session_version'] = $newSessionVer;
         return $current;
     });
     lh_session_start();
     session_regenerate_id(true);
-    lh_append_log('change_password', '已更新管理员登录密码', 'success');
+    $_SESSION['lh_session_ver'] = $newSessionVer;
+    lh_append_log('change_password', '已更新管理员登录密码并注销其他设备会话', 'success');
     return ['success' => true, 'message' => '密码已修改。'];
 }

@@ -69,8 +69,59 @@
         var meter = document.createElement('progress'); meter.max = 1; meter.value = 0; meter.setAttribute('aria-label', '帖子阅读进度');
         line.append(label, meter);
         var content = document.createElement('div'); content.className = 'post-reader-content';
-        content.innerHTML = window.SiteLibrary.safeHtml(post.content || '<p>暂无正文</p>');
+        var sanitizedHtml = window.SiteLibrary.safeHtml(post.content || '<p>暂无正文</p>');
+        var pager = null;
+        if (post.novel_mode) {
+            var charsLimit = Math.max(300, Math.min(10000, Number(post.chars_per_page) || 1800));
+            var tmpWrap = document.createElement('div');
+            tmpWrap.innerHTML = sanitizedHtml;
+            var blocks = Array.from(tmpWrap.childNodes).filter(function (n) {
+                return n.nodeType !== 3 || n.textContent.trim();
+            });
+            var pages = [];
+            var currentNodes = [];
+            var currentLen = 0;
+            blocks.forEach(function (node) {
+                var len = (node.textContent || '').trim().length;
+                if (currentNodes.length && currentLen + len > charsLimit) {
+                    pages.push(currentNodes);
+                    currentNodes = [];
+                    currentLen = 0;
+                }
+                currentNodes.push(node.cloneNode(true));
+                currentLen += len;
+            });
+            if (currentNodes.length) pages.push(currentNodes);
+            if (pages.length > 1) {
+                var pageIndex = 0;
+                pager = document.createElement('div'); pager.className = 'post-reader-pager';
+                var prevPage = document.createElement('button'); prevPage.type = 'button'; prevPage.textContent = '上一页';
+                var pageInfo = document.createElement('span'); pageInfo.className = 'post-reader-page-info';
+                var nextPage = document.createElement('button'); nextPage.type = 'button'; nextPage.textContent = '下一页';
+                pager.append(prevPage, pageInfo, nextPage);
+                function renderNovelPage(idx, scrollTop) {
+                    pageIndex = Math.max(0, Math.min(pages.length - 1, idx));
+                    content.textContent = '';
+                    pages[pageIndex].forEach(function (n) { content.appendChild(n.cloneNode(true)); });
+                    pageInfo.textContent = '第 ' + (pageIndex + 1) + ' / ' + pages.length + ' 页';
+                    prevPage.disabled = pageIndex <= 0;
+                    nextPage.disabled = pageIndex >= pages.length - 1;
+                    if (scrollTop) {
+                        if (scrollElement) scrollElement.scrollTop = 0;
+                        else content.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }
+                }
+                prevPage.addEventListener('click', function () { renderNovelPage(pageIndex - 1, true); });
+                nextPage.addEventListener('click', function () { renderNovelPage(pageIndex + 1, true); });
+                renderNovelPage(0, false);
+            } else {
+                content.innerHTML = sanitizedHtml;
+            }
+        } else {
+            content.innerHTML = sanitizedHtml;
+        }
         parent.append(tools, line, content);
+        if (pager) parent.append(pager);
         copy.addEventListener('click', function () {
             window.SiteLibrary.copy(window.SiteLibrary.postUrl(post.id)).then(function () { status.textContent = '帖子链接已复制'; })
                 .catch(function (error) { status.textContent = error.message + ' ' + window.SiteLibrary.postUrl(post.id); });

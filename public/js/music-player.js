@@ -49,6 +49,7 @@
     var resolvedUntil = 0;
     var restoreListener = null;
     var statusMessage = '';
+    var playMode = 'list';
 
     audio.volume = DEFAULT_VOLUME;
 
@@ -415,6 +416,23 @@
         savePlayerState(true);
     });
     audio.addEventListener('ended', function() {
+        if (playMode === 'single') {
+            audio.currentTime = 0;
+            play(false);
+            return;
+        }
+        if (playMode === 'random' && playlist.length > 1) {
+            var nextIdx = plIdx;
+            for (var tries = 0; tries < 5 && nextIdx === plIdx; tries++) {
+                nextIdx = Math.floor(Math.random() * playlist.length);
+            }
+            if (nextIdx === plIdx) nextIdx = (plIdx + 1) % playlist.length;
+            plIdx = nextIdx;
+            applySong(playlist[plIdx]);
+            savePlayerState(true);
+            play(false);
+            return;
+        }
         loadSong('next');
         play(false);
     });
@@ -506,6 +524,8 @@
             if (toggle) toggle.style.display = 'none';
             return;
         }
+        var cfgMode = result.config && result.config.mode;
+        playMode = (cfgMode === 'single' || cfgMode === 'random' || cfgMode === 'list') ? cfgMode : 'list';
 
         return initialPlaylist(result.config).then(function (songs) {
         playlist = songs;
