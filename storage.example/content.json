@@ -47,6 +47,20 @@
   "posts_enabled": true,
   "project_link_confirm": true,
   "vrc_public": true,
+  "vrc_settings": {
+    "stealth_mode": false,
+    "show_world": true,
+    "hide_private_world": true,
+    "private_world_label": "私密空间",
+    "show_status_desc": true,
+    "show_duration": true,
+    "show_heatmap": true,
+    "show_profile_card": true,
+    "join_me_glow": true,
+    "friend_sync_enabled": false,
+    "alert_email_enabled": false,
+    "alert_email_to": ""
+  },
   "favorability_enabled": true,
   "favorability_rules": {
     "tiers": [

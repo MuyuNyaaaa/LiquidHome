@@ -17,6 +17,8 @@
         favorability: [],
         favSelected: new Set(),
         favRules: null,
+        vrcAdmin: null,
+        vrcPendingSelected: new Set(),
         tracks: [],
         netease: null,
         history: [],
@@ -1307,17 +1309,19 @@
 
     // ---------- 5. 互动与好感度 ----------
     async function loadInteractions() {
-        const [wRes, mRes, gRes, fRes] = await Promise.all([
+        const [wRes, mRes, gRes, fRes, vRes] = await Promise.all([
             request('community.php?action=admin'),
             request('api.php?action=get_messages'),
             request('guest-messages.php?action=list'),
             request('favorability.php?action=list'),
+            request('api.php?action=get_vrc_admin').catch(() => ({ data: null })),
         ]);
         state.wall = wRes.data || [];
         state.messages = mRes.data || [];
         state.guest = gRes.data || [];
         state.favorability = fRes.data || [];
         state.favRules = fRes.rules || defaultFavRules();
+        state.vrcAdmin = vRes && vRes.data ? vRes.data : state.vrcAdmin;
         const existingUsers = new Set(state.favorability.map((f) => f.username));
         state.favSelected.forEach((u) => { if (!existingUsers.has(u)) state.favSelected.delete(u); });
 
@@ -1326,6 +1330,20 @@
         renderGuest();
         renderFavorability();
         renderFavRules();
+        renderFavVrcPendingHint();
+    }
+
+    function renderFavVrcPendingHint() {
+        const hint = $('#favVrcPendingHint');
+        const txt = $('#favVrcPendingText');
+        if (!hint || !txt) return;
+        const pending = (state.vrcAdmin && Array.isArray(state.vrcAdmin.pending_friends)) ? state.vrcAdmin.pending_friends : [];
+        if (!pending.length) {
+            hint.hidden = true;
+            return;
+        }
+        hint.hidden = false;
+        txt.textContent = `VRChat 云端监控同步到了 ${pending.length} 位尚未录入的新好友`;
     }
 
     function defaultFavRules() {
@@ -1664,6 +1682,15 @@
             } catch (err) { toast(err.message, true); }
         });
 
+        const goVrcBtn = $('#favGoVrcPendingBtn');
+        if (goVrcBtn) {
+            goVrcBtn.addEventListener('click', () => {
+                const mediaNav = $('.lh-nav-item[data-section="media"]');
+                if (mediaNav) mediaNav.click();
+                const vrcTab = $('[data-subtab="med-vrc"]');
+                if (vrcTab) vrcTab.click();
+            });
+        }
         $('#addFavTierBtn').addEventListener('click', () => {
             state.favRules = state.favRules || defaultFavRules();
             state.favRules.tiers.push({ min: 50, label: '新分段', message: '' });
@@ -1708,15 +1735,16 @@
 
     // ---------- 6. 音乐与状态联动 ----------
     async function loadMediaAndStatus() {
-        const [contentRes, musicRes, ncRes, vrcRes] = await Promise.all([
+        const [contentRes, musicRes, ncRes, vrcAdminRes] = await Promise.all([
             request('api.php?action=get_admin_content'),
             request('music-library.php'),
             request('netease.php'),
-            request('vrc-status.php'),
+            request('api.php?action=get_vrc_admin'),
         ]);
         state.content = contentRes.data;
         state.tracks = musicRes.data || [];
         state.netease = ncRes.data;
+        state.vrcAdmin = vrcAdminRes.data;
 
         const mp = (state.content && state.content.music_player) || {};
         $('#mpEnabled').checked = mp.enabled !== false;
@@ -1724,11 +1752,64 @@
         renderPlaylist(mp.playlist || []);
         renderLyricsSelect();
         renderNetease(ncRes.data);
+        renderVrcAdmin();
+    }
 
-        const v = vrcRes.data;
-        $('#vrcCurrentStatus').textContent = v.configured
-            ? `已配置 · 同步状态：${v.sync_state} · 显示名称：${(v.profile && v.profile.display_name) || '暂无'}`
-            : '当前未检测到 VRChat Bridge 推送记录。';
+    function renderVrcAdmin() {
+        const va = state.vrcAdmin || {};
+        const v = va.status || {};
+        const set = va.vrc_settings || {};
+        const stBox = $('#vrcCurrentStatus');
+        if (stBox) {
+            stBox.textContent = v.configured
+                ? `已配置 · 同步状态：${v.sync_state} · 显示名称：${(v.profile && v.profile.display_name) || '暂无'}${va.updated_at ? ' · 最近推送：' + va.updated_at : ''}`
+                : '当前未检测到 VRChat Bridge 推送记录。';
+        }
+        const alertSt = va.alert_state || {};
+        const banner = $('#vrcAlertBanner');
+        if (banner) {
+            banner.hidden = !alertSt.active;
+            if (alertSt.active && $('#vrcAlertText')) {
+                $('#vrcAlertText').textContent = `告警 [${alertSt.type || 'sync_error'}]：${alertSt.message || '同步异常'}（${alertSt.at || ''}）`;
+            }
+        }
+        if ($('#vrcSetPublic')) $('#vrcSetPublic').checked = va.vrc_public !== false;
+        if ($('#vrcSetStealth')) $('#vrcSetStealth').checked = !!set.stealth_mode;
+        if ($('#vrcSetWorld')) $('#vrcSetWorld').checked = set.show_world !== false;
+        if ($('#vrcSetHidePrivate')) $('#vrcSetHidePrivate').checked = set.hide_private_world !== false;
+        if ($('#vrcSetPrivateLabel')) $('#vrcSetPrivateLabel').value = set.private_world_label || '私密空间';
+        if ($('#vrcSetDesc')) $('#vrcSetDesc').checked = set.show_status_desc !== false;
+        if ($('#vrcSetDuration')) $('#vrcSetDuration').checked = set.show_duration !== false;
+        if ($('#vrcSetHeatmap')) $('#vrcSetHeatmap').checked = set.show_heatmap !== false;
+        if ($('#vrcSetProfileCard')) $('#vrcSetProfileCard').checked = set.show_profile_card !== false;
+        if ($('#vrcSetJoinGlow')) $('#vrcSetJoinGlow').checked = set.join_me_glow !== false;
+        if ($('#vrcSetFriendSync')) $('#vrcSetFriendSync').checked = !!set.friend_sync_enabled;
+        if ($('#vrcSetAlertEmail')) $('#vrcSetAlertEmail').checked = !!set.alert_email_enabled;
+        if ($('#vrcSetAlertEmailTo')) $('#vrcSetAlertEmailTo').value = set.alert_email_to || '';
+
+        const pending = Array.isArray(va.pending_friends) ? va.pending_friends : [];
+        const validSet = new Set(pending.map((f) => f.display_name));
+        state.vrcPendingSelected.forEach((n) => { if (!validSet.has(n)) state.vrcPendingSelected.delete(n); });
+        if ($('#vrcPendingCount')) $('#vrcPendingCount').textContent = `${pending.length} 人待整理` + (va.ignored_count ? `（已忽略 ${va.ignored_count} 人）` : '');
+        if ($('#vrcPendingSelectAll')) $('#vrcPendingSelectAll').checked = pending.length > 0 && pending.every((f) => state.vrcPendingSelected.has(f.display_name));
+        const wrap = $('#vrcPendingList');
+        if (wrap) {
+            wrap.innerHTML = pending.length ? pending.map((f) => `
+                <div class="lh-item" data-vrc-friend="${esc(f.display_name)}">
+                    <label class="lh-row" style="align-items:center;gap:12px;flex:1;min-width:0;cursor:pointer;">
+                        <input type="checkbox" class="vrc-pf-cb" value="${esc(f.display_name)}" ${state.vrcPendingSelected.has(f.display_name) ? 'checked' : ''}>
+                        <div class="lh-item-body">
+                            <div class="lh-item-title">${esc(f.display_name)}</div>
+                            <div class="lh-item-meta"><span>发现于：${esc((f.seen_at || '').slice(0, 19).replace('T', ' '))}</span></div>
+                        </div>
+                    </label>
+                    <div class="lh-item-actions">
+                        <button type="button" class="lh-btn lh-btn-sm lh-btn-primary vrc-pf-import">导入好感度</button>
+                        <button type="button" class="lh-btn lh-btn-sm lh-btn-danger vrc-pf-ignore">忽略</button>
+                    </div>
+                </div>
+            `).join('') : '<div class="lh-empty">暂无待整理的 VRChat 新好友</div>';
+        }
     }
 
     function renderPlaylist(list) {
@@ -1896,8 +1977,93 @@
             try {
                 const res = await request('api.php?action=save_vrc_secret', { method: 'POST', json: { secret: $('#vrcSecretInput').value.trim() } });
                 toast(res.message);
+                await loadMediaAndStatus();
             } catch (e) { toast(e.message, true); }
         });
+
+        $('#saveVrcSettingsBtn').addEventListener('click', async () => {
+            const vrcPublic = $('#vrcSetPublic').checked;
+            const vrcSettings = {
+                stealth_mode: $('#vrcSetStealth').checked,
+                show_world: $('#vrcSetWorld').checked,
+                hide_private_world: $('#vrcSetHidePrivate').checked,
+                private_world_label: $('#vrcSetPrivateLabel').value.trim() || '私密空间',
+                show_status_desc: $('#vrcSetDesc').checked,
+                show_duration: $('#vrcSetDuration').checked,
+                show_heatmap: $('#vrcSetHeatmap').checked,
+                show_profile_card: $('#vrcSetProfileCard').checked,
+                join_me_glow: $('#vrcSetJoinGlow').checked,
+                friend_sync_enabled: $('#vrcSetFriendSync').checked,
+                alert_email_enabled: $('#vrcSetAlertEmail').checked,
+                alert_email_to: $('#vrcSetAlertEmailTo').value.trim(),
+            };
+            try {
+                await request('api.php?action=save_content', {
+                    method: 'POST',
+                    json: { vrc_public: vrcPublic, vrc_settings: vrcSettings },
+                });
+                if ($('#cVrcPublic')) $('#cVrcPublic').checked = vrcPublic;
+                toast('VRChat 展示与联动开关已保存');
+                await loadMediaAndStatus();
+            } catch (e) { toast(e.message, true); }
+        });
+
+        const runVrcPendingOp = async (payload) => {
+            const res = await request('api.php?action=vrc_pending_action', { method: 'POST', json: payload });
+            toast(res.message || '操作已完成');
+            await loadMediaAndStatus();
+        };
+
+        if ($('#vrcClearAlertBtn')) {
+            $('#vrcClearAlertBtn').addEventListener('click', () => runVrcPendingOp({ op: 'clear_alert' }).catch((e) => toast(e.message, true)));
+        }
+        if ($('#vrcResetIgnoredBtn')) {
+            $('#vrcResetIgnoredBtn').addEventListener('click', async () => {
+                if (!confirm('确认重置已忽略好友名单？后续同步会重新检测这些好友。')) return;
+                runVrcPendingOp({ op: 'clear_ignored' }).catch((e) => toast(e.message, true));
+            });
+        }
+        if ($('#vrcPendingSelectAll')) {
+            $('#vrcPendingSelectAll').addEventListener('change', (e) => {
+                const list = (state.vrcAdmin && state.vrcAdmin.pending_friends) || [];
+                if (e.target.checked) list.forEach((f) => state.vrcPendingSelected.add(f.display_name));
+                else list.forEach((f) => state.vrcPendingSelected.delete(f.display_name));
+                renderVrcAdmin();
+            });
+        }
+        if ($('#vrcPendingList')) {
+            $('#vrcPendingList').addEventListener('change', (e) => {
+                if (!e.target.classList.contains('vrc-pf-cb')) return;
+                if (e.target.checked) state.vrcPendingSelected.add(e.target.value);
+                else state.vrcPendingSelected.delete(e.target.value);
+            });
+            $('#vrcPendingList').addEventListener('click', (e) => {
+                const row = e.target.closest('[data-vrc-friend]');
+                if (!row) return;
+                const name = row.getAttribute('data-vrc-friend');
+                const score = parseInt($('#vrcPendingScore') ? $('#vrcPendingScore').value : '-1', 10);
+                if (e.target.classList.contains('vrc-pf-import')) {
+                    runVrcPendingOp({ op: 'import', names: [name], score: Number.isFinite(score) ? score : -1 }).catch((err) => toast(err.message, true));
+                } else if (e.target.classList.contains('vrc-pf-ignore')) {
+                    runVrcPendingOp({ op: 'ignore', names: [name] }).catch((err) => toast(err.message, true));
+                }
+            });
+        }
+        if ($('#vrcPendingImportBtn')) {
+            $('#vrcPendingImportBtn').addEventListener('click', () => {
+                const names = Array.from(state.vrcPendingSelected);
+                if (!names.length) return toast('请先勾选要导入的好友', true);
+                const score = parseInt($('#vrcPendingScore') ? $('#vrcPendingScore').value : '-1', 10);
+                runVrcPendingOp({ op: 'import', names, score: Number.isFinite(score) ? score : -1 }).catch((err) => toast(err.message, true));
+            });
+        }
+        if ($('#vrcPendingIgnoreBtn')) {
+            $('#vrcPendingIgnoreBtn').addEventListener('click', () => {
+                const names = Array.from(state.vrcPendingSelected);
+                if (!names.length) return toast('请先勾选要忽略的好友', true);
+                runVrcPendingOp({ op: 'ignore', names }).catch((err) => toast(err.message, true));
+            });
+        }
     }
 
     // ---------- 7. SMTP ----------

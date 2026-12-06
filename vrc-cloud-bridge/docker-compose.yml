@@ -1,0 +1,16 @@
+services:
+  liquidhome-vrc-bridge:
+    build: .
+    container_name: liquidhome-vrc-bridge
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+    environment:
+      - DATA_DIR=/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

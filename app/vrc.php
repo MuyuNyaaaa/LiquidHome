@@ -58,9 +58,17 @@ function lh_vrc_seconds($value, int $limit): ?int
     return max(0, min($limit, (int) $value));
 }
 
-function lh_vrc_public_status(array $cache, ?int $now = null): array
+function lh_vrc_public_status(array $cache, ?int $now = null, ?array $vrcSettings = null): array
 {
     $now = $now ?? time();
+    $defaults = function_exists('lh_default_vrc_settings') ? lh_default_vrc_settings() : [
+        'stealth_mode' => false, 'show_world' => true, 'hide_private_world' => true,
+        'private_world_label' => '私密空间', 'show_status_desc' => true, 'show_duration' => true,
+        'show_heatmap' => true, 'show_profile_card' => true, 'join_me_glow' => true,
+    ];
+    $settings = array_merge($defaults, is_array($vrcSettings) ? $vrcSettings : []);
+    $stealth = !empty($settings['stealth_mode']);
+
     $configured = ($cache['configured'] ?? false) === true;
     $source = $configured && is_array($cache['profile'] ?? null) ? $cache['profile'] : null;
     $ttl = lh_vrc_seconds($cache['ttl_seconds'] ?? 20, 86400) ?? 20;
@@ -76,45 +84,108 @@ function lh_vrc_public_status(array $cache, ?int $now = null): array
     $syncState = ($age === null || $age > $staleAfter) ? 'stale' : ($age > $ttl ? 'delayed' : 'fresh');
     if ($source === null) {
         $syncState = $configured ? 'unavailable' : 'unconfigured';
+    } elseif ($stealth) {
+        $syncState = 'fresh';
     }
+
+    $showWorld = !empty($settings['show_world']);
+    $hidePrivate = !empty($settings['hide_private_world']);
+    $privateLabel = lh_vrc_text((string) ($settings['private_world_label'] ?? '私密空间'), 40) ?: '私密空间';
+    $showDesc = !empty($settings['show_status_desc']);
+    $showDuration = !empty($settings['show_duration']);
+    $showHeatmap = !empty($settings['show_heatmap']);
+    $showProfileCard = !empty($settings['show_profile_card']);
+    $joinMeGlow = !empty($settings['join_me_glow']);
 
     $profile = null;
     if ($source !== null) {
-        $status = is_string($source['status'] ?? null) ? strtolower(trim($source['status'])) : 'unknown';
+        $status = $stealth ? 'offline' : (is_string($source['status'] ?? null) ? strtolower(trim($source['status'])) : 'unknown');
         if (!in_array($status, ['active', 'join me', 'ask me', 'busy', 'offline'], true)) {
             $status = 'unknown';
         }
         $profile = ['status' => $status];
-        foreach (['display_name' => 80, 'status_description' => 180, 'bio' => 1200, 'pronouns' => 60, 'joined_date' => 30] as $field => $limit) {
-            $profile[$field] = lh_vrc_text($source[$field] ?? '', $limit);
-        }
-        foreach (['avatar_url', 'cover_url'] as $field) {
-            $profile[$field] = lh_vrc_image($source[$field] ?? '');
-        }
-        foreach (['badges' => ['image', 6], 'groups' => ['icon', 4]] as $field => $options) {
-            $profile[$field] = [];
-            $items = is_array($source[$field] ?? null) ? $source[$field] : [];
-            foreach ($items as $item) {
-                if (count($profile[$field]) >= $options[1]) {
-                    break;
-                }
-                if (!is_array($item)) {
-                    continue;
-                }
-                $name = lh_vrc_text($item['name'] ?? '', 60);
-                $image = lh_vrc_image($item[$options[0]] ?? '');
-                if ($name !== '' && $image !== '') {
-                    $profile[$field][] = ['name' => $name, $options[0] => $image];
+        $profile['display_name'] = lh_vrc_text($source['display_name'] ?? '', 80);
+        if ($showProfileCard) {
+            foreach (['bio' => 1200, 'pronouns' => 60, 'joined_date' => 30] as $field => $limit) {
+                $profile[$field] = lh_vrc_text($source[$field] ?? '', $limit);
+            }
+            foreach (['avatar_url', 'cover_url'] as $field) {
+                $profile[$field] = lh_vrc_image($source[$field] ?? '');
+            }
+            foreach (['badges' => ['image', 6], 'groups' => ['icon', 4]] as $field => $options) {
+                $profile[$field] = [];
+                $items = is_array($source[$field] ?? null) ? $source[$field] : [];
+                foreach ($items as $item) {
+                    if (count($profile[$field]) >= $options[1]) {
+                        break;
+                    }
+                    if (!is_array($item)) {
+                        continue;
+                    }
+                    $name = lh_vrc_text($item['name'] ?? '', 60);
+                    $image = lh_vrc_image($item[$options[0]] ?? '');
+                    if ($name !== '' && $image !== '') {
+                        $profile[$field][] = ['name' => $name, $options[0] => $image];
+                    }
                 }
             }
+        } else {
+            $profile['bio'] = '';
+            $profile['pronouns'] = '';
+            $profile['joined_date'] = '';
+            $profile['avatar_url'] = lh_vrc_image($source['avatar_url'] ?? '');
+            $profile['cover_url'] = '';
+            $profile['badges'] = [];
+            $profile['groups'] = [];
         }
-        $live = $status !== 'offline' && $status !== 'unknown' && $syncState !== 'stale';
-        $profile['world_label'] = $live ? lh_vrc_text($source['world_label'] ?? '', 120) : '';
-        $profile['session_seconds'] = $live ? lh_vrc_seconds($source['session_seconds'] ?? null, 864000) : null;
-        $profile['today_seconds'] = lh_vrc_seconds($source['today_seconds'] ?? null, 86400);
-        if (!$live) {
-            $profile['status_description'] = '';
+
+        $live = !$stealth && $status !== 'offline' && $status !== 'unknown' && $syncState !== 'stale';
+        $privacy = strtolower(trim((string) ($source['instance_privacy'] ?? '')));
+        $isPrivateRoom = in_array($privacy, ['private', 'invite', 'invite_plus', 'friends'], true);
+        if (!$live || !$showWorld) {
+            $profile['world_label'] = '';
+        } elseif ($isPrivateRoom && $hidePrivate) {
+            $profile['world_label'] = $privateLabel;
+        } else {
+            $profile['world_label'] = lh_vrc_text($source['world_label'] ?? '', 120);
         }
+
+        $profile['status_description'] = ($live && $showDesc) ? lh_vrc_text($source['status_description'] ?? '', 180) : '';
+        $profile['session_seconds'] = ($live && $showDuration) ? lh_vrc_seconds($source['session_seconds'] ?? null, 864000) : null;
+        $profile['today_seconds'] = (!$stealth && $showDuration) ? lh_vrc_seconds($source['today_seconds'] ?? null, 86400) : null;
+    }
+
+    $heatmap = [];
+    $weekSeconds = 0;
+    $topWorlds = [];
+    if ($configured && $showHeatmap) {
+        $rawHist = is_array($cache['daily_history'] ?? null) ? $cache['daily_history'] : [];
+        for ($d = 29; $d >= 0; $d--) {
+            $dayKey = date('Y-m-d', $now - $d * 86400);
+            $sec = max(0, min(86400, (int) ($rawHist[$dayKey] ?? 0)));
+            $heatmap[] = ['date' => $dayKey, 'seconds' => $sec];
+            if ($d < 7) {
+                $weekSeconds += $sec;
+            }
+        }
+        $rawWorlds = is_array($cache['world_stats'] ?? null) ? $cache['world_stats'] : [];
+        $worldRows = [];
+        foreach ($rawWorlds as $wName => $stat) {
+            if (!is_string($wName) || !is_array($stat)) {
+                continue;
+            }
+            $cleanName = lh_vrc_text($wName, 120);
+            if ($cleanName === '') {
+                continue;
+            }
+            $worldRows[] = [
+                'name'    => $cleanName,
+                'visits'  => max(1, (int) ($stat['visits'] ?? 1)),
+                'seconds' => max(0, (int) ($stat['seconds'] ?? 0)),
+            ];
+        }
+        usort($worldRows, static fn(array $a, array $b): int => ($b['seconds'] <=> $a['seconds']) ?: ($b['visits'] <=> $a['visits']));
+        $topWorlds = array_slice($worldRows, 0, 3);
     }
 
     $messages = [
@@ -130,7 +201,7 @@ function lh_vrc_public_status(array $cache, ?int $now = null): array
         'available'             => $profile !== null,
         'updated_at'            => $updated !== false ? $updatedAt : '',
         'server_time'           => gmdate(DATE_ATOM, $now),
-        'age_seconds'           => $age,
+        'age_seconds'           => $stealth ? 0 : $age,
         'ttl_seconds'           => $ttl,
         'stale_after_seconds'   => $staleAfter,
         'refresh_after_seconds' => $poll,
@@ -138,6 +209,17 @@ function lh_vrc_public_status(array $cache, ?int $now = null): array
         'sync_state'            => $syncState,
         'stale'                 => $syncState === 'stale',
         'profile'               => $profile,
+        'heatmap'               => $heatmap,
+        'week_seconds'          => $weekSeconds,
+        'top_worlds'            => $topWorlds,
+        'display'               => [
+            'show_world'        => $showWorld,
+            'show_status_desc'  => $showDesc,
+            'show_duration'     => $showDuration,
+            'show_heatmap'      => $showHeatmap,
+            'show_profile_card' => $showProfileCard,
+            'join_me_glow'      => $joinMeGlow,
+        ],
         'message'               => $messages[$syncState],
     ];
 }

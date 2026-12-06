@@ -30,7 +30,7 @@
   - 公开留言墙（先审后发、表情互动、站长回复与置顶）与右下角快速留言面板
   - 好感度查询页（支持公开限流查询与后台维护）
   - 音乐播放器（本地歌单 + LRC 歌词，支持可选接入自建 NeteaseCloudMusicApi 网易云歌单）
-  - VRChat 实时状态联动（通过 HMAC-SHA256 签名本地 Bridge 推送）
+  - VRChat 实时状态联动（支持 `vrc-cloud-bridge/` 1Panel 云端容器低频监控，含私密房脱敏、临时隐身、近 30 天在线热力图、新好友同步好感度与失效邮件提醒）
 - **安全加固设计**：
   - `public/` 为唯一 Web 根目录，核心后端 `app/` 与存储目录 `storage/` 均位于 Web 根外；同时 `storage/` 内置 `.htaccess` 与安装锁 `install.lock`。
   - 所有管理员写接口强制 `POST` + `Origin` + `X-CSRF-Token` 校验；所有数据库操作统一采用 PDO 预处理与合法表前缀白名单校验。
@@ -50,7 +50,8 @@ liquid-home/
 │   └── uploads/           # 用户上传的公开图片（严禁执行 PHP）
 ├── storage.example/       # 开源示例数据模板
 ├── deploy/                # OpenResty/Nginx、Caddy、Apache 安全配置与权限脚本
-├── docs/                  # 扩展功能集成指南（VRChat Bridge / 网易云）
+├── docs/                  # 扩展功能集成指南（VRChat 云端/本地 Bridge / 网易云）
+├── vrc-cloud-bridge/      # 可直接运行于 1Panel/Docker 的云端 VRChat 监控容器
 ├── Dockerfile             # 单容器镜像（PHP 8.3 FPM + Nginx + GD/Exif/PDO）
 ├── docker-compose.yml     # 一键容器编排
 └── .env.example           # 环境变量配置示例

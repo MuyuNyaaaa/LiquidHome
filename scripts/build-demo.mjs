@@ -112,7 +112,7 @@ function buildStaticAdminPages() {
     <script src="../demo-mock.js?v=1.0.0"></script>
     <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=1.0.0">
-    <link rel="stylesheet" href="../style/admin-glass.css?v=1.1.0">
+    <link rel="stylesheet" href="../style/admin-glass.css?v=1.2.0">
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -220,27 +220,42 @@ function buildDemoMockJs() {
             updated_at: new Date().toISOString(),
             server_time: new Date().toISOString(),
             age_seconds: 5,
-            ttl_seconds: 30,
-            stale_after_seconds: 90,
+            ttl_seconds: 120,
+            stale_after_seconds: 360,
             refresh_after_seconds: 15,
             next_refresh_at: new Date(Date.now() + 15000).toISOString(),
             sync_state: 'fresh',
             stale: false,
             profile: {
                 display_name: 'LiquidHome Demo',
-                status: 'active',
-                status_description: '在线演示 · Liquid Glass',
+                status: 'join me',
+                status_description: '在线演示 · 欢迎来找我玩',
                 avatar_url: 'assets/avatar-default.svg',
-                bio: 'LiquidHome 开源沙盒演示账号',
-                pronouns: '',
+                bio: 'LiquidHome 开源沙盒演示账号 · 云端容器每 120 秒低频同步',
+                pronouns: 'they/them',
                 cover_url: '',
-                joined_date: '2026-12-01',
-                badges: [],
+                joined_date: '2024-06-01',
+                badges: [{ name: 'Early Supporter', image: 'assets/app-icon.svg' }],
                 groups: [{ name: 'LiquidHome Open Source', icon: 'assets/app-icon.svg' }],
                 world_label: 'Liquid Glass Lounge',
                 session_seconds: 2520,
                 today_seconds: 7680
             },
+            heatmap: Array.from({ length: 30 }, (_, i) => ({
+                date: new Date(Date.now() - (29 - i) * 86400000).toISOString().slice(0, 10),
+                seconds: ((i * 37) % 5) * 3200
+            })),
+            week_seconds: 46800,
+            top_worlds: [
+                { name: 'Liquid Glass Lounge', visits: 12, seconds: 28400 },
+                { name: 'Starlight Rooftop', visits: 5, seconds: 11200 },
+                { name: 'Cozy Rain Cafe', visits: 3, seconds: 6400 }
+            ],
+            display: { show_world: true, show_status_desc: true, show_duration: true, show_heatmap: true, show_profile_card: true, join_me_glow: true },
+            _pending_friends: [
+                { display_name: 'DemoNewFriend_A', vrc_id: 'usr_demo_1', seen_at: new Date().toISOString() },
+                { display_name: 'DemoNewFriend_B', vrc_id: 'usr_demo_2', seen_at: new Date().toISOString() }
+            ],
             message: ''
         }
     };
@@ -319,7 +334,28 @@ function buildDemoMockJs() {
         const body = method === 'POST' ? await readJsonBody(init) : {};
 
         if (ep === 'vrc-status.php') {
-            return jsonRes({ success: true, data: await getStore('vrc_status') });
+            const c = await getStore('content');
+            const vrc = await getStore('vrc_status');
+            if (c.vrc_public === false) return jsonRes({ success: true, data: { configured: false, available: false, profile: null } });
+            const vs = c.vrc_settings || {};
+            const out = structuredClone(vrc);
+            delete out._pending_friends;
+            out.display = {
+                show_world: vs.show_world !== false,
+                show_status_desc: vs.show_status_desc !== false,
+                show_duration: vs.show_duration !== false,
+                show_heatmap: vs.show_heatmap !== false,
+                show_profile_card: vs.show_profile_card !== false,
+                join_me_glow: vs.join_me_glow !== false
+            };
+            if (vs.stealth_mode && out.profile) {
+                out.profile.status = 'offline';
+                out.profile.world_label = '';
+                out.profile.status_description = '';
+                out.profile.session_seconds = null;
+            }
+            if (!out.display.show_heatmap) { out.heatmap = []; out.top_worlds = []; out.week_seconds = 0; }
+            return jsonRes({ success: true, data: out });
         }
 
         if (ep === 'public-content.php') {
@@ -574,6 +610,41 @@ function buildDemoMockJs() {
             if (action === 'delete_message') {
                 setStore('messages', (await getStore('messages')).filter((m) => m.id !== body.id));
                 return jsonRes({ success: true, message: '消息已删除' });
+            }
+            if (action === 'get_vrc_admin') {
+                const c = await getStore('content');
+                const vrc = await getStore('vrc_status');
+                const vs = c.vrc_settings || { stealth_mode: false, show_world: true, hide_private_world: true, private_world_label: '私密空间', show_status_desc: true, show_duration: true, show_heatmap: true, show_profile_card: true, join_me_glow: true, friend_sync_enabled: false, alert_email_enabled: false, alert_email_to: '' };
+                return jsonRes({
+                    success: true,
+                    data: {
+                        vrc_public: c.vrc_public !== false,
+                        vrc_settings: vs,
+                        status: vrc,
+                        updated_at: vrc.updated_at || '',
+                        alert_state: { active: false },
+                        pending_friends: Array.isArray(vrc._pending_friends) ? vrc._pending_friends : [],
+                        ignored_count: 0,
+                        secret_configured: true,
+                        smtp_ready: false
+                    }
+                });
+            }
+            if (action === 'vrc_pending_action') {
+                const vrc = await getStore('vrc_status');
+                const favs = await getStore('favorability');
+                const names = new Set((body.names || []).map((x) => String(x).toLowerCase()));
+                if (body.op === 'import') {
+                    (body.names || []).forEach((n) => {
+                        if (!favs.some((f) => String(f.username).toLowerCase() === String(n).toLowerCase())) {
+                            favs.push({ username: n, score: Number(body.score ?? -1), update_date: '2026-12-07' });
+                        }
+                    });
+                    setStore('favorability', favs);
+                }
+                vrc._pending_friends = (vrc._pending_friends || []).filter((f) => !names.has(String(f.display_name).toLowerCase()));
+                setStore('vrc_status', vrc);
+                return jsonRes({ success: true, message: '演示队列操作已完成' });
             }
             if (action === 'get_smtp') return jsonRes({ success: true, data: { enabled: false, host: '', port: 465, encryption: 'ssl', username: '', from_name: 'LiquidHome', from_email: '', has_password: false } });
             if (action === 'get_operation_logs') return jsonRes({ success: true, data: await getStore('logs') });

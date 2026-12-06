@@ -1001,3 +1001,9 @@ a { color: inherit; text-decoration: none; }
     .lh-rule-row { grid-template-columns: 1fr 1fr; }
     .lh-rule-row .rule-msg { grid-column: 1 / -1; }
 }
+.lh-vrc-switch-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px 16px;
+    padding: 4px 0;
+}

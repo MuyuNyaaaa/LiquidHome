@@ -8,7 +8,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
 }
 
-if (empty(lh_public_content()['vrc_public'])) {
+$adminContent = lh_public_content();
+if (empty($adminContent['vrc_public'])) {
     lh_json_response(['success' => true, 'data' => lh_vrc_public_status([])]);
 }
 
@@ -17,4 +18,6 @@ if (lh_vrc_secret() !== '' && empty($cache)) {
     $cache = ['configured' => true];
 }
 
-lh_json_response(['success' => true, 'data' => lh_vrc_public_status($cache)]);
+// 读取完整服务端 vrc_settings 以应用 stealth_mode / hide_private_world 规则
+$fullVrcSettings = lh_admin_content()['vrc_settings'] ?? lh_default_vrc_settings();
+lh_json_response(['success' => true, 'data' => lh_vrc_public_status($cache, null, $fullVrcSettings)]);

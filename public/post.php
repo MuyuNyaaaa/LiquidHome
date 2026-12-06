@@ -49,8 +49,8 @@ header('Cache-Control: no-cache');
     <script src="js/pwa.js?v=20261013-3" defer></script>
 
     <link rel="stylesheet" href="style/glass-tokens.css?v=1.0.0">
-    <link rel="stylesheet" href="style/glass.css?v=20261207-1">
-    <script src="js/glass.js?v=20261207-1" defer></script>
+    <link rel="stylesheet" href="style/glass.css?v=20261207-2">
+    <script src="js/glass.js?v=20261207-2" defer></script>
 </head>
 <body class="inner-page">
     <a class="skip-link" id="skipLink" href="#pageContent">跳到主要内容</a>

@@ -25,8 +25,8 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
     <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=1.0.0">
-    <link rel="stylesheet" href="../style/admin-glass.css?v=1.1.0">
-    <script src="assets/admin-app.js?v=1.1.0" defer></script>
+    <link rel="stylesheet" href="../style/admin-glass.css?v=1.2.0">
+    <script src="assets/admin-app.js?v=1.2.0" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -300,6 +300,10 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
 
                 <div data-subpane="int-fav" hidden style="display:grid;gap:18px;">
                     <div class="lh-card">
+                        <div id="favVrcPendingHint" class="lh-alert" hidden style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                            <span id="favVrcPendingText">检测到待整理的 VRChat 新好友</span>
+                            <button type="button" class="lh-btn lh-btn-sm lh-btn-primary" id="favGoVrcPendingBtn">去一键打分导入 →</button>
+                        </div>
                         <div class="lh-row" style="justify-content:space-between;margin-bottom:12px;">
                             <h2 class="lh-card-title" style="margin:0;">好感度查询记录</h2>
                             <div class="lh-row">
@@ -398,17 +402,81 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                     <button type="button" class="lh-btn lh-btn-primary" id="ncPublishBtn">保存歌单展示设置</button>
                 </div>
 
-                <div class="lh-card" data-subpane="med-vrc" hidden>
-                    <h2 class="lh-card-title">VRChat 本地桥接状态与密钥</h2>
-                    <p class="lh-card-desc">推送地址：<code>admin/vrc-ingest.php</code>（需 HMAC-SHA256 签名）。详细接入方法见开源文档 <code>docs/vrchat-bridge.md</code>。</p>
-                    <div id="vrcCurrentStatus" class="lh-alert">正在读取 VRChat 状态...</div>
-                    <div class="lh-field">
-                        <label>VRChat Bridge 共享密钥（留空表示保留或改由环境变量 VRC_INGEST_SECRET 提供，不少于 32 位）</label>
-                        <div class="lh-row">
-                            <input class="lh-input" id="vrcSecretInput" type="text" placeholder="点击右侧生成随机 64 位密钥" style="flex:1;">
-                            <button type="button" class="lh-btn" id="genVrcSecretBtn">随机生成</button>
-                            <button type="button" class="lh-btn lh-btn-primary" id="saveVrcSecretBtn">保存密钥</button>
+                <div data-subpane="med-vrc" hidden style="display:grid;gap:18px;">
+                    <div class="lh-card">
+                        <h2 class="lh-card-title">VRChat 监控状态与共享密钥</h2>
+                        <p class="lh-card-desc">支持 <strong>1Panel / Docker 云端监控容器</strong>（源码见仓库 <code>vrc-cloud-bridge/</code>，无需在本地电脑挂载软件），也兼容传统本地桥接器。推送地址：<code>admin/vrc-ingest.php</code>。</p>
+                        <div id="vrcAlertBanner" class="lh-alert lh-alert-err" hidden style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                            <span id="vrcAlertText"></span>
+                            <button type="button" class="lh-btn lh-btn-sm" id="vrcClearAlertBtn">已知晓</button>
                         </div>
+                        <div id="vrcCurrentStatus" class="lh-alert">正在读取 VRChat 状态...</div>
+                        <div class="lh-field" style="margin-bottom:0;">
+                            <label>VRChat Bridge 共享密钥（留空表示保留或改由环境变量 <code>VRC_INGEST_SECRET</code> 提供，不少于 32 位）</label>
+                            <div class="lh-row">
+                                <input class="lh-input" id="vrcSecretInput" type="text" placeholder="点击右侧生成随机 64 位密钥" style="flex:1;">
+                                <button type="button" class="lh-btn" id="genVrcSecretBtn">随机生成</button>
+                                <button type="button" class="lh-btn lh-btn-primary" id="saveVrcSecretBtn">保存密钥</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="lh-card">
+                        <div class="lh-row" style="justify-content:space-between;margin-bottom:12px;">
+                            <div>
+                                <h2 class="lh-card-title" style="margin:0;">展示内容与隐私/效率开关</h2>
+                                <p class="lh-card-desc" style="margin:4px 0 0;">不希望公开的信息可直接关闭；私密房脱敏会在服务端直接裁剪，绝不回传前端。</p>
+                            </div>
+                            <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="saveVrcSettingsBtn">保存开关设置</button>
+                        </div>
+                        <div class="lh-vrc-switch-grid">
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetPublic"><span>公开展示 VRChat 状态模块</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetStealth"><span>临时隐身（对外强制显示离线）</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetWorld"><span>展示当前所在世界</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetHidePrivate"><span>私密 / 邀请房自动脱敏</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetDesc"><span>展示自定义状态文案</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetDuration"><span>展示今日 / 本次在线时长</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetHeatmap"><span>展示 30 天在线热力图与常去世界</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetProfileCard"><span>允许点击卡片展开完整名片</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetJoinGlow"><span>Join Me 蓝灯头像呼吸光环联动</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetFriendSync"><span>云端发现新好友自动加入待整理队列</span></label>
+                            <label class="lh-switch"><input type="checkbox" id="vrcSetAlertEmail"><span>Cookie 失效或异常时 SMTP 邮件提醒</span></label>
+                        </div>
+                        <hr class="lh-divider">
+                        <div class="lh-grid-2">
+                            <div class="lh-field" style="margin:0;">
+                                <label>私密房脱敏替换文案</label>
+                                <input class="lh-input" id="vrcSetPrivateLabel" maxlength="40" placeholder="例如：私密空间">
+                            </div>
+                            <div class="lh-field" style="margin:0;">
+                                <label>异常提醒接收邮箱（留空则发到 SMTP 默认发件邮箱）</label>
+                                <input class="lh-input" id="vrcSetAlertEmailTo" type="email" maxlength="120" placeholder="you@example.com">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="lh-card" id="vrcPendingCard">
+                        <div class="lh-row" style="justify-content:space-between;margin-bottom:12px;">
+                            <div class="lh-row" style="gap:10px;">
+                                <h2 class="lh-card-title" style="margin:0;">VRChat 新好友待整理队列</h2>
+                                <span class="lh-badge lh-badge-accent" id="vrcPendingCount">0 人待整理</span>
+                            </div>
+                            <button type="button" class="lh-btn lh-btn-sm" id="vrcResetIgnoredBtn">重置已忽略名单</button>
+                        </div>
+                        <p class="lh-card-desc">开启「自动加入待整理队列」后，监控同步到不在好感度表内的新好友会出现在这里；你可以勾选后一键设初始分导入或永久忽略。</p>
+                        <div class="lh-fav-toolbar">
+                            <label class="lh-row" style="gap:8px;cursor:pointer;font-size:13.5px;font-weight:600;">
+                                <input type="checkbox" id="vrcPendingSelectAll">
+                                <span>全选</span>
+                            </label>
+                            <label class="lh-row" style="gap:6px;font-size:13px;">
+                                <span>默认好感度：</span>
+                                <input class="lh-input" id="vrcPendingScore" type="number" min="-1" max="100" value="-1" style="width:86px;padding:5px 8px;">
+                            </label>
+                            <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="vrcPendingImportBtn">批量导入好感度名单</button>
+                            <button type="button" class="lh-btn lh-btn-sm lh-btn-danger" id="vrcPendingIgnoreBtn">批量忽略</button>
+                        </div>
+                        <div class="lh-list" id="vrcPendingList"></div>
                     </div>
                 </div>
             </section>

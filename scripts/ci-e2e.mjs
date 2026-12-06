@@ -391,15 +391,67 @@ async function runDriverSuite(driver) {
     });
     assert.ok(!fs.existsSync(uploadedDiskPath));
 
-    // 7. VRC signature replay protection (409 on replay)
+    // 7. VRC signature replay protection + privacy masking, stealth mode, heatmap, friend sync & alert
     const vrcSec = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
     await admin.request('POST', '/admin/api.php?action=save_vrc_secret', { json: { secret: vrcSec }, headers: { 'X-CSRF-Token': csrf } });
-    const vrcBody = JSON.stringify({ display_name: 'ReplayCheck', status: 'active' });
-    const ts = String(Math.floor(Date.now() / 1000));
-    const sig = crypto.createHmac('sha256', vrcSec).update(`${ts}.${vrcBody}`).digest('hex');
-    const vrcHdrs = { 'Content-Type': 'application/json', 'X-VRC-Timestamp': ts, 'X-VRC-Signature': sig };
-    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: vrcBody, headers: vrcHdrs })).status, 200);
-    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: vrcBody, headers: vrcHdrs })).status, 409, 'Replayed VRC payload must be rejected');
+    const signVrc = (obj, offsetSec = 0) => {
+        const b = JSON.stringify(obj);
+        const ts = String(Math.floor(Date.now() / 1000) + offsetSec);
+        const s = crypto.createHmac('sha256', vrcSec).update(`${ts}.${b}`).digest('hex');
+        return { b, h: { 'Content-Type': 'application/json', 'X-VRC-Timestamp': ts, 'X-VRC-Signature': s } };
+    };
+    const p1 = signVrc({ display_name: 'ReplayCheck', status: 'join me', instance_privacy: 'private', world_label: 'SecretPrivateWorld', today_seconds: 1200, session_seconds: 300, ttl_seconds: 120 });
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: p1.b, headers: p1.h })).status, 200);
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: p1.b, headers: p1.h })).status, 409, 'Replayed VRC payload must be rejected');
+
+    await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { vrc_public: true, vrc_settings: { hide_private_world: true, private_world_label: '隐私保护房间', show_heatmap: true, friend_sync_enabled: true } },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+    const privSt = (await anon.request('GET', '/admin/vrc-status.php')).json().data;
+    assert.equal(privSt.profile.world_label, '隐私保护房间', 'Private instance world_label must be masked');
+    assert.equal(privSt.top_worlds.length, 0, 'Private room must NOT enter public top_worlds');
+    assert.equal(privSt.heatmap.length, 30);
+
+    const p2 = signVrc({ display_name: 'ReplayCheck', status: 'active', instance_privacy: 'public', world_label: 'OpenPlaza', today_seconds: 1500, session_seconds: 600, ttl_seconds: 120 }, 1);
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: p2.b, headers: p2.h })).status, 200);
+    const pubSt = (await anon.request('GET', '/admin/vrc-status.php')).json().data;
+    assert.equal(pubSt.profile.world_label, 'OpenPlaza');
+    assert.equal(pubSt.top_worlds[0].name, 'OpenPlaza');
+
+    // Stealth mode forces offline publicly
+    await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { vrc_settings: { stealth_mode: true } },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+    const stealthSt = (await anon.request('GET', '/admin/vrc-status.php')).json().data;
+    assert.equal(stealthSt.profile.status, 'offline');
+    assert.equal(stealthSt.profile.world_label, '');
+    await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { vrc_settings: { stealth_mode: false } },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+
+    // Friend sync -> pending queue -> import & ignore -> no public leak (DemoFriend already in favorability must be skipped)
+    const pf = signVrc({ friends: [{ id: 'usr_1', display_name: 'CloudFriendNew' }, { id: 'usr_2', display_name: 'DemoFriend' }] }, 2);
+    const sfRes = (await anon.request('POST', '/admin/vrc-ingest.php?action=sync_friends', { body: pf.b, headers: pf.h })).json();
+    assert.equal(sfRes.added, 1);
+    const pAlert = signVrc({ type: 'auth_expired', message: 'Cookie expired in CI' }, 3);
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php?action=alert', { body: pAlert.b, headers: pAlert.h })).status, 200);
+
+    const vrcAdm = (await admin.request('GET', '/admin/api.php?action=get_vrc_admin')).json().data;
+    assert.equal(vrcAdm.alert_state.active, true);
+    assert.ok(vrcAdm.pending_friends.some((f) => f.display_name === 'CloudFriendNew'));
+    const pubLeakCheck = (await anon.request('GET', '/admin/vrc-status.php')).text();
+    assert.ok(!pubLeakCheck.includes('CloudFriendNew') && !pubLeakCheck.includes('auth_expired'));
+
+    await admin.request('POST', '/admin/api.php?action=vrc_pending_action', {
+        json: { op: 'import', names: ['CloudFriendNew'], score: 75 },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+    const importedFav = (await anon.request('GET', '/admin/favorability.php?action=query&username=CloudFriendNew')).json();
+    assert.equal(importedFav.found, true);
+    assert.equal(importedFav.data.score, 75);
 
     // 8. Backup XSS sanitization + retraction + password rotation session invalidation
     const bkName = (await admin.request('POST', '/admin/api.php?action=export_backup', { json: { note: 'ci' }, headers: { 'X-CSRF-Token': csrf } })).json().data.filename;

@@ -1153,7 +1153,7 @@
      * localStorage so a reload can build the page with it straight away. */
     var SETTINGS_KEY = 'gSiteSettings', SITE_NAME = 'LiquidHome';
     var SETTING_KEYS = ['site_name', 'title_prefix', 'title',
-        'accent_color', 'icp_text', 'icp_url', 'announcement',
+        'accent_color', 'icp_text', 'icp_url', 'announcement', 'vrc_public',
         'bg_mode', 'bg_image', 'bg_blur', 'bg_opacity', 'bg_updated_at', 'posts_enabled', 'project_link_confirm'];
     var settings = (function () { try { var v = JSON.parse(store(SETTINGS_KEY) || 'null'); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } })();
     var pendingHero = false;
@@ -1604,33 +1604,170 @@
             if (k < 1 && el.isConnected) requestAnimationFrame(frame);
         })(start);
     }
+    function fmtDurationShort(seconds) {
+        seconds = Math.max(0, Number(seconds) || 0);
+        if (seconds < 60) return seconds > 0 ? '不到 1 分钟' : '0 分钟';
+        var m = Math.floor(seconds / 60), h = Math.floor(m / 60), mm = m % 60;
+        return h ? h + ' 小时' + (mm ? ' ' + mm + ' 分' : '') : mm + ' 分钟';
+    }
+    function openVrcModal(d) {
+        if (!d || !d.configured || !d.available || !d.profile) return;
+        var st = vrcState(d), p = d.profile || {}, disp = d.display || {};
+        if (disp.show_profile_card === false && disp.show_heatmap === false) return;
+        var existing = $('#gVrcModal');
+        if (existing) existing.remove();
+
+        var back = document.activeElement;
+        var box = document.createElement('div');
+        box.id = 'gVrcModal';
+        box.className = 'g-confirm g-vrc-modal';
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-modal', 'true');
+        box.setAttribute('aria-labelledby', 'gVrcModalTitle');
+
+        var coverHtml = (disp.show_profile_card !== false && p.cover_url && safeUrl(p.cover_url, true))
+            ? '<div class="g-vrc-cover"><img src="' + esc(p.cover_url) + '" alt=""></div>'
+            : '';
+        var avatar = (p.avatar_url && safeUrl(p.avatar_url, true)) || site.avatar;
+        var badgesHtml = (disp.show_profile_card !== false && Array.isArray(p.badges) && p.badges.length)
+            ? '<div class="g-vrc-sec"><h4>徽章</h4><div class="g-vrc-chips">' + p.badges.map(function (b) {
+                return '<span class="g-vrc-chip"><img src="' + esc(b.image) + '" alt="">' + esc(b.name) + '</span>';
+            }).join('') + '</div></div>'
+            : '';
+        var groupsHtml = (disp.show_profile_card !== false && Array.isArray(p.groups) && p.groups.length)
+            ? '<div class="g-vrc-sec"><h4>代表群组</h4><div class="g-vrc-chips">' + p.groups.map(function (g) {
+                return '<span class="g-vrc-chip"><img src="' + esc(g.icon) + '" alt="">' + esc(g.name) + '</span>';
+            }).join('') + '</div></div>'
+            : '';
+        var bioHtml = (disp.show_profile_card !== false && p.bio)
+            ? '<div class="g-vrc-sec"><h4>个人签名</h4><p class="g-vrc-bio">' + esc(p.bio) + '</p></div>'
+            : '';
+
+        var heatHtml = '';
+        if (disp.show_heatmap !== false && Array.isArray(d.heatmap) && d.heatmap.length) {
+            var cells = d.heatmap.map(function (day) {
+                var sec = Number(day.seconds) || 0;
+                var lvl = sec <= 0 ? 0 : sec < 3600 ? 1 : sec < 10800 ? 2 : sec < 21600 ? 3 : 4;
+                return '<span class="g-heat-cell lv-' + lvl + '" title="' + esc(day.date + ' · ' + fmtDurationShort(sec)) + '"></span>';
+            }).join('');
+            var worldsHtml = Array.isArray(d.top_worlds) && d.top_worlds.length
+                ? '<ul class="g-vrc-worlds">' + d.top_worlds.map(function (w, i) {
+                    return '<li><span><b>#' + (i + 1) + '</b> ' + esc(w.name) + '</span><small>' + esc(w.visits + ' 次 · ' + fmtDurationShort(w.seconds)) + '</small></li>';
+                }).join('') + '</ul>'
+                : '<p class="g-vrc-empty">暂无公开世界足迹统计</p>';
+            heatHtml = '<div class="g-vrc-sec"><div class="g-vrc-sec-head"><h4>近 30 天在线热力图</h4><small>近 7 天累计 ' + esc(fmtDurationShort(d.week_seconds)) + '</small></div>' +
+                '<div class="g-vrc-heatmap">' + cells + '</div></div>' +
+                '<div class="g-vrc-sec"><h4>常去公开世界 Top 3</h4>' + worldsHtml + '</div>';
+        }
+
+        box.innerHTML =
+            '<div class="g-confirm-card g-vrc-dialog g-glass">' +
+                coverHtml +
+                '<button type="button" class="g-vrc-close" aria-label="关闭名片">×</button>' +
+                '<div class="g-vrc-head">' +
+                    '<img class="g-vrc-avatar" src="' + esc(avatar) + '" alt="">' +
+                    '<div class="g-vrc-title">' +
+                        '<h3 id="gVrcModalTitle">' + esc(p.display_name || 'VRChat 玩家') + '</h3>' +
+                        '<div class="g-vrc-sub">' +
+                            '<span class="g-vrc-pill" data-state="' + esc(st.key) + '"><span class="g-dot"></span>' + esc(st.label) + '</span>' +
+                            (p.pronouns ? '<span>' + esc(p.pronouns) + '</span>' : '') +
+                            (p.joined_date ? '<span>加入于 ' + esc(p.joined_date) + '</span>' : '') +
+                        '</div>' +
+                    '</div>' +
+                '</div>' +
+                (st.desc ? '<p class="g-vrc-status-line">“' + esc(st.desc) + '”</p>' : '') +
+                bioHtml + badgesHtml + groupsHtml + heatHtml +
+            '</div>';
+        document.body.appendChild(box);
+        void box.offsetWidth;
+        box.classList.add('is-open');
+        function close() {
+            document.removeEventListener('keydown', onKey, true);
+            box.classList.remove('is-open');
+            setTimeout(function () { box.remove(); }, 240);
+            if (back && back.focus) back.focus({ preventScroll: true });
+        }
+        function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+        document.addEventListener('keydown', onKey, true);
+        box.addEventListener('click', function (e) {
+            if (e.target.closest('.g-vrc-close') || !e.target.closest('.g-vrc-dialog')) close();
+        });
+        $('.g-vrc-close', box).focus({ preventScroll: true });
+    }
+
     function renderVrcHome(d) {
-        var st = vrcState(d), p = d && d.profile || {};
+        var pubOff = settings && settings.vrc_public === false;
+        var st = vrcState(d), p = d && d.profile || {}, disp = (d && d.display) || {};
         var me = $('#gMeStatus');
+        var joinGlow = !pubOff && st.key === 'join-me' && disp.join_me_glow !== false;
+        var mePill = $('.g-me');
+        if (mePill) mePill.classList.toggle('is-join-me', joinGlow);
         if (me) {
-            me.setAttribute('data-state', st.key);
-            $('#gMeText').innerHTML = st.key === 'unknown' ? 'VRChat 暂时连不上' : 'VRChat ' + esc(st.label) + (st.world ? ' <em>· ' + esc(st.world) + '</em>' : '');
+            me.hidden = pubOff;
+            if (!pubOff) {
+                me.setAttribute('data-state', st.key);
+                var worldText = (disp.show_world !== false && st.world) ? ' <em>· ' + esc(st.world) + '</em>' : '';
+                $('#gMeText').innerHTML = st.key === 'unknown' ? 'VRChat 暂时连不上' : 'VRChat ' + esc(st.label) + worldText;
+            }
         }
         var card = $('#gStatus');
         if (!card) return;
+        card.hidden = pubOff;
+        if (pubOff) return;
+
         card.setAttribute('data-state', st.key);
         card.setAttribute('data-sync', st.sync);
+        card.classList.toggle('is-join-me', joinGlow);
         var live = $('.g-live', card);
         if (live) live.textContent = vrcSyncText(d, st);
         $('#gState').textContent = st.label;
-        // Away (offline, or the status can't be read): the two meters would both be empty, so they
-        // are hidden and the card says the one thing that is known. Nothing here claims when the
-        // last session was: the monitor also reports when the PC merely starts.
-        var away = st.key === 'offline' || st.key === 'unknown', today = vrcToday(d);
+
+        var showDur = disp.show_duration !== false;
+        var away = !showDur || st.key === 'offline' || st.key === 'unknown', today = vrcToday(d);
         card.classList.toggle('is-away', away);
         var mins = Math.floor((Number(today) || 0) / 60);
         var played = mins >= 60 ? Math.floor(mins / 60) + ' 小时' + (mins % 60 ? ' ' + (mins % 60) + ' 分' : '') : mins + ' 分钟';
-        $('#gDesc').textContent = st.desc ? '“' + st.desc + '”' : st.key === 'offline' ? (mins >= 1 ? '今天玩了 ' + played : '现在不在 VRChat 里') : '';
-        rollTime($('#gToday'), today);
-        rollTime($('#gSession'), st.sync === 'stale' ? 0 : p.session_seconds);
-        var world = $('#gWorldTag'), group = $('#gGroupTag'), groupName = p.groups && p.groups[0] && p.groups[0].name;
-        world.hidden = !st.world; $('#gWorld').textContent = st.world;
-        group.hidden = !groupName; $('#gGroup').textContent = groupName || '';
+        var descText = (disp.show_status_desc !== false && st.desc)
+            ? '“' + st.desc + '”'
+            : joinGlow
+                ? '欢迎来找我玩！'
+                : (st.key === 'offline' && showDur ? (mins >= 1 ? '今天玩了 ' + played : '现在不在 VRChat 里') : '');
+        $('#gDesc').textContent = descText;
+        rollTime($('#gToday'), showDur ? today : 0);
+        rollTime($('#gSession'), (!showDur || st.sync === 'stale') ? 0 : p.session_seconds);
+        var world = $('#gWorldTag'), group = $('#gGroupTag'), groupName = (disp.show_profile_card !== false && p.groups && p.groups[0] && p.groups[0].name) || '';
+        world.hidden = !(disp.show_world !== false && st.world); $('#gWorld').textContent = st.world || '';
+        group.hidden = !groupName; $('#gGroup').textContent = groupName;
+
+        var canOpenDetail = !!(d && d.configured && d.available && (disp.show_profile_card !== false || disp.show_heatmap !== false));
+        card.classList.toggle('is-clickable', canOpenDetail);
+        if (canOpenDetail) {
+            card.setAttribute('role', 'button');
+            card.tabIndex = 0;
+            card.setAttribute('aria-label', '点击查看 VRChat 完整名片与近 30 天足迹');
+        } else {
+            card.removeAttribute('role');
+            card.removeAttribute('tabindex');
+            card.removeAttribute('aria-label');
+        }
+        var moreTip = $('.g-vrc-more-hint', card);
+        if (canOpenDetail && !moreTip) {
+            card.insertAdjacentHTML('beforeend', '<div class="g-vrc-more-hint">点击查看名片与近 30 天足迹 ↗</div>');
+        } else if (!canOpenDetail && moreTip) {
+            moreTip.remove();
+        }
+        if (!card.dataset.vrcClickReady) {
+            card.dataset.vrcClickReady = '1';
+            card.addEventListener('click', function () {
+                if (card.classList.contains('is-clickable') && vrc.data) openVrcModal(vrc.data);
+            });
+            card.addEventListener('keydown', function (e) {
+                if ((e.key === 'Enter' || e.key === ' ') && card.classList.contains('is-clickable') && vrc.data) {
+                    e.preventDefault();
+                    openVrcModal(vrc.data);
+                }
+            });
+        }
     }
 
     /* Photo strip: drag with the mouse, flick to throw, settle on a photo */

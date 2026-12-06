@@ -7,25 +7,32 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../app/bootstrap.php';
 require_once LH_APP_DIR . '/vrc.php';
+require_once LH_APP_DIR . '/smtp.php';
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
 }
 
-lh_rate_limit('vrc_ingest', 60, 60);
+$action = (string) ($_GET['action'] ?? 'status');
+if (!in_array($action, ['status', 'sync_friends', 'alert'], true)) {
+    lh_json_response(['success' => false, 'message' => 'Unsupported action.'], 400);
+}
+
+lh_rate_limit('vrc_ingest', 90, 60);
 
 $secret = lh_vrc_secret();
 if (strlen($secret) < 32) {
     lh_json_response(['success' => false, 'message' => 'VRChat bridge is not configured.'], 503);
 }
 
+$maxBody = $action === 'sync_friends' ? 262144 : 16384;
 $contentLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
-if ($contentLength <= 0 || $contentLength > 16384) {
+if ($contentLength <= 0 || $contentLength > $maxBody) {
     lh_json_response(['success' => false, 'message' => 'Invalid request size.'], 413);
 }
 
-$body = (string) @file_get_contents('php://input', false, null, 0, 16385);
-if (strlen($body) > 16384) {
+$body = (string) @file_get_contents('php://input', false, null, 0, $maxBody + 1);
+if (strlen($body) > $maxBody) {
     lh_json_response(['success' => false, 'message' => 'Invalid request size.'], 413);
 }
 
@@ -45,9 +52,206 @@ if (!is_array($input)) {
     lh_json_response(['success' => false, 'message' => 'Invalid JSON payload.'], 400);
 }
 
+$replayKey = hash('sha256', $timestamp . '.' . $signature);
+$lowerName = static fn(string $s): string => function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s);
+
+// 1. 好友待录入同步
+if ($action === 'sync_friends') {
+    $adminContent = lh_admin_content();
+    $vrcSettings = is_array($adminContent['vrc_settings'] ?? null) ? $adminContent['vrc_settings'] : [];
+    if (empty($vrcSettings['friend_sync_enabled'])) {
+        lh_json_response(['success' => true, 'skipped' => true, 'message' => 'Friend sync disabled by admin.']);
+    }
+
+    $existingUsers = [];
+    foreach (lh_read('favorability') as $rec) {
+        if (is_array($rec) && !empty($rec['username'])) {
+            $existingUsers[$lowerName(trim((string) $rec['username']))] = true;
+        }
+    }
+
+    $incoming = [];
+    foreach (array_slice((array) ($input['friends'] ?? []), 0, 1500) as $f) {
+        if (!is_array($f)) {
+            continue;
+        }
+        $name = lh_limit_str(trim((string) ($f['display_name'] ?? '')), 100);
+        if ($name === '') {
+            continue;
+        }
+        $incoming[$lowerName($name)] = [
+            'display_name' => $name,
+            'vrc_id'       => lh_limit_str(preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($f['id'] ?? '')) ?? '', 64),
+        ];
+    }
+
+    try {
+        $duplicate = false;
+        $added = 0;
+        $pendingCount = 0;
+        lh_update('vrc_status', static function (array $prev) use ($replayKey, $incoming, $existingUsers, $lowerName, &$duplicate, &$added, &$pendingCount): array {
+            $now = time();
+            $recent = is_array($prev['_recent_sigs'] ?? null) ? $prev['_recent_sigs'] : [];
+            foreach ($recent as $k => $exp) {
+                if (!is_int($exp) || $exp < $now) {
+                    unset($recent[$k]);
+                }
+            }
+            if (isset($recent[$replayKey])) {
+                $duplicate = true;
+                return $prev;
+            }
+            $recent[$replayKey] = $now + 360;
+            if (count($recent) > 120) {
+                $recent = array_slice($recent, -100, null, true);
+            }
+
+            $ignoredSet = [];
+            foreach ((array) ($prev['_ignored_friends'] ?? []) as $ig) {
+                if (is_string($ig) && trim($ig) !== '') {
+                    $ignoredSet[$lowerName(trim($ig))] = true;
+                }
+            }
+            $pendingMap = [];
+            foreach ((array) ($prev['_pending_friends'] ?? []) as $pf) {
+                if (!is_array($pf) || empty($pf['display_name'])) {
+                    continue;
+                }
+                $k = $lowerName(trim((string) $pf['display_name']));
+                if (!isset($existingUsers[$k]) && !isset($ignoredSet[$k])) {
+                    $pendingMap[$k] = $pf;
+                }
+            }
+            $nowIso = gmdate(DATE_ATOM);
+            foreach ($incoming as $k => $row) {
+                if (isset($existingUsers[$k]) || isset($ignoredSet[$k]) || isset($pendingMap[$k])) {
+                    continue;
+                }
+                $pendingMap[$k] = [
+                    'display_name' => $row['display_name'],
+                    'vrc_id'       => $row['vrc_id'],
+                    'seen_at'      => $nowIso,
+                ];
+                $added++;
+            }
+            $prev['_recent_sigs'] = $recent;
+            $prev['_pending_friends'] = array_slice(array_values($pendingMap), 0, 500);
+            $pendingCount = count($prev['_pending_friends']);
+            return $prev;
+        });
+        if ($duplicate) {
+            lh_json_response(['success' => false, 'message' => 'Replay request rejected.'], 409);
+        }
+        if ($added > 0) {
+            lh_append_log('vrc_sync_friends', 'VRChat 云端监控同步新好友 ' . $added . ' 位（待后台整理）');
+        }
+        lh_json_response(['success' => true, 'added' => $added, 'pending_count' => $pendingCount]);
+    } catch (Throwable $e) {
+        lh_json_response(['success' => false, 'message' => 'Failed to store pending friends.'], 500);
+    }
+}
+
+// 2. Cookie 失效 / 异常告警通知
+if ($action === 'alert') {
+    $type = strtolower(trim((string) ($input['type'] ?? 'sync_error')));
+    if (!in_array($type, ['auth_expired', 'sync_error', 'recovered'], true)) {
+        $type = 'sync_error';
+    }
+    $msg = lh_vrc_text($input['message'] ?? 'VRChat 监控同步异常，请检查运行日志或重新登录。', 240);
+
+    $adminContent = lh_admin_content();
+    $vrcSettings = is_array($adminContent['vrc_settings'] ?? null) ? $adminContent['vrc_settings'] : [];
+    $shouldEmail = false;
+
+    try {
+        $duplicate = false;
+        lh_update('vrc_status', static function (array $prev) use ($replayKey, $type, $msg, $vrcSettings, &$duplicate, &$shouldEmail): array {
+            $now = time();
+            $recent = is_array($prev['_recent_sigs'] ?? null) ? $prev['_recent_sigs'] : [];
+            foreach ($recent as $k => $exp) {
+                if (!is_int($exp) || $exp < $now) {
+                    unset($recent[$k]);
+                }
+            }
+            if (isset($recent[$replayKey])) {
+                $duplicate = true;
+                return $prev;
+            }
+            $recent[$replayKey] = $now + 360;
+            if (count($recent) > 120) {
+                $recent = array_slice($recent, -100, null, true);
+            }
+
+            $alertState = is_array($prev['_alert_state'] ?? null) ? $prev['_alert_state'] : [];
+            $lastSent = is_array($alertState['last_sent'] ?? null) ? $alertState['last_sent'] : [];
+            if ($type === 'recovered') {
+                $alertState['active'] = false;
+                $alertState['type'] = 'recovered';
+                $alertState['message'] = $msg;
+                $alertState['at'] = gmdate(DATE_ATOM);
+            } else {
+                $alertState['active'] = true;
+                $alertState['type'] = $type;
+                $alertState['message'] = $msg;
+                $alertState['at'] = gmdate(DATE_ATOM);
+                $prevSent = (int) ($lastSent[$type] ?? 0);
+                if (!empty($vrcSettings['alert_email_enabled']) && ($now - $prevSent) >= 43200) {
+                    $shouldEmail = true;
+                    $lastSent[$type] = $now;
+                }
+            }
+            $alertState['last_sent'] = $lastSent;
+            $prev['_recent_sigs'] = $recent;
+            $prev['_alert_state'] = $alertState;
+            return $prev;
+        });
+        if ($duplicate) {
+            lh_json_response(['success' => false, 'message' => 'Replay request rejected.'], 409);
+        }
+    } catch (Throwable $e) {
+        lh_json_response(['success' => false, 'message' => 'Failed to save alert state.'], 500);
+    }
+
+    $emailed = false;
+    if ($shouldEmail) {
+        try {
+            $smtp = LiquidSmtpClient::resolveConfig(lh_read('admin'));
+            $recipient = trim((string) ($vrcSettings['alert_email_to'] ?? ''));
+            if ($recipient === '') {
+                $recipient = trim((string) ($smtp['from_email'] ?: ($adminContent['contact']['email'] ?? '') ?: $smtp['username']));
+            }
+            if (!empty($smtp['enabled']) && !empty($smtp['host']) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+                $siteName = (string) ($adminContent['site_name'] ?? 'LiquidHome');
+                $subject = '[' . $siteName . '] VRChat 监控状态异常提醒';
+                $mailBody = "你好，你的 {$siteName} VRChat 监控服务报告了异常：\n\n"
+                    . "告警类型：{$type}\n"
+                    . "详细说明：{$msg}\n"
+                    . "触发时间：" . date('Y-m-d H:i:s') . "\n\n"
+                    . "若为 Cookie 登录态失效（auth_expired），请在 1Panel 容器终端执行：\n"
+                    . "python bridge.py login\n"
+                    . "重新完成登录后即可自动恢复同步（同一类型告警每 12 小时最多邮件提醒一次）。";
+                $client = new LiquidSmtpClient($smtp);
+                $client->send($smtp['from_email'] ?: $smtp['username'], $smtp['from_name'] ?: $siteName, $recipient, $subject, $mailBody);
+                $emailed = true;
+            }
+        } catch (Throwable $mailErr) {
+            error_log('[LiquidHome VRC Alert Mail] ' . $mailErr->getMessage());
+        }
+    }
+
+    lh_append_log('vrc_alert_' . $type, $msg . ($emailed ? '（已发送提醒邮件）' : ''));
+    lh_json_response(['success' => true, 'emailed' => $emailed]);
+}
+
+// 3. 标准实时状态推送
 $status = strtolower(trim((string) ($input['status'] ?? 'offline')));
 if (!in_array($status, ['active', 'join me', 'ask me', 'busy', 'offline'], true)) {
     $status = 'offline';
+}
+
+$instancePrivacy = strtolower(trim((string) ($input['instance_privacy'] ?? '')));
+if (!in_array($instancePrivacy, ['public', 'group_public', 'friends_plus', 'friends', 'invite_plus', 'invite', 'private', 'offline', ''], true)) {
+    $instancePrivacy = '';
 }
 
 $displayName = lh_vrc_text($input['display_name'] ?? 'VRChat User', 80);
@@ -94,6 +298,7 @@ if ($ttl < 10 || $ttl > 86400) {
     $ttl = 20;
 }
 
+$todaySeconds = max(0, min(86400, (int) ($input['today_seconds'] ?? 0)));
 $cache = [
     'configured'      => true,
     'available'       => true,
@@ -103,6 +308,7 @@ $cache = [
     'profile'         => [
         'display_name'       => $displayName !== '' ? $displayName : 'VRChat User',
         'status'             => $status,
+        'instance_privacy'   => $instancePrivacy,
         'status_description' => $description,
         'avatar_url'         => $avatarUrl,
         'bio'                => $bio,
@@ -113,16 +319,14 @@ $cache = [
         'groups'             => $groups,
         'world_label'        => $worldLabel,
         'session_seconds'    => max(0, min(864000, (int) ($input['session_seconds'] ?? 0))),
-        'today_seconds'      => max(0, min(86400, (int) ($input['today_seconds'] ?? 0))),
+        'today_seconds'      => $todaySeconds,
     ],
     'message' => '',
 ];
 
-$replayKey = hash('sha256', $timestamp . '.' . $signature);
-
 try {
     $duplicate = false;
-    lh_update('vrc_status', static function (array $prev) use ($cache, $replayKey, &$duplicate): array {
+    lh_update('vrc_status', static function (array $prev) use ($cache, $replayKey, $status, $instancePrivacy, $worldLabel, $todaySeconds, &$duplicate): array {
         $now = time();
         $recent = is_array($prev['_recent_sigs'] ?? null) ? $prev['_recent_sigs'] : [];
         foreach ($recent as $k => $exp) {
@@ -138,8 +342,55 @@ try {
         if (count($recent) > 120) {
             $recent = array_slice($recent, -100, null, true);
         }
+
+        // 近 60 天每日在线时长历史（用于热力图）
+        $hist = is_array($prev['daily_history'] ?? null) ? $prev['daily_history'] : [];
+        $todayKey = date('Y-m-d', $now);
+        $hist[$todayKey] = max((int) ($hist[$todayKey] ?? 0), $todaySeconds);
+        ksort($hist);
+        if (count($hist) > 60) {
+            $hist = array_slice($hist, -60, null, true);
+        }
+
+        // 仅统计公开世界足迹，私密/邀请/仅好友房绝不落入公开排行
+        $worldStats = is_array($prev['world_stats'] ?? null) ? $prev['world_stats'] : [];
+        $isPublicRoom = $status !== 'offline' && $worldLabel !== '' && in_array($instancePrivacy, ['public', 'group_public', 'friends_plus', ''], true);
+        if ($isPublicRoom) {
+            $prevTime = !empty($prev['updated_at']) ? (int) strtotime((string) $prev['updated_at']) : 0;
+            $delta = ($prevTime > 0 && $now >= $prevTime) ? min(600, $now - $prevTime) : 0;
+            $prevWorld = is_array($prev['profile'] ?? null) ? (string) ($prev['profile']['world_label'] ?? '') : '';
+            $entry = is_array($worldStats[$worldLabel] ?? null) ? $worldStats[$worldLabel] : ['visits' => 0, 'seconds' => 0];
+            if ($prevWorld !== $worldLabel || $entry['visits'] === 0) {
+                $entry['visits'] = (int) $entry['visits'] + 1;
+            }
+            $entry['seconds'] = (int) $entry['seconds'] + $delta;
+            $worldStats[$worldLabel] = $entry;
+            if (count($worldStats) > 30) {
+                uasort($worldStats, static fn(array $a, array $b): int => ((int) ($b['seconds'] ?? 0)) <=> ((int) ($a['seconds'] ?? 0)));
+                $worldStats = array_slice($worldStats, 0, 30, true);
+            }
+        }
+
         $next = $cache;
         $next['_recent_sigs'] = $recent;
+        $next['daily_history'] = $hist;
+        $next['world_stats'] = $worldStats;
+        if (isset($prev['_pending_friends'])) {
+            $next['_pending_friends'] = $prev['_pending_friends'];
+        }
+        if (isset($prev['_ignored_friends'])) {
+            $next['_ignored_friends'] = $prev['_ignored_friends'];
+        }
+        if (isset($prev['_alert_state'])) {
+            $alertState = $prev['_alert_state'];
+            if (!empty($alertState['active'])) {
+                $alertState['active'] = false;
+                $alertState['type'] = 'recovered';
+                $alertState['message'] = '监控状态推送已恢复正常';
+                $alertState['at'] = gmdate(DATE_ATOM);
+            }
+            $next['_alert_state'] = $alertState;
+        }
         return $next;
     });
     if ($duplicate) {

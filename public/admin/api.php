@@ -162,6 +162,7 @@ try {
     $adminGetActions = [
         'get_overview', 'get_admin_content', 'get_stats', 'get_all_posts', 'get_post',
         'get_messages', 'get_smtp', 'get_operation_logs', 'list_backups', 'download_backup',
+        'get_vrc_admin',
     ];
     if (in_array($action, $adminGetActions, true)) {
         if ($method !== 'GET') {
@@ -299,6 +300,48 @@ try {
             lh_json_response(['success' => true, 'data' => array_values(array_filter(lh_read('operation_logs'), 'is_array'))]);
         }
 
+        if ($action === 'get_vrc_admin') {
+            require_once LH_APP_DIR . '/vrc.php';
+            $admContent = lh_admin_content();
+            $cache = lh_read('vrc_status', []);
+            if (lh_vrc_secret() !== '' && empty($cache)) {
+                $cache = ['configured' => true];
+            }
+            $vrcSettings = is_array($admContent['vrc_settings'] ?? null) ? $admContent['vrc_settings'] : lh_default_vrc_settings();
+            $projected = lh_vrc_public_status($cache, null, $vrcSettings);
+
+            $lowerFn = static fn(string $s): string => function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s);
+            $existing = [];
+            foreach (lh_read('favorability') as $rec) {
+                if (is_array($rec) && !empty($rec['username'])) {
+                    $existing[$lowerFn(trim((string) $rec['username']))] = true;
+                }
+            }
+            $pending = [];
+            foreach ((array) ($cache['_pending_friends'] ?? []) as $pf) {
+                if (is_array($pf) && !empty($pf['display_name'])) {
+                    if (!isset($existing[$lowerFn(trim((string) $pf['display_name']))])) {
+                        $pending[] = $pf;
+                    }
+                }
+            }
+            $smtpCfg = LiquidSmtpClient::resolveConfig(lh_read('admin'));
+            lh_json_response([
+                'success' => true,
+                'data'    => [
+                    'vrc_public'        => !empty($admContent['vrc_public']),
+                    'vrc_settings'      => $vrcSettings,
+                    'status'            => $projected,
+                    'updated_at'        => (string) ($cache['updated_at'] ?? ''),
+                    'alert_state'       => is_array($cache['_alert_state'] ?? null) ? $cache['_alert_state'] : ['active' => false],
+                    'pending_friends'   => array_values($pending),
+                    'ignored_count'     => count((array) ($cache['_ignored_friends'] ?? [])),
+                    'secret_configured' => lh_vrc_secret() !== '',
+                    'smtp_ready'        => !empty($smtpCfg['enabled']) && !empty($smtpCfg['host']),
+                ],
+            ]);
+        }
+
         if ($action === 'list_backups') {
             lh_json_response(['success' => true, 'data' => lh_list_backups()]);
         }
@@ -363,6 +406,13 @@ try {
                 }
                 if (isset($body['vrc_public'])) {
                     $base['vrc_public'] = (bool) $body['vrc_public'];
+                }
+                if (isset($body['vrc_settings']) && is_array($body['vrc_settings'])) {
+                    $mergedVrc = array_merge(
+                        is_array($base['vrc_settings'] ?? null) ? $base['vrc_settings'] : lh_default_vrc_settings(),
+                        $body['vrc_settings']
+                    );
+                    $base['vrc_settings'] = lh_sanitize_vrc_settings($mergedVrc);
                 }
                 if (isset($body['favorability_enabled'])) {
                     $base['favorability_enabled'] = (bool) $body['favorability_enabled'];
@@ -884,6 +934,96 @@ try {
             }
             lh_append_log('save_vrc_secret', $secret === '' ? '清空了 VRChat Bridge 密钥并清除状态缓存' : '更新了 VRChat Bridge 密钥');
             lh_json_response(['success' => true, 'message' => 'VRChat Bridge 密钥设置已保存。']);
+        }
+
+        case 'vrc_pending_action': {
+            $op = (string) ($body['op'] ?? '');
+            $lowerFn = static fn(string $s): string => function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s);
+            if ($op === 'clear_alert') {
+                lh_update('vrc_status', static function (array $prev): array {
+                    if (is_array($prev['_alert_state'] ?? null)) {
+                        $prev['_alert_state']['active'] = false;
+                    }
+                    return $prev;
+                });
+                lh_json_response(['success' => true, 'message' => '已清除告警提示。']);
+            }
+            if ($op === 'clear_ignored') {
+                lh_update('vrc_status', static function (array $prev): array {
+                    $prev['_ignored_friends'] = [];
+                    return $prev;
+                });
+                lh_json_response(['success' => true, 'message' => '已重置忽略好友名单。']);
+            }
+            $names = [];
+            foreach (array_slice((array) ($body['names'] ?? []), 0, 500) as $n) {
+                $clean = lh_limit_str(trim((string) $n), 100);
+                if ($clean !== '') {
+                    $names[$lowerFn($clean)] = $clean;
+                }
+            }
+            if (empty($names)) {
+                lh_json_response(['success' => false, 'message' => '请至少选择一位好友。'], 422);
+            }
+            if ($op === 'import') {
+                $score = (int) ($body['score'] ?? -1);
+                if ($score < -1 || $score > 100) {
+                    lh_json_response(['success' => false, 'message' => '好感度分数须在 -1 到 100 之间。'], 422);
+                }
+                $date = date('Y-m-d');
+                $imported = 0;
+                lh_update('favorability', static function (array $records) use ($names, $score, $date, $lowerFn, &$imported): array {
+                    $map = [];
+                    foreach ($records as $r) {
+                        if (is_array($r) && !empty($r['username'])) {
+                            $map[$lowerFn((string) $r['username'])] = $r;
+                        }
+                    }
+                    foreach ($names as $k => $displayName) {
+                        if (!isset($map[$k])) {
+                            $map[$k] = ['username' => $displayName, 'score' => $score, 'update_date' => $date];
+                            $imported++;
+                        }
+                    }
+                    return array_values($map);
+                }, true, '从 VRChat 待整理队列导入好感度');
+                lh_update('vrc_status', static function (array $prev) use ($names, $lowerFn): array {
+                    $nextPending = [];
+                    foreach ((array) ($prev['_pending_friends'] ?? []) as $pf) {
+                        if (is_array($pf) && !empty($pf['display_name']) && !isset($names[$lowerFn((string) $pf['display_name'])])) {
+                            $nextPending[] = $pf;
+                        }
+                    }
+                    $prev['_pending_friends'] = $nextPending;
+                    return $prev;
+                });
+                lh_append_log('vrc_import_friends', '从 VRChat 新好友队列导入 ' . $imported . ' 位到好感度名单');
+                lh_json_response(['success' => true, 'imported' => $imported, 'message' => '已导入 ' . $imported . ' 位好友到好感度名单。']);
+            }
+            if ($op === 'ignore') {
+                lh_update('vrc_status', static function (array $prev) use ($names, $lowerFn): array {
+                    $ignored = [];
+                    foreach ((array) ($prev['_ignored_friends'] ?? []) as $ig) {
+                        if (is_string($ig) && trim($ig) !== '') {
+                            $ignored[$lowerFn(trim($ig))] = trim($ig);
+                        }
+                    }
+                    foreach ($names as $k => $v) {
+                        $ignored[$k] = $v;
+                    }
+                    $nextPending = [];
+                    foreach ((array) ($prev['_pending_friends'] ?? []) as $pf) {
+                        if (is_array($pf) && !empty($pf['display_name']) && !isset($names[$lowerFn((string) $pf['display_name'])])) {
+                            $nextPending[] = $pf;
+                        }
+                    }
+                    $prev['_ignored_friends'] = array_slice(array_values($ignored), 0, 2000);
+                    $prev['_pending_friends'] = $nextPending;
+                    return $prev;
+                });
+                lh_json_response(['success' => true, 'message' => '已忽略所选好友。']);
+            }
+            lh_json_response(['success' => false, 'message' => '不支持的操作类型。'], 400);
         }
 
         default:

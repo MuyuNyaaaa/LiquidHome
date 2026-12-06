@@ -74,6 +74,49 @@ function lh_sanitize_favorability_rules(array $raw): array
     ];
 }
 
+function lh_default_vrc_settings(): array
+{
+    return [
+        'stealth_mode'        => false,
+        'show_world'          => true,
+        'hide_private_world'  => true,
+        'private_world_label' => '私密空间',
+        'show_status_desc'    => true,
+        'show_duration'       => true,
+        'show_heatmap'        => true,
+        'show_profile_card'   => true,
+        'join_me_glow'        => true,
+        'friend_sync_enabled' => false,
+        'alert_email_enabled' => false,
+        'alert_email_to'      => '',
+    ];
+}
+
+function lh_sanitize_vrc_settings(array $raw): array
+{
+    $def = lh_default_vrc_settings();
+    $boolKeys = [
+        'stealth_mode', 'show_world', 'hide_private_world', 'show_status_desc',
+        'show_duration', 'show_heatmap', 'show_profile_card', 'join_me_glow',
+        'friend_sync_enabled', 'alert_email_enabled',
+    ];
+    $out = $def;
+    foreach ($boolKeys as $k) {
+        if (array_key_exists($k, $raw)) {
+            $out[$k] = !empty($raw[$k]);
+        }
+    }
+    if (isset($raw['private_world_label'])) {
+        $lbl = lh_limit_str(trim((string) $raw['private_world_label']), 40);
+        $out['private_world_label'] = $lbl !== '' ? $lbl : $def['private_world_label'];
+    }
+    if (isset($raw['alert_email_to'])) {
+        $mail = trim((string) $raw['alert_email_to']);
+        $out['alert_email_to'] = ($mail !== '' && filter_var($mail, FILTER_VALIDATE_EMAIL)) ? lh_limit_str($mail, 120) : '';
+    }
+    return $out;
+}
+
 function lh_default_content(): array
 {
     return [
@@ -112,6 +155,7 @@ function lh_default_content(): array
         'posts_enabled'        => true,
         'project_link_confirm' => true,
         'vrc_public'           => false,
+        'vrc_settings'         => lh_default_vrc_settings(),
         'favorability_enabled' => false,
         'favorability_rules'   => lh_default_favorability_rules(),
     ];
@@ -129,6 +173,9 @@ function lh_admin_content(): array
     $content['favorability_rules'] = lh_sanitize_favorability_rules(
         is_array($stored['favorability_rules'] ?? null) ? $stored['favorability_rules'] : []
     );
+    $content['vrc_settings'] = lh_sanitize_vrc_settings(
+        is_array($stored['vrc_settings'] ?? null) ? $stored['vrc_settings'] : []
+    );
     return $content;
 }
 
@@ -145,6 +192,16 @@ function lh_public_content(): array
     if (empty($content['music_player']['enabled'])) {
         $content['music_player']['playlist'] = [];
     }
+    // 剥离仅供后台/告警使用的内部 VRC 设置，只留纯展示布尔项
+    $vrc = is_array($content['vrc_settings'] ?? null) ? $content['vrc_settings'] : lh_default_vrc_settings();
+    $content['vrc_settings'] = [
+        'show_world'        => !empty($vrc['show_world']),
+        'show_status_desc'  => !empty($vrc['show_status_desc']),
+        'show_duration'     => !empty($vrc['show_duration']),
+        'show_heatmap'      => !empty($vrc['show_heatmap']),
+        'show_profile_card' => !empty($vrc['show_profile_card']),
+        'join_me_glow'      => !empty($vrc['join_me_glow']),
+    ];
     return $content;
 }
 
@@ -392,6 +449,9 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
         }
         if (isset($payload['favorability_rules']) && is_array($payload['favorability_rules'])) {
             $payload['favorability_rules'] = lh_sanitize_favorability_rules($payload['favorability_rules']);
+        }
+        if (isset($payload['vrc_settings']) && is_array($payload['vrc_settings'])) {
+            $payload['vrc_settings'] = lh_sanitize_vrc_settings($payload['vrc_settings']);
         }
         return $payload;
     }

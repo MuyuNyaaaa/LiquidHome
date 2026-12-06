@@ -1,0 +1,31 @@
+# LiquidHome VRChat 云端监控容器（适用 1Panel / Docker Compose）
+
+彻底告别在本地电脑挂后台 `.exe`，把轻量化 Python 监控服务直接部署在你的 **1Panel / Docker 服务器**上：
+
+- **本机零进程**：支持 Quest 一体机、换电脑玩或不开主机时同样不掉线、不 `stale`。
+- **不存明文密码**：仅通过一次性交互登录保存 `auth` / `twoFactorAuth` Cookie（`0600` 权限存在 `./data/session.json`）。
+- **低频合规防风控**：默认每 **120 秒**（强制最低 60 秒）轮询一次，世界与群组信息自动内存缓存。
+- **隐私分级推送**：自动识别 `public` / `friends+` / `invite` / `private` 房间类型，配合网站后台一键对私密房脱敏隐藏。
+- **效率联动**：可选低频同步新加的 VRChat 好友到网站后台「待整理好感度队列」；Cookie 失效时自动触发网站 SMTP 邮件提醒。
+
+---
+
+## 1Panel 保姆级部署步骤
+
+1. 在 LiquidHome 网站后台 **「音乐与状态联动 → VRChat 状态 Bridge」** 点击 **「随机生成」** 并 **「保存密钥」**。
+2. 将 `vrc-cloud-bridge/` 目录上传到服务器（例如 `/opt/1panel/apps/vrc-cloud-bridge/`），在同级目录复制配置：
+   ```bash
+   cp .env.example .env
+   ```
+   编辑 `.env`，填写你的网站接收地址 `LH_ENDPOINT`（如 `https://你的域名/admin/vrc-ingest.php`）和刚才保存的 `LH_SECRET`。
+3. 打开 **1Panel → 容器 → 编排 → 创建编排**：
+   - 将 `docker-compose.yml` 粘贴进去（或选择目录中的 `docker-compose.yml`），点击确认自动构建并启动容器。
+4. 进入该容器的 **终端**，执行一次交互登录（按提示输入 VRChat 账号、密码与 2FA 邮件/动态验证码）：
+   ```bash
+   python bridge.py login
+   ```
+   登录成功后无需重启容器，守护进程会自动热加载 Cookie 并开始向首页实时推送状态！
+
+> **补充指令**：
+> - 单次手动测试推送：`python bridge.py once`
+> - 若服务器已有代理出口：在 `.env` 中取消 `HTTPS_PROXY` 注释并填入代理地址后重建容器。
