@@ -311,7 +311,7 @@ async function runDriverSuite(driver) {
 async function main() {
     runPhpUnitChecks();
     let serverLogs = '';
-    const srv = spawn(PHP_BIN, ['-S', `127.0.0.1:${PORT}`, '-t', PUBLIC_DIR], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const srv = spawn(PHP_BIN, ['-d', 'opcache.jit=0', '-S', `127.0.0.1:${PORT}`, '-t', PUBLIC_DIR], { stdio: ['ignore', 'pipe', 'pipe'] });
     srv.stdout.on('data', (d) => { serverLogs += d.toString(); });
     srv.stderr.on('data', (d) => { serverLogs += d.toString(); });
 
