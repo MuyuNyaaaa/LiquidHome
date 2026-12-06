@@ -7,7 +7,7 @@ try {
     lh_require_admin();
     $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
     if ($method === 'GET') {
-        lh_json_response(['success' => true, 'data' => lh_music_tracks()]);
+        lh_json_response(['success' => true, 'data' => lh_music_tracks(true)]);
     }
     if ($method !== 'POST') {
         lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
@@ -18,7 +18,7 @@ try {
     $url = (string) ($body['url'] ?? '');
     $lyrics = (string) ($body['lyrics'] ?? '');
     $valid = false;
-    foreach (lh_music_tracks() as $song) {
+    foreach (lh_music_tracks(true) as $song) {
         if ($song['url'] === $url) {
             $valid = true;
             break;

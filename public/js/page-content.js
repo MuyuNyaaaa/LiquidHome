@@ -383,9 +383,12 @@
             meta.appendChild(name); meta.appendChild(time); header.appendChild(avatar); header.appendChild(meta);
             var badge = document.createElement('span'); badge.className = 'reply-badge'; badge.textContent = '已回复'; header.appendChild(badge); item.appendChild(header);
             var content = document.createElement('div'); content.className = 'reply-content';
-            var user = document.createElement('div'); user.className = 'reply-user'; user.textContent = '用户：' + (reply.message_preview || '');
-            var admin = document.createElement('div'); admin.className = 'reply-admin'; admin.textContent = '管理员：' + (reply.reply_preview || '');
-            content.appendChild(user); content.appendChild(admin); item.appendChild(content); container.appendChild(item);
+            if (reply.message_preview) {
+                var user = document.createElement('div'); user.className = 'reply-user'; user.textContent = '用户：' + reply.message_preview;
+                content.appendChild(user);
+            }
+            var admin = document.createElement('div'); admin.className = 'reply-admin'; admin.textContent = '站长回复：' + (reply.reply_preview || '');
+            content.appendChild(admin); item.appendChild(content); container.appendChild(item);
         });
     }
 

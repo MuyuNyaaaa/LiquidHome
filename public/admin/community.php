@@ -9,9 +9,7 @@ function lh_wall_visitor(): string
     if (!preg_match('/^[a-f0-9]{64}$/', $cookie)) {
         $cookie = bin2hex(random_bytes(32));
         $base = str_replace('\\', '/', dirname(dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/admin/community.php'))));
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https'
-            || (int) ($_SERVER['SERVER_PORT'] ?? 80) === 443;
+        $isHttps = lh_is_https();
         setcookie('site_wall_visitor', $cookie, [
             'expires'  => time() + 31536000,
             'path'     => rtrim($base, '/') . '/',
@@ -119,6 +117,9 @@ try {
                 'votes'      => [],
             ];
             lh_update('wall', static function (array $items) use ($item): array {
+                if (count($items) >= 5000) {
+                    $items = array_values(array_filter($items, static fn($it): bool => is_array($it) && empty($it['deleted'])));
+                }
                 if (count($items) >= 5000) {
                     throw new RuntimeException('留言墙已达到容量上限。');
                 }

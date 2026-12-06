@@ -49,5 +49,7 @@
   "gradient_colors": ["#aa9ef2", "#b3dbf3", "#a9b3df"],
   "gradient_animate": true,
   "posts_enabled": true,
-  "project_link_confirm": true
+  "project_link_confirm": true,
+  "vrc_public": true,
+  "favorability_enabled": true
 }

@@ -8,7 +8,6 @@ try {
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
         lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
     }
-    lh_rate_limit('public_content_get', 180, 60);
     $action = (string) ($_GET['action'] ?? 'index');
     if ($action === 'carousel') {
         lh_json_response(['success' => true, 'data' => lh_carousel_public()]);

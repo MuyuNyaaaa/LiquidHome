@@ -50,7 +50,7 @@
     }
     function ensureScripts(doc) {
         var sources = Array.prototype.filter.call(doc.querySelectorAll('script[src]'), function (source) {
-            return /\/(?:photo-thumbnails|pages|page-content|favorability|friend-link-icons|main|vrc-status|glass-effects|home-carousel)\.js$/.test(new URL(source.getAttribute('src'), currentUrl).pathname);
+            return /\/(?:pages|page-content|favorability)\.js$/.test(new URL(source.getAttribute('src'), currentUrl).pathname);
         });
         return sources.reduce(function (chain, source) {
             return chain.then(function () {

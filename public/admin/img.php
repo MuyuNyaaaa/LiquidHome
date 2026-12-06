@@ -18,8 +18,6 @@ function lh_b64url_decode(string $str): ?string
     return $decoded === false ? null : $decoded;
 }
 
-lh_rate_limit('img_proxy', 240, 60);
-
 $token = (string) ($_GET['t'] ?? '');
 $parts = explode('.', $token);
 if (count($parts) !== 2) {

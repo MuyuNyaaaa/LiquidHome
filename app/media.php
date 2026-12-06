@@ -11,7 +11,7 @@ function lh_resize_image(string $source, string $targetBase, int $maxSide): ?str
         return null;
     }
     $info = @getimagesize($source);
-    if (!$info || ($info[0] * $info[1]) > 16000000) {
+    if (!$info || !lh_can_decode_bitmap((int) $info[0], (int) $info[1])) {
         return null;
     }
     $readers = [
@@ -89,6 +89,66 @@ function lh_delete_local_upload(string $relPath, string $subDir): void
     $realFile = @realpath($fullPath);
     if ($realDir && $realFile && strpos($realFile, $realDir . DIRECTORY_SEPARATOR) === 0 && is_file($realFile)) {
         @unlink($realFile);
+    }
+}
+
+/**
+ * 同步帖子封面可见性：草稿帖子的本地封面移入私有目录隔离，公开发布时移回公开目录；彻底未引用的封面直接删除
+ */
+function lh_sync_post_covers_visibility(array $posts, array $removedCandidates = []): void
+{
+    $pubRefs = [];
+    $draftRefs = [];
+    foreach ($posts as $p) {
+        if (!is_array($p) || empty($p['cover']) || !is_string($p['cover'])) {
+            continue;
+        }
+        $cov = trim($p['cover']);
+        if (!preg_match('~^uploads/post_covers/([a-zA-Z0-9_-]+\.(?:jpe?g|png|gif|webp))$~i', $cov, $m)) {
+            continue;
+        }
+        $fname = $m[1];
+        if (!empty($p['published'])) {
+            $pubRefs[$fname] = true;
+        } else {
+            $draftRefs[$fname] = true;
+        }
+    }
+
+    $pubDir = LH_UPLOADS_DIR . '/post_covers';
+    $privDir = lh_private_uploads_dir('post_covers');
+    lh_ensure_dir($pubDir, 0755);
+
+    foreach (array_keys($pubRefs) as $fname) {
+        $pubFile = $pubDir . '/' . $fname;
+        $privFile = $privDir . '/' . $fname;
+        if (!is_file($pubFile) && is_file($privFile)) {
+            @rename($privFile, $pubFile);
+            @chmod($pubFile, 0644);
+        }
+    }
+
+    foreach (array_keys($draftRefs) as $fname) {
+        if (isset($pubRefs[$fname])) {
+            continue;
+        }
+        $pubFile = $pubDir . '/' . $fname;
+        $privFile = $privDir . '/' . $fname;
+        if (is_file($pubFile)) {
+            @rename($pubFile, $privFile);
+            @chmod($privFile, 0600);
+        }
+    }
+
+    foreach ($removedCandidates as $rel) {
+        if (!is_string($rel) || !preg_match('~^uploads/post_covers/([a-zA-Z0-9_-]+\.(?:jpe?g|png|gif|webp))$~i', trim($rel), $m)) {
+            continue;
+        }
+        $fname = $m[1];
+        if (!isset($pubRefs[$fname]) && !isset($draftRefs[$fname])) {
+            lh_delete_local_upload('uploads/post_covers/' . $fname, 'post_covers');
+            lh_delete_private_upload($fname, 'post_covers');
+        }
     }
 }
 
@@ -203,7 +263,90 @@ function lh_binary_strip_metadata(string $path, string $mime): bool
             $clean = 'RIFF' . pack('V', 4 + strlen($body)) . 'WEBP' . $body;
         }
     } elseif ($mime === 'image/gif') {
-        return true;
+        $len = strlen($raw);
+        if ($len < 14 || (substr($raw, 0, 6) !== 'GIF87a' && substr($raw, 0, 6) !== 'GIF89a')) {
+            return false;
+        }
+        $packed = ord($raw[10]);
+        $pos = 13;
+        if (($packed & 0x80) !== 0) {
+            $gctSize = 3 * (1 << (($packed & 0x07) + 1));
+            $pos += $gctSize;
+        }
+        if ($pos > $len) {
+            return false;
+        }
+        $out = substr($raw, 0, $pos);
+        $skipSubBlocks = static function (string $buf, int &$idx, int $max): bool {
+            while ($idx < $max) {
+                $sbLen = ord($buf[$idx]);
+                $idx++;
+                if ($sbLen === 0) {
+                    return true;
+                }
+                if ($idx + $sbLen > $max) {
+                    return false;
+                }
+                $idx += $sbLen;
+            }
+            return false;
+        };
+        while ($pos < $len) {
+            $intro = ord($raw[$pos]);
+            if ($intro === 0x3B) {
+                $out .= "\x3B";
+                $clean = $out;
+                break;
+            }
+            if ($intro === 0x2C) {
+                if ($pos + 10 > $len) {
+                    return false;
+                }
+                $start = $pos;
+                $imgPacked = ord($raw[$pos + 9]);
+                $pos += 10;
+                if (($imgPacked & 0x80) !== 0) {
+                    $lctSize = 3 * (1 << (($imgPacked & 0x07) + 1));
+                    $pos += $lctSize;
+                }
+                if ($pos >= $len) {
+                    return false;
+                }
+                $pos++; // LZW minimum code size
+                if (!$skipSubBlocks($raw, $pos, $len)) {
+                    return false;
+                }
+                $out .= substr($raw, $start, $pos - $start);
+                continue;
+            }
+            if ($intro === 0x21) {
+                if ($pos + 2 > $len) {
+                    return false;
+                }
+                $start = $pos;
+                $label = ord($raw[$pos + 1]);
+                $pos += 2;
+                $isComment = ($label === 0xFE);
+                $isXmp = false;
+                if ($label === 0xFF && $pos < $len) {
+                    $appBlkLen = ord($raw[$pos]);
+                    if ($pos + 1 + $appBlkLen <= $len) {
+                        $appId = substr($raw, $pos + 1, $appBlkLen);
+                        if (stripos($appId, 'XMP') !== false) {
+                            $isXmp = true;
+                        }
+                    }
+                }
+                if (!$skipSubBlocks($raw, $pos, $len)) {
+                    return false;
+                }
+                if (!$isComment && !$isXmp) {
+                    $out .= substr($raw, $start, $pos - $start);
+                }
+                continue;
+            }
+            return false;
+        }
     }
 
     if ($clean === null || $clean === '') {
@@ -223,11 +366,44 @@ function lh_binary_strip_metadata(string $path, string $mime): bool
 }
 
 /**
- * 去除图片中的 EXIF/GPS/拍摄设备等敏感元数据（优先 GD 等比缩图重绘，超大像素或无 GD 时启用二进制剥离兜底；失败则阻断发布）
+ * 估算当前 PHP 剩余内存是否足以安全解码指定分辨率的位图（防止高宽压缩炸弹触发 OOM）
+ */
+function lh_can_decode_bitmap(int $width, int $height): bool
+{
+    if ($width <= 0 || $height <= 0 || ($width * $height) > 16000000) {
+        return false;
+    }
+    $rawLimit = trim((string) ini_get('memory_limit'));
+    if ($rawLimit === '' || $rawLimit === '-1') {
+        return true;
+    }
+    $unit = strtolower(substr($rawLimit, -1));
+    $bytes = (int) $rawLimit;
+    if ($unit === 'g') {
+        $bytes *= 1024 * 1024 * 1024;
+    } elseif ($unit === 'm') {
+        $bytes *= 1024 * 1024;
+    } elseif ($unit === 'k') {
+        $bytes *= 1024;
+    }
+    if ($bytes <= 0) {
+        return true;
+    }
+    // 源图 + 目标缩略画布 + GD 开销保守按每像素 8 字节 + 24MB 安全余量估算
+    $needed = ($width * $height * 8) + (24 * 1024 * 1024);
+    return ($bytes - memory_get_usage(true)) > $needed;
+}
+
+/**
+ * 去除图片中的 EXIF/GPS/注释等敏感元数据（<=16MP 且内存充足时用 GD 重绘；超大图、GIF 或无 GD 时用低内存二进制剥离）
  */
 function lh_reencode_strip_exif(string $path, string $mime, int $maxEdge = 4096): void
 {
     if ($mime === 'image/gif') {
+        if (!lh_binary_strip_metadata($path, 'image/gif')) {
+            @unlink($path);
+            throw new RuntimeException('无法安全清理 GIF 图片元数据，已拒绝保存。');
+        }
         return;
     }
     $reencoded = false;
@@ -239,7 +415,7 @@ function lh_reencode_strip_exif(string $path, string $mime, int $maxEdge = 4096)
     ];
     $reader = $readers[$mime] ?? '';
 
-    if ($info && ($info[0] * $info[1]) <= 80000000 && function_exists('imagecreatetruecolor') && $reader !== '' && function_exists($reader)) {
+    if ($info && lh_can_decode_bitmap((int) $info[0], (int) $info[1]) && function_exists('imagecreatetruecolor') && $reader !== '' && function_exists($reader)) {
         $src = @$reader($path);
         if ($src) {
             try {

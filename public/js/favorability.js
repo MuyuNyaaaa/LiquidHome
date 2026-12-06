@@ -39,7 +39,7 @@
         var score = Number(record.score);
         var unknown = score === -1;
         var status = unknown ? '未知' : score >= 90 ? '特别在意' : score >= 80 ? '关系很好' : score >= 70 ? '相处愉快' : score >= 60 ? '颇有好感' : score >= 40 ? '普通朋友' : '慢慢了解';
-        var note = unknown ? '已经忘掉你了喵/不知道有多少好感' : score >= 90 ? '爱你喵!!!' : score >= 80 ? '好朋友喵,相处时留下了很多开心的记忆喵' : score >= 70 ? '是会认真记住名字的朋友喵' : score >= 60 ? '熟悉感正在一点点累积' : score >= 40 ? '还记得你喵' : '即将丢失印象喵';
+        var note = unknown ? '暂未公开具体好感度数值' : score >= 90 ? '特别珍视的挚友！' : score >= 80 ? '关系很好的朋友，相处时留下了许多开心回忆' : score >= 70 ? '会认真记住名字的好朋友' : score >= 60 ? '熟悉感正在一点点累积' : score >= 40 ? '认识的普通朋友' : '还在慢慢了解与熟悉中';
         var tone = unknown ? 'is-unknown' : score >= 80 ? 'is-high' : score >= 60 ? 'is-medium' : 'is-low';
         var safeScore = unknown ? 0 : Math.max(0, Math.min(100, score));
         result.className = 'favorability-result ' + tone;
@@ -68,7 +68,7 @@
         showMessage('正在翻找这份朋友名单。', 'is-loading', '正在查询');
         window.SiteUX.fetchJson('admin/favorability.php?action=query&username=' + encodeURIComponent(username), {credentials: 'same-origin'})
             .then(function (data) {
-                if (!data.found) showMessage('这个名字暂时不在后台名单里,可能是刚加的好友没同步喵', 'is-empty', '没有找到记录');
+                if (!data.found) showMessage('这个名字暂时不在公开名单中，可能尚未录入或同步。', 'is-empty', '没有找到记录');
                 else renderRecord(data.data);
             })
             .catch(function (error) { showMessage(error.message || '网络连接异常，请稍后重试。', 'is-error', '查询没有完成'); })

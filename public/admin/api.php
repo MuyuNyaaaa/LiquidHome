@@ -22,7 +22,6 @@ try {
         if ($method !== 'GET') {
             lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
         }
-        lh_rate_limit('get_content', 180, 60);
         lh_json_response(['success' => true, 'data' => lh_public_content()]);
     }
 
@@ -53,6 +52,13 @@ try {
         }
 
         $imageName = '';
+        $pendingImageDest = '';
+        $msgCommitted = false;
+        register_shutdown_function(static function () use (&$pendingImageDest, &$msgCommitted): void {
+            if (!$msgCommitted && $pendingImageDest !== '' && is_file($pendingImageDest)) {
+                @unlink($pendingImageDest);
+            }
+        });
         if (!empty($body['image']) && is_string($body['image'])) {
             $rawImg = trim($body['image']);
             if (preg_match('/^data:image\/(jpeg|png|gif|webp);base64,([a-zA-Z0-9+\/=]+)$/i', $rawImg, $m)) {
@@ -76,9 +82,13 @@ try {
                 if (@file_put_contents($dest, $bin, LOCK_EX) === false) {
                     lh_json_response(['success' => false, 'message' => '附带图片保存失败，请检查存储目录权限。'], 500);
                 }
+                $pendingImageDest = $dest;
                 try {
                     lh_reencode_strip_exif($dest, $mime, 2400);
                 } catch (Throwable $e) {
+                    if (is_file($dest)) {
+                        @unlink($dest);
+                    }
                     lh_json_response(['success' => false, 'message' => $e->getMessage()], 422);
                 }
                 @chmod($dest, 0600);
@@ -117,6 +127,7 @@ try {
             lh_delete_private_upload($oldImg, 'msg_images');
             lh_delete_local_upload($oldImg, 'msg_images');
         }
+        $msgCommitted = true;
         lh_json_response(['success' => true, 'message' => '消息已发送，感谢你的联系！']);
     }
 
@@ -124,7 +135,6 @@ try {
         if ($method !== 'GET') {
             lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
         }
-        lh_rate_limit('get_replies', 120, 60);
         $items = lh_read('messages');
         $replies = [];
         foreach ($items as $item) {
@@ -150,7 +160,7 @@ try {
     // 2. 管理员只读接口
     // ------------------------------------------------------------------
     $adminGetActions = [
-        'get_overview', 'get_stats', 'get_all_posts', 'get_post',
+        'get_overview', 'get_admin_content', 'get_stats', 'get_all_posts', 'get_post',
         'get_messages', 'get_smtp', 'get_operation_logs', 'list_backups', 'download_backup',
     ];
     if (in_array($action, $adminGetActions, true)) {
@@ -257,6 +267,10 @@ try {
                 }
             }
             lh_json_response(['success' => false, 'message' => '帖子不存在。'], 404);
+        }
+
+        if ($action === 'get_admin_content') {
+            lh_json_response(['success' => true, 'data' => lh_admin_content()]);
         }
 
         if ($action === 'get_messages') {
@@ -521,9 +535,10 @@ try {
             $scheduledAt = trim((string) ($body['scheduled_at'] ?? ''));
 
             $savedPost = null;
-            lh_update('posts', static function (array $posts) use (
+            $prevCover = '';
+            $updatedPosts = lh_update('posts', static function (array $posts) use (
                 $id, $title, $subtitle, $cleanContent, $cover, $tags, $published,
-                $pinned, $novelMode, $charsPerPage, $scheduledAt, &$savedPost
+                $pinned, $novelMode, $charsPerPage, $scheduledAt, &$savedPost, &$prevCover
             ): array {
                 $now = date('Y-m-d H:i:s');
                 $foundIdx = -1;
@@ -531,6 +546,7 @@ try {
                     foreach ($posts as $idx => $p) {
                         if (is_array($p) && ($p['id'] ?? '') === $id) {
                             $foundIdx = $idx;
+                            $prevCover = (string) ($p['cover'] ?? '');
                             break;
                         }
                     }
@@ -559,6 +575,9 @@ try {
                 return array_values($posts);
             }, true, '保存帖子');
 
+            $removedCovs = ($prevCover !== '' && $prevCover !== $cover) ? [$prevCover] : [];
+            lh_sync_post_covers_visibility($updatedPosts, $removedCovs);
+
             lh_append_log('save_post', '保存帖子：' . $title);
             lh_json_response(['success' => true, 'message' => '帖子已保存。', 'data' => $savedPost]);
         }
@@ -567,7 +586,7 @@ try {
             $id = (string) ($body['id'] ?? '');
             $oldCover = '';
             $removed = false;
-            lh_update('posts', static function (array $posts) use ($id, &$oldCover, &$removed): array {
+            $remainingPosts = lh_update('posts', static function (array $posts) use ($id, &$oldCover, &$removed): array {
                 $next = [];
                 foreach ($posts as $p) {
                     if (is_array($p) && ($p['id'] ?? '') === $id) {
@@ -583,7 +602,7 @@ try {
                 lh_json_response(['success' => false, 'message' => '未找到目标帖子。'], 404);
             }
             if ($oldCover !== '') {
-                lh_delete_local_upload($oldCover, 'post_covers');
+                lh_sync_post_covers_visibility($remainingPosts, [$oldCover]);
             }
             lh_append_log('delete_post', '删除帖子 ID：' . $id);
             lh_json_response(['success' => true, 'message' => '帖子已删除。']);
@@ -611,7 +630,7 @@ try {
         case 'batch_update_posts_status': {
             $ids = array_map('strval', (array) ($body['ids'] ?? []));
             $published = !empty($body['published']);
-            lh_update('posts', static function (array $posts) use ($ids, $published): array {
+            $updatedBatch = lh_update('posts', static function (array $posts) use ($ids, $published): array {
                 foreach ($posts as &$p) {
                     if (is_array($p) && in_array((string) ($p['id'] ?? ''), $ids, true)) {
                         $p['published'] = $published;
@@ -619,6 +638,7 @@ try {
                 }
                 return $posts;
             }, true, '批量修改帖子发布状态');
+            lh_sync_post_covers_visibility($updatedBatch);
             lh_append_log('batch_posts', ($published ? '批量发布 ' : '批量设为草稿 ') . count($ids) . ' 篇帖子');
             lh_json_response(['success' => true, 'message' => '批量状态更新完成。']);
         }
@@ -626,7 +646,7 @@ try {
         case 'batch_delete_posts': {
             $ids = array_map('strval', (array) ($body['ids'] ?? []));
             $coversToClean = [];
-            lh_update('posts', static function (array $posts) use ($ids, &$coversToClean): array {
+            $remainingAfterBatch = lh_update('posts', static function (array $posts) use ($ids, &$coversToClean): array {
                 $next = [];
                 foreach ($posts as $p) {
                     if (is_array($p) && in_array((string) ($p['id'] ?? ''), $ids, true)) {
@@ -639,9 +659,7 @@ try {
                 }
                 return $next;
             }, true, '批量删除帖子');
-            foreach ($coversToClean as $cov) {
-                lh_delete_local_upload($cov, 'post_covers');
-            }
+            lh_sync_post_covers_visibility($remainingAfterBatch, $coversToClean);
             lh_append_log('batch_delete_posts', '批量删除 ' . count($ids) . ' 篇帖子');
             lh_json_response(['success' => true, 'message' => '已批量删除所选帖子。']);
         }
@@ -739,14 +757,17 @@ try {
             $enabled = !empty($body['enabled']);
 
             lh_update('admin', static function (array $admin) use ($enabled, $host, $port, $encryption, $username, $password, $fromName, $fromEmail): array {
+                $prevHost = (string) ($admin['smtp']['host'] ?? '');
+                $prevUser = (string) ($admin['smtp']['username'] ?? '');
                 $prevPass = (string) ($admin['smtp']['password'] ?? '');
+                $sameEndpoint = ($host !== '' && strcasecmp($host, $prevHost) === 0 && strcasecmp($username, $prevUser) === 0);
                 $admin['smtp'] = [
                     'enabled'    => $enabled,
                     'host'       => $host,
                     'port'       => $port,
                     'encryption' => $encryption,
                     'username'   => $username,
-                    'password'   => $password !== '' ? $password : $prevPass,
+                    'password'   => $password !== '' ? $password : ($sameEndpoint ? $prevPass : ''),
                     'from_name'  => $fromName,
                     'from_email' => $fromEmail,
                 ];

@@ -10,9 +10,7 @@ function lh_session_start(): void
     if (PHP_SAPI === 'cli' || session_status() === PHP_SESSION_ACTIVE) {
         return;
     }
-    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https'
-        || (int) ($_SERVER['SERVER_PORT'] ?? 80) === 443;
+    $isHttps = lh_is_https();
 
     session_name('LH_ADMIN_SID');
     session_set_cookie_params([
@@ -64,14 +62,15 @@ function lh_verify_csrf(string $token): bool
 
 function lh_origin_check(): void
 {
+    $secFetch = strtolower(trim((string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')));
+    if ($secFetch === 'cross-site') {
+        throw new InvalidArgumentException('跨域请求已被拒绝，请在本站页面中操作。');
+    }
     $serverHost = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
     $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
-    $checkUrl = $origin;
+    $checkUrl = $origin !== '' ? $origin : trim((string) ($_SERVER['HTTP_REFERER'] ?? ''));
     if ($checkUrl === '') {
-        $checkUrl = trim((string) ($_SERVER['HTTP_REFERER'] ?? ''));
-        if ($checkUrl === '') {
-            return;
-        }
+        throw new InvalidArgumentException('请求缺少同源来源标识，请在本站页面中刷新后重试。');
     }
     $host = strtolower((string) parse_url($checkUrl, PHP_URL_HOST));
     $port = parse_url($checkUrl, PHP_URL_PORT);
@@ -119,8 +118,18 @@ function lh_login(string $username, string $password): array
         return ['success' => false, 'message' => '尚未完成初始化安装，请先访问 install.php。'];
     }
 
-    $userScope = 'admin_login_u|' . strtolower(trim($username));
-    if (lh_rate_is_blocked('admin_login_ip', 10) || lh_rate_is_blocked($userScope, 8)) {
+    if ($username === '' || strlen($username) > 120 || $password === '' || strlen($password) > 1024) {
+        return ['success' => false, 'message' => '用户名或密码格式不正确。'];
+    }
+
+    $normUser = strtolower(trim($username));
+    $userScope = 'admin_login_u|' . $normUser;
+    $globalUserSub = 'global|' . $normUser;
+    if (
+        lh_rate_is_blocked('admin_login_ip', 10) ||
+        lh_rate_is_blocked($userScope, 8) ||
+        lh_rate_is_blocked('admin_login_acct', 20, $globalUserSub)
+    ) {
         lh_append_log('login', '触发登录失败次数保护，已临时锁定', 'failed', $username);
         return ['success' => false, 'message' => '登录尝试过于频繁，请 15 分钟后再试。'];
     }
@@ -135,12 +144,17 @@ function lh_login(string $username, string $password): array
     $userOk = hash_equals($storedUser, $username);
     $passOk = password_verify($password, $storedHash);
     if (!$userOk || !$passOk) {
-        // 仅在登录失败时累加 IP 与用户名维度计数
-        lh_rate_check('admin_login_ip', 10, 900);
-        lh_rate_check($userScope, 8, 900);
+        // 仅在登录失败时累加 IP、IP+用户名及全局账号维度计数，并自动续期锁定窗口
+        lh_rate_check('admin_login_ip', 10, 900, null, true);
+        lh_rate_check($userScope, 8, 900, null, true);
+        lh_rate_check('admin_login_acct', 20, 900, $globalUserSub, true);
         lh_append_log('login', '后台登录失败：用户名或密码错误', 'failed', $username);
         return ['success' => false, 'message' => '用户名或密码错误。'];
     }
+
+    lh_rate_clear('admin_login_ip');
+    lh_rate_clear($userScope);
+    lh_rate_clear('admin_login_acct', $globalUserSub);
 
     $sessionVer = (string) ($admin['session_version'] ?? '');
     if ($sessionVer === '') {
@@ -179,6 +193,9 @@ function lh_change_password(string $oldPassword, string $newPassword): array
 {
     if (strlen($newPassword) < 8) {
         return ['success' => false, 'message' => '新密码长度不能少于 8 位。'];
+    }
+    if (strlen($oldPassword) > 1024 || strlen($newPassword) > 1024) {
+        return ['success' => false, 'message' => '密码长度不能超过 1024 个字符。'];
     }
     $admin = lh_read('admin');
     if (empty($admin['password_hash']) || !password_verify($oldPassword, (string) $admin['password_hash'])) {

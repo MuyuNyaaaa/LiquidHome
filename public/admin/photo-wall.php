@@ -63,7 +63,6 @@ function lh_pw_collect_local_paths(array $albums): array
 try {
     $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
     if ($method === 'GET') {
-        lh_rate_limit('photo_wall_get', 120, 60);
         lh_json_response(['success' => true, 'data' => array_values(array_filter(lh_read('photos'), 'is_array'))]);
     }
     if ($method !== 'POST') {

@@ -118,8 +118,33 @@ $cache = [
     'message' => '',
 ];
 
+$replayKey = hash('sha256', $timestamp . '.' . $signature);
+
 try {
-    lh_update('vrc_status', static fn(): array => $cache);
+    $duplicate = false;
+    lh_update('vrc_status', static function (array $prev) use ($cache, $replayKey, &$duplicate): array {
+        $now = time();
+        $recent = is_array($prev['_recent_sigs'] ?? null) ? $prev['_recent_sigs'] : [];
+        foreach ($recent as $k => $exp) {
+            if (!is_int($exp) || $exp < $now) {
+                unset($recent[$k]);
+            }
+        }
+        if (isset($recent[$replayKey])) {
+            $duplicate = true;
+            return $prev;
+        }
+        $recent[$replayKey] = $now + 360;
+        if (count($recent) > 120) {
+            $recent = array_slice($recent, -100, null, true);
+        }
+        $next = $cache;
+        $next['_recent_sigs'] = $recent;
+        return $next;
+    });
+    if ($duplicate) {
+        lh_json_response(['success' => false, 'message' => 'Replay request rejected.'], 409);
+    }
     lh_json_response(['success' => true]);
 } catch (Throwable $e) {
     lh_json_response(['success' => false, 'message' => 'VRChat status cache is not writable.'], 500);

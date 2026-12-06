@@ -46,18 +46,34 @@ function lh_default_content(): array
         'gradient_animate'  => true,
         'posts_enabled'        => true,
         'project_link_confirm' => true,
-        'vrc_public'           => true,
-        'favorability_enabled' => true,
+        'vrc_public'           => false,
+        'favorability_enabled' => false,
     ];
 }
 
-function lh_public_content(): array
+function lh_admin_content(): array
 {
     $stored = lh_read('content');
     $content = array_replace_recursive(lh_default_content(), $stored);
     // 确保数组字段结构稳定
     $content['projects'] = array_values(array_filter((array) ($content['projects'] ?? []), 'is_array'));
     $content['music_player']['playlist'] = array_values(array_filter((array) ($content['music_player']['playlist'] ?? []), 'is_array'));
+    return $content;
+}
+
+function lh_public_content(): array
+{
+    $content = lh_admin_content();
+    if (empty($content['announcement']['enabled'])) {
+        $content['announcement'] = [
+            'enabled' => false,
+            'text'    => '',
+            'link'    => '',
+        ];
+    }
+    if (empty($content['music_player']['enabled'])) {
+        $content['music_player']['playlist'] = [];
+    }
     return $content;
 }
 
@@ -97,10 +113,10 @@ function lh_public_posts(): array
     }, $posts);
 }
 
-function lh_music_tracks(): array
+function lh_music_tracks(bool $includeDisabled = false): array
 {
-    $content = lh_public_content();
-    if (empty($content['music_player']['enabled'])) {
+    $content = $includeDisabled ? lh_admin_content() : lh_public_content();
+    if (!$includeDisabled && empty($content['music_player']['enabled'])) {
         return [];
     }
     $notes = lh_read('music');
@@ -200,6 +216,16 @@ function lh_export_backup(string $note = '手动全量备份'): array
     $filename = 'backup_' . gmdate('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.json';
     $path = lh_backups_dir() . '/' . $filename;
     lh_atomic_write($path, $bundle, 0600);
+
+    // 最多保留最近 20 份备份文件，自动淘汰更早的历史备份
+    $allBackups = glob(lh_backups_dir() . '/backup_*.json') ?: [];
+    if (count($allBackups) > 20) {
+        rsort($allBackups, SORT_STRING);
+        foreach (array_slice($allBackups, 20) as $oldBk) {
+            @unlink($oldBk);
+        }
+    }
+
     return [
         'filename'   => $filename,
         'created_at' => $bundle['created_at'],

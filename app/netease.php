@@ -202,8 +202,15 @@ function lh_nc_admin_view(array $state): array
 
 function lh_nc_selected(array $state): array
 {
-    return array_values(array_filter($state['catalog'] ?? [], static function ($item) use ($state): bool {
-        return is_array($item) && in_array((string) ($item['id'] ?? ''), $state['selected'] ?? [], true);
+    $allowPrivate = !empty($state['allow_private']);
+    return array_values(array_filter($state['catalog'] ?? [], static function ($item) use ($state, $allowPrivate): bool {
+        if (!is_array($item) || !in_array((string) ($item['id'] ?? ''), $state['selected'] ?? [], true)) {
+            return false;
+        }
+        if (!empty($item['private']) && !$allowPrivate) {
+            return false;
+        }
+        return true;
     }));
 }
 
@@ -254,6 +261,7 @@ function lh_nc_public_playlist(string $id): array
         return ['playlist' => $item['name'], 'tracks' => $cache['items'], 'truncated' => $cache['truncated'] ?? false];
     }
 
+    lh_rate_limit('netease_upstream', 45, 60);
     try {
         $result = lh_nc_api($state, 'playlist/track/all', ['id' => $id, 'limit' => 2000, 'offset' => 0]);
         if (!isset($result['songs']) || !is_array($result['songs'])) {
@@ -326,6 +334,7 @@ function lh_nc_public_song(string $id): array
         return $cached['data'];
     }
 
+    lh_rate_limit('netease_upstream', 60, 60);
     $result = lh_nc_api($state, 'song/url/v1', ['id' => $id, 'level' => 'standard', 'unblock' => 'false'], false);
     $track = $result['data'][0] ?? [];
     $url = lh_nc_media($track['url'] ?? '');

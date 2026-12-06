@@ -11,16 +11,21 @@
         var token = '';
         var items = [];
         var loading = false;
-        var draft = window.SiteLibrary.read('siteWallDraft', {});
-        if (draft && typeof draft === 'object') {
+        var draft = window.SiteLibrary.read('siteWallDraft', null);
+        if (draft && typeof draft === 'object' && draft.public === true) {
             form.elements.name.value = String(draft.name || '').slice(0, 50);
             form.elements.message.value = String(draft.message || '').slice(0, 1000);
-            form.elements.public.checked = draft.public === true;
+            form.elements.public.checked = true;
         }
         function saveDraft() {
-            window.SiteLibrary.write('siteWallDraft', { name: form.elements.name.value, message: form.elements.message.value, public: form.elements.public.checked });
+            if (!form.elements.public.checked) {
+                try { localStorage.removeItem('siteWallDraft'); } catch (e) {}
+                return;
+            }
+            window.SiteLibrary.write('siteWallDraft', { name: form.elements.name.value, message: form.elements.message.value, public: true });
         }
         form.addEventListener('input', saveDraft);
+        form.elements.public.addEventListener('change', saveDraft);
         function request(action, body) {
             return window.SiteUX.fetchJson('admin/community.php?action=' + action, body ? {
                 method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Wall-Token': token }, body: JSON.stringify(body)
@@ -42,10 +47,11 @@
                 var replyBody = document.createElement('p'); replyBody.textContent = item.reply; reply.append(replyTitle, replyBody); element.appendChild(reply);
             }
             var reactions = document.createElement('div'); reactions.className = 'wall-reactions';
+            var rxMap = item.reactions || {};
             [['heart', '♡', '喜欢'], ['hug', '☻', '抱抱'], ['sparkles', '✦', '赞']].forEach(function (entry) {
                 var button = document.createElement('button'); button.type = 'button'; button.dataset.emoji = entry[0];
-                button.setAttribute('aria-label', entry[2] + '（' + Number(item.reactions[entry[0]] || 0) + '）'); button.setAttribute('aria-pressed', String((item.my_reactions || []).includes(entry[0])));
-                button.textContent = entry[1] + ' ' + (item.reactions[entry[0]] || 0); reactions.appendChild(button);
+                button.setAttribute('aria-label', entry[2] + '（' + Number(rxMap[entry[0]] || 0) + '）'); button.setAttribute('aria-pressed', String((item.my_reactions || []).includes(entry[0])));
+                button.textContent = entry[1] + ' ' + Number(rxMap[entry[0]] || 0); reactions.appendChild(button);
             });
             element.appendChild(reactions); return element;
         }

@@ -1,5 +1,5 @@
 'use strict';
-var CACHE = 'liquidhome-public-v1.2.0';
+var CACHE = 'liquidhome-public-v1.2.1';
 var PREFIX = 'liquidhome-public-';
 var BASE = self.registration.scope;
 var SHELL = [
@@ -67,7 +67,7 @@ self.addEventListener('fetch', function (event) {
     var url = new URL(event.request.url);
     if (!allowed(url)) return;
     var path = relative(url);
-    var dynamic = path.endsWith('.html') || path === '' || path === 'post.php' || path.startsWith('admin/');
+    var dynamic = path.endsWith('.html') || path === '';
     var refresh = Promise.resolve();
     var responseTask = (async function () {
         var cached = await caches.match(event.request, { cacheName: CACHE });
@@ -85,7 +85,7 @@ self.addEventListener('fetch', function (event) {
         // Pages are always checked against the server ("no-cache" = ask whether it changed; an
         // unchanged page comes back as a tiny 304). The server sends no caching rules, so browsers
         // guessed, and kept showing a page from before an update for up to a day.
-        var page = path.endsWith('.html') || path === '' || path === 'post.php';
+        var page = dynamic;
         try {
             var response = await fetch(event.request, page ? { cache: 'no-cache', signal: controller.signal } : { signal: controller.signal });
             clearTimeout(timer);

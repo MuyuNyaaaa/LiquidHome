@@ -111,6 +111,28 @@ function lh_is_trusted_proxy(string $ip, array $trustedList): bool
     return false;
 }
 
+function lh_request_from_trusted_proxy(): bool
+{
+    $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+    $trustedRaw = trim((string) (getenv('TRUSTED_PROXIES') ?: ''));
+    if ($remote === '' || $trustedRaw === '' || !filter_var($remote, FILTER_VALIDATE_IP)) {
+        return false;
+    }
+    $trustedList = array_filter(array_map('trim', explode(',', $trustedRaw)));
+    return lh_is_trusted_proxy($remote, $trustedList);
+}
+
+function lh_is_https(): bool
+{
+    if ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (int) ($_SERVER['SERVER_PORT'] ?? 80) === 443) {
+        return true;
+    }
+    if (lh_request_from_trusted_proxy() && strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https') {
+        return true;
+    }
+    return false;
+}
+
 /**
  * 获取客户端真实 IP：默认仅信任 REMOTE_ADDR；
  * 仅当 REMOTE_ADDR 命中 TRUSTED_PROXIES 时，才从右向左剥离代理 IP 取真实客户端 IP
@@ -168,14 +190,14 @@ function lh_rate_is_blocked(string $action, int $limit, ?string $subject = null)
 /**
  * 持久化限流检查（不抛出普通错误，超出则返回 false 或直接响应 429）
  */
-function lh_rate_check(string $action, int $limit, int $windowSeconds, ?string $subject = null): array
+function lh_rate_check(string $action, int $limit, int $windowSeconds, ?string $subject = null, bool $extendWindow = false): array
 {
     $actor = $subject ?? lh_client_ip();
     $key = hash_hmac('sha256', $action . '|' . $actor, lh_secret());
     $allowed = false;
     $remaining = 0;
 
-    lh_update('limits', static function (array $limits) use ($key, $limit, $windowSeconds, &$allowed, &$remaining): array {
+    lh_update('limits', static function (array $limits) use ($key, $limit, $windowSeconds, $extendWindow, &$allowed, &$remaining): array {
         $now = time();
         foreach ($limits as $id => $entry) {
             if (!is_array($entry) || (int) ($entry['until'] ?? 0) < $now) {
@@ -193,12 +215,25 @@ function lh_rate_check(string $action, int $limit, int $windowSeconds, ?string $
             $count++;
             $entry['count'] = $count;
         }
+        if ($extendWindow || !$allowed) {
+            $entry['until'] = max((int) ($entry['until'] ?? 0), $now + $windowSeconds);
+        }
         $remaining = max(0, $limit - $count);
         $limits[$key] = $entry;
         return $limits;
     });
 
     return ['allowed' => $allowed, 'remaining' => $remaining];
+}
+
+function lh_rate_clear(string $action, ?string $subject = null): void
+{
+    $actor = $subject ?? lh_client_ip();
+    $key = hash_hmac('sha256', $action . '|' . $actor, lh_secret());
+    lh_update('limits', static function (array $limits) use ($key): array {
+        unset($limits[$key]);
+        return $limits;
+    });
 }
 
 function lh_rate_limit(string $action, int $limit, int $windowSeconds, ?string $subject = null): void

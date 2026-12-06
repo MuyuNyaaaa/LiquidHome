@@ -68,6 +68,43 @@ if ($storageEnv !== '') {
 }
 
 define('LH_UPLOADS_DIR', str_replace('\\', '/', LH_PUBLIC_DIR) . '/uploads');
+
+/**
+ * 强制校验私有存储目录 LH_STORAGE_DIR 绝不位于公开 Web 根目录 LH_PUBLIC_DIR 之内
+ */
+(static function (): void {
+    $norm = static function (string $path): string {
+        $real = @realpath($path);
+        $target = $real !== false ? $real : $path;
+        $target = str_replace('\\', '/', $target);
+        $parts = [];
+        foreach (explode('/', $target) as $seg) {
+            if ($seg === '' || $seg === '.') {
+                continue;
+            }
+            if ($seg === '..') {
+                array_pop($parts);
+            } else {
+                $parts[] = $seg;
+            }
+        }
+        $prefix = (strpos($target, '/') === 0) ? '/' : '';
+        $joined = $prefix . implode('/', $parts);
+        return DIRECTORY_SEPARATOR === '\\' ? strtolower($joined) : $joined;
+    };
+    $pubNorm = rtrim($norm(LH_PUBLIC_DIR), '/');
+    $stoNorm = rtrim($norm(LH_STORAGE_DIR), '/');
+    $rootNorm = rtrim($norm(LH_ROOT), '/');
+    if ($stoNorm === '' || $stoNorm === $pubNorm || $stoNorm === $rootNorm || strpos($stoNorm . '/', $pubNorm . '/') === 0) {
+        if (PHP_SAPI === 'cli') {
+            fwrite(STDERR, "Security Error: STORAGE_DIR must be outside the public web root.\n");
+            exit(1);
+        }
+        http_response_code(500);
+        header('Content-Type: text/plain; charset=utf-8');
+        exit('Security Error: STORAGE_DIR must be located outside the public web root.');
+    }
+})();
 define('LH_EXAMPLE_STORAGE_DIR', str_replace('\\', '/', LH_ROOT) . '/storage.example');
 
 // 生产环境关闭页面堆栈输出，防止暴露服务器路径与配置

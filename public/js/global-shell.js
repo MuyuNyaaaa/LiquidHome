@@ -54,6 +54,69 @@
             try { localStorage.setItem('globalMusicCollapsed', checkbox.checked ? '1' : '0'); } catch (error) {}
         });
         loadContent().then(loadMusicScript);
+        ensureQuickGuestNote();
+    }
+
+    function ensureQuickGuestNote() {
+        if (document.getElementById('lhQuickNoteWrap')) return;
+        var wrap = document.createElement('div');
+        wrap.id = 'lhQuickNoteWrap';
+        wrap.className = 'lh-quick-note-wrap';
+        wrap.innerHTML =
+            '<button type="button" class="lh-quick-note-fab" id="lhQuickNoteBtn" aria-expanded="false" aria-controls="lhQuickNotePanel" title="给站长留句悄悄话">' +
+                '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></svg>' +
+                '<span>悄悄话</span>' +
+            '</button>' +
+            '<section class="lh-quick-note-panel feature-surface" id="lhQuickNotePanel" hidden aria-label="快速悄悄话">' +
+                '<div class="lh-quick-note-head"><strong>快速悄悄话</strong><button type="button" class="lh-quick-note-close" id="lhQuickNoteClose" aria-label="收起">×</button></div>' +
+                '<p class="lh-quick-note-desc">简短留言将私密发送至站长后台。</p>' +
+                '<form id="guestMessageForm" method="post" action="admin/guest-messages.php?action=save">' +
+                    '<textarea name="message" id="guestMessageInput" rows="3" maxlength="500" required placeholder="写下想对站长说的一句话…"></textarea>' +
+                    '<div class="feature-honeypot" aria-hidden="true"><input name="website" type="text" tabindex="-1" autocomplete="off"></div>' +
+                    '<div class="lh-quick-note-foot"><span id="guestMessageStatus" role="status" aria-live="polite"></span><button type="submit" class="feature-button">发送</button></div>' +
+                '</form>' +
+            '</section>';
+        document.body.appendChild(wrap);
+
+        var btn = document.getElementById('lhQuickNoteBtn');
+        var panel = document.getElementById('lhQuickNotePanel');
+        var closeBtn = document.getElementById('lhQuickNoteClose');
+        var form = document.getElementById('guestMessageForm');
+        var status = document.getElementById('guestMessageStatus');
+
+        function toggle(open) {
+            var next = typeof open === 'boolean' ? open : panel.hidden;
+            panel.hidden = !next;
+            btn.setAttribute('aria-expanded', String(next));
+            if (next) {
+                var ta = document.getElementById('guestMessageInput');
+                if (ta) ta.focus();
+            }
+        }
+        btn.addEventListener('click', function () { toggle(); });
+        closeBtn.addEventListener('click', function () { toggle(false); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !panel.hidden) toggle(false); });
+
+        form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var msg = form.elements.message.value.trim();
+            if (!msg) return;
+            var sub = form.querySelector('[type="submit"]');
+            sub.disabled = true;
+            status.textContent = '发送中…';
+            window.SiteUX.fetchJson('admin/guest-messages.php?action=save', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: msg, website: form.elements.website.value })
+            }).then(function (res) {
+                form.reset();
+                status.textContent = (res && res.message) || '已送达站长后台';
+            }).catch(function (err) {
+                status.textContent = (err && err.message) || '发送失败，请稍后再试';
+            }).finally(function () {
+                sub.disabled = false;
+            });
+        });
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

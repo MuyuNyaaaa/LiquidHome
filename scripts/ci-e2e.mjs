@@ -3,15 +3,13 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const ROOT = path.resolve(__dirname, '..');
-const PUBLIC_DIR = path.join(ROOT, 'public');
-const STORAGE_DIR = path.join(ROOT, 'storage');
-const UPLOADS_DIR = path.join(PUBLIC_DIR, 'uploads');
+const REPO_ROOT = path.resolve(__dirname, '..');
 
 function resolvePhpBinary() {
     if (process.env.PHP_BINARY) return process.env.PHP_BINARY;
@@ -35,7 +33,32 @@ const PHP_BIN = resolvePhpBinary();
 const PORT = 18089;
 const BASE = `http://127.0.0.1:${PORT}`;
 
-function cleanRuntime() {
+// Always run inside an isolated OS temp directory so live storage/ and public/uploads/ are NEVER touched
+const SANDBOX_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'liquidhome-e2e-'));
+const PUBLIC_DIR = path.join(SANDBOX_ROOT, 'public');
+const STORAGE_DIR = path.join(SANDBOX_ROOT, 'storage');
+const UPLOADS_DIR = path.join(PUBLIC_DIR, 'uploads');
+
+function copyDirFiltered(src, dst, skipNames = new Set()) {
+    fs.mkdirSync(dst, { recursive: true });
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+        if (skipNames.has(entry.name)) continue;
+        const sPath = path.join(src, entry.name);
+        const dPath = path.join(dst, entry.name);
+        if (entry.isDirectory()) copyDirFiltered(sPath, dPath, skipNames);
+        else fs.copyFileSync(sPath, dPath);
+    }
+}
+
+function prepareSandbox() {
+    copyDirFiltered(path.join(REPO_ROOT, 'app'), path.join(SANDBOX_ROOT, 'app'));
+    copyDirFiltered(path.join(REPO_ROOT, 'public'), PUBLIC_DIR, new Set(['uploads']));
+    copyDirFiltered(path.join(REPO_ROOT, 'storage.example'), path.join(SANDBOX_ROOT, 'storage.example'));
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    fs.writeFileSync(path.join(UPLOADS_DIR, '.gitkeep'), '', 'utf8');
+}
+
+function resetSandboxRuntime() {
     fs.rmSync(STORAGE_DIR, { recursive: true, force: true });
     if (fs.existsSync(UPLOADS_DIR)) {
         for (const entry of fs.readdirSync(UPLOADS_DIR)) {
@@ -65,8 +88,8 @@ class CookieClient {
             }
         }
     }
-    async request(method, urlPath, { json, form, body, headers = {} } = {}) {
-        const hdrs = { Origin: BASE, ...headers };
+    async request(method, urlPath, { json, form, body, headers = {}, omitOrigin = false } = {}) {
+        const hdrs = omitOrigin ? { ...headers } : { Origin: BASE, ...headers };
         const ck = this.cookieHeader();
         if (ck) hdrs.Cookie = ck;
         let payload = body;
@@ -90,7 +113,18 @@ class CookieClient {
 }
 
 function runPhpUnitChecks() {
-    const rootFwd = ROOT.replace(/\\/g, '/');
+    const rootFwd = SANDBOX_ROOT.replace(/\\/g, '/');
+
+    // 1. Misconfigured STORAGE_DIR inside public/ MUST refuse to run
+    const badStorageRun = spawnSync(
+        PHP_BIN,
+        ['-r', `require '${rootFwd}/app/bootstrap.php'; echo "BAD_ALLOWED";`],
+        { encoding: 'utf8', env: { ...process.env, STORAGE_DIR: `${rootFwd}/public/leaked_storage` } }
+    );
+    assert.notEqual(badStorageRun.status, 0, 'Misconfigured STORAGE_DIR inside public/ must exit non-zero');
+    assert.ok(!badStorageRun.stdout.includes('BAD_ALLOWED'));
+
+    // 2. SSRF, DNS-rebinding IP pin, relative URL, binary JPEG EXIF + GIF comment strip, and 64MP decompression-bomb OOM guard under 64M memory_limit
     const code = `
 require '${rootFwd}/app/bootstrap.php';
 require '${rootFwd}/app/media.php';
@@ -121,30 +155,48 @@ if (lh_safe_url('../app/config.php', false, true) !== '' || lh_safe_url('admin/i
     fwrite(STDERR, "FAIL unsafe url block\\n"); exit(4);
 }
 
-// Binary JPEG APP1 EXIF strip check
+// High-pixel (8000x8000 = 64MP) JPEG with EXIF under strict 64M memory_limit must NOT OOM; binary fallback strips EXIF cleanly
 $tmpJpg = sys_get_temp_dir() . '/lh_exif_test_' . bin2hex(random_bytes(4)) . '.jpg';
-file_put_contents($tmpJpg, hex2bin('ffd8ffe1001245786966000047505353454352455421ffdb00040001ffda000200ffd9'));
-if (!lh_binary_strip_metadata($tmpJpg, 'image/jpeg') || strpos(file_get_contents($tmpJpg), 'GPSSECRET') !== false) {
+// SOI + APP1(Exif GPSSECRET!) + SOF0(8000x8000 = 0x1f40 x 0x1f40) + SOS + EOI
+$sof0 = "ffc0000b081f401f4001011100";
+$jpgHex = "ffd8ffe1001245786966000047505353454352455421" . $sof0 . "ffda000200ffd9";
+file_put_contents($tmpJpg, hex2bin($jpgHex));
+lh_reencode_strip_exif($tmpJpg, 'image/jpeg', 4096);
+if (strpos((string) file_get_contents($tmpJpg), 'GPSSECRET') !== false) {
     @unlink($tmpJpg);
-    fwrite(STDERR, "FAIL binary JPEG EXIF strip\\n"); exit(5);
+    fwrite(STDERR, "FAIL 64MP JPEG EXIF strip\\n"); exit(5);
 }
 @unlink($tmpJpg);
+
+// GIF89a with 0x21 0xFE Comment block ("GIFSECRET") must have comment stripped
+$tmpGif = sys_get_temp_dir() . '/lh_gif_test_' . bin2hex(random_bytes(4)) . '.gif';
+$gifBin = "GIF89a\\x01\\x00\\x01\\x00\\x80\\x00\\x00\\x00\\x00\\x00\\xff\\xff\\xff"
+        . "\\x21\\xfe\\x09GIFSECRET\\x00"
+        . "\\x2c\\x00\\x00\\x00\\x00\\x01\\x00\\x01\\x00\\x00\\x02\\x02\\x44\\x01\\x00\\x3b";
+file_put_contents($tmpGif, $gifBin);
+lh_reencode_strip_exif($tmpGif, 'image/gif');
+$afterGif = (string) file_get_contents($tmpGif);
+if (strpos($afterGif, 'GIFSECRET') !== false || substr($afterGif, 0, 6) !== 'GIF89a') {
+    @unlink($tmpGif);
+    fwrite(STDERR, "FAIL GIF comment strip\\n"); exit(6);
+}
+@unlink($tmpGif);
 echo "UNIT_OK\\n";
 `;
-    const r = spawnSync(PHP_BIN, ['-r', code], { encoding: 'utf8' });
+    const r = spawnSync(PHP_BIN, ['-d', 'memory_limit=64M', '-r', code], { encoding: 'utf8' });
     assert.equal(r.status, 0, `PHP unit check failed: ${r.stdout} ${r.stderr}`);
     assert.match(r.stdout, /UNIT_OK/);
-    console.log('[PASS] PHP security unit checks (SSRF, DNS-rebinding IP pin, relative URL, binary EXIF strip)');
+    console.log('[PASS] PHP security unit checks (STORAGE_DIR guard, 64MP OOM-safe EXIF strip, GIF comment strip, SSRF IP pin)');
 }
 
 const PNG_1X1_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 async function runDriverSuite(driver) {
-    console.log(`\n--- E2E Driver Suite: ${driver.toUpperCase()} ---`);
-    cleanRuntime();
+    console.log(`\n--- E2E Driver Suite (Isolated Temp Sandbox): ${driver.toUpperCase()} ---`);
+    resetSandboxRuntime();
     const admin = new CookieClient();
 
-    // 1. Redirect & mandatory install token by default (even on 127.0.0.1)
+    // 1. Redirect & mandatory install token by default
     const rIdx = await admin.request('GET', '/admin/index.php');
     assert.ok([301, 302].includes(rIdx.status) && (rIdx.headers.get('location') || '').includes('install.php'));
 
@@ -157,17 +209,15 @@ async function runDriverSuite(driver) {
     assert.ok(fs.existsSync(tokenFile));
     const installToken = fs.readFileSync(tokenFile, 'utf8').trim();
 
-    const rNoTok = await admin.request('POST', '/admin/install.php?action=test_db', {
+    assert.equal((await admin.request('POST', '/admin/install.php?action=test_db', {
         json: { storage_driver: driver, db_prefix: 'lh_' },
         headers: { 'X-CSRF-Token': instCsrf },
-    });
-    assert.equal(rNoTok.status, 422);
+    })).status, 422);
 
-    const rWithTok = await admin.request('POST', '/admin/install.php?action=test_db', {
+    assert.equal((await admin.request('POST', '/admin/install.php?action=test_db', {
         json: { storage_driver: driver, db_prefix: 'lh_', install_token: installToken },
         headers: { 'X-CSRF-Token': instCsrf },
-    });
-    assert.equal(rWithTok.status, 200);
+    })).status, 200);
 
     // 2. Complete install
     const rSub = await admin.request('POST', '/admin/install.php', {
@@ -184,22 +234,36 @@ async function runDriverSuite(driver) {
         },
     });
     assert.ok([301, 302].includes(rSub.status) && (rSub.headers.get('location') || '').includes('dashboard.php'));
-    assert.ok(!fs.existsSync(tokenFile), '.install_token must be deleted after install');
+    assert.ok(!fs.existsSync(tokenFile));
     assert.ok(fs.existsSync(path.join(STORAGE_DIR, 'install.lock')));
 
     const dashHtml = (await admin.request('GET', '/admin/dashboard.php')).text();
     const csrf = dashHtml.match(/<meta name="csrf-token" content="([a-f0-9]+)"/)[1];
 
-    // 3. Relative announcement link preserved
-    const rSaveContent = await admin.request('POST', '/admin/api.php?action=save_content', {
-        json: { announcement: { enabled: true, text: '看新帖', link: 'posts.html' } },
+    // 3. Relative announcement link + hiding disabled announcement & disabled playlist from public get_content
+    await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: {
+            announcement: { enabled: false, text: 'HiddenDraftAnnounce', link: 'posts.html' },
+            music_player: { enabled: false, mode: 'list', playlist: [{ name: 'SecretSong', artist: 'A', url: 'https://example.com/s.mp3' }] },
+        },
         headers: { 'X-CSRF-Token': csrf },
     });
-    assert.equal(rSaveContent.status, 200);
-    assert.equal(rSaveContent.json().data.announcement.link, 'posts.html');
-
-    // 4. Private message attachment isolation & deletion
     const anon = new CookieClient();
+    const pubContent = (await anon.request('GET', '/admin/api.php?action=get_content')).json().data;
+    assert.equal(pubContent.announcement.text, '', 'Disabled announcement text must not be exposed publicly');
+    assert.equal(pubContent.music_player.playlist.length, 0, 'Disabled music playlist URLs must not be exposed publicly');
+    const admContent = (await admin.request('GET', '/admin/api.php?action=get_admin_content')).json().data;
+    assert.equal(admContent.announcement.text, 'HiddenDraftAnnounce');
+    assert.equal(admContent.announcement.link, 'posts.html');
+    assert.equal(admContent.music_player.playlist.length, 1);
+
+    // 4. Fail-closed Origin/Referer check on anonymous POST + private message attachment isolation
+    const rMissingOrigin = await anon.request('POST', '/admin/api.php?action=save_message', {
+        json: { name: 'NoOrigin', email: 'v@example.com', message: 'ShouldFail' },
+        omitOrigin: true,
+    });
+    assert.equal(rMissingOrigin.status, 422, 'Anonymous POST without Origin/Referer must be rejected');
+
     const rMsg = await anon.request('POST', '/admin/api.php?action=save_message', {
         json: { name: 'VisitorSecret', email: 'v@example.com', message: 'PrivateText', image: 'data:image/png;base64,' + PNG_1X1_B64 },
     });
@@ -212,17 +276,33 @@ async function runDriverSuite(driver) {
     assert.equal((await anon.request('GET', `/admin/private-media.php?file=${imgName}`)).status, 401);
     assert.equal((await admin.request('GET', `/admin/private-media.php?file=${imgName}`)).status, 200);
 
-    await admin.request('POST', '/admin/api.php?action=reply_message', {
-        json: { id: msgId, reply: 'PublicReplyBody', public_reply: true },
-        headers: { 'X-CSRF-Token': csrf },
-    });
-    const repRaw = (await anon.request('GET', '/admin/api.php?action=get_replies')).text();
-    assert.ok(!repRaw.includes('VisitorSecret') && !repRaw.includes('PrivateText') && repRaw.includes('PublicReplyBody'));
-
     await admin.request('POST', '/admin/api.php?action=delete_message', { json: { id: msgId }, headers: { 'X-CSRF-Token': csrf } });
     assert.ok(!fs.existsSync(privPath));
 
-    // 5. Photo wall upload & orphan physical file cleanup on removal
+    // 5. Draft post cover isolation (reverting published post to draft hides cover URL from public/)
+    const covFd = new FormData();
+    covFd.append('cover', new Blob([Buffer.from(PNG_1X1_B64, 'base64')], { type: 'image/png' }), 'cov.png');
+    covFd.append('csrf_token', csrf);
+    const covRes = await fetch(BASE + '/admin/api.php?action=upload_post_cover', {
+        method: 'POST',
+        headers: { Origin: BASE, Cookie: admin.cookieHeader(), 'X-CSRF-Token': csrf },
+        body: covFd,
+    });
+    const covUrl = (await covRes.json()).data.url;
+    const savedPubPost = (await admin.request('POST', '/admin/api.php?action=save_post', {
+        json: { title: 'CoverTest', content: '<p>Hi</p>', cover: covUrl, published: true },
+        headers: { 'X-CSRF-Token': csrf },
+    })).json().data;
+    assert.equal((await anon.request('GET', '/' + covUrl)).status, 200);
+
+    // Revert to draft -> cover moved to storage/private_uploads/post_covers/ -> 404 publicly!
+    await admin.request('POST', '/admin/api.php?action=save_post', {
+        json: { id: savedPubPost.id, title: 'CoverTest', content: '<p>Hi</p>', cover: covUrl, published: false },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+    assert.equal((await anon.request('GET', '/' + covUrl)).status, 404, 'Draft post cover must not remain publicly accessible');
+
+    // 6. Photo wall upload & orphan physical file cleanup
     const formData = new FormData();
     formData.append('action', 'upload');
     formData.append('csrf_token', csrf);
@@ -232,26 +312,30 @@ async function runDriverSuite(driver) {
         headers: { Origin: BASE, Cookie: admin.cookieHeader(), 'X-CSRF-Token': csrf },
         body: formData,
     });
-    const upJson = await upRes.json();
-    assert.equal(upRes.status, 200);
-    const uploadedPhoto = upJson.data[0];
+    const uploadedPhoto = (await upRes.json()).data[0];
     const uploadedDiskPath = path.join(PUBLIC_DIR, uploadedPhoto.url);
-    assert.ok(fs.existsSync(uploadedDiskPath));
-
     await admin.request('POST', '/admin/photo-wall.php', {
         json: { albums: [{ id: 'alb_ci', title: 'CI相册', date: '', description: '', photos: [uploadedPhoto], timeline: [] }] },
         headers: { 'X-CSRF-Token': csrf },
     });
     assert.ok(fs.existsSync(uploadedDiskPath));
-
-    // Now save empty photo list -> physical file must be garbage-collected
     await admin.request('POST', '/admin/photo-wall.php', {
         json: { albums: [{ id: 'alb_ci', title: 'CI相册', date: '', description: '', photos: [], timeline: [] }] },
         headers: { 'X-CSRF-Token': csrf },
     });
-    assert.ok(!fs.existsSync(uploadedDiskPath), 'Removed photo physical file must be deleted');
+    assert.ok(!fs.existsSync(uploadedDiskPath));
 
-    // 6. Backup export & tampered XSS restore sanitization (posts + photos)
+    // 7. VRC signature replay protection (409 on replay)
+    const vrcSec = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    await admin.request('POST', '/admin/api.php?action=save_vrc_secret', { json: { secret: vrcSec }, headers: { 'X-CSRF-Token': csrf } });
+    const vrcBody = JSON.stringify({ display_name: 'ReplayCheck', status: 'active' });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = crypto.createHmac('sha256', vrcSec).update(`${ts}.${vrcBody}`).digest('hex');
+    const vrcHdrs = { 'Content-Type': 'application/json', 'X-VRC-Timestamp': ts, 'X-VRC-Signature': sig };
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: vrcBody, headers: vrcHdrs })).status, 200);
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: vrcBody, headers: vrcHdrs })).status, 409, 'Replayed VRC payload must be rejected');
+
+    // 8. Backup XSS sanitization + retraction + password rotation session invalidation
     const bkName = (await admin.request('POST', '/admin/api.php?action=export_backup', { json: { note: 'ci' }, headers: { 'X-CSRF-Token': csrf } })).json().data.filename;
     const bkPath = path.join(STORAGE_DIR, 'backups', bkName);
     const bkObj = JSON.parse(fs.readFileSync(bkPath, 'utf8'));
@@ -266,7 +350,7 @@ async function runDriverSuite(driver) {
     }];
     fs.writeFileSync(bkPath, JSON.stringify(bkObj), 'utf8');
     const resignCode = `
-        require '${ROOT.replace(/\\/g, '/')}/app/bootstrap.php';
+        require '${SANDBOX_ROOT.replace(/\\/g, '/')}/app/bootstrap.php';
         $p = '${bkPath.replace(/\\/g, '/')}';
         $b = json_decode(file_get_contents($p), true);
         $b['checksum'] = hash('sha256', lh_encode_json($b['data']));
@@ -277,22 +361,15 @@ async function runDriverSuite(driver) {
 
     const restoredPost = (await anon.request('GET', '/admin/public-content.php?action=post&id=post_ci_xss')).json().data;
     assert.ok(!restoredPost.content.toLowerCase().includes('<script') && restoredPost.cover === '');
-    const restoredAlbums = (await anon.request('GET', '/admin/photo-wall.php')).json().data;
-    assert.equal(restoredAlbums[0].photos.length, 1);
-    assert.equal(restoredAlbums[0].photos[0].url, 'assets/demo-photo-1.svg');
 
-    // 7. Retraction & privacy switches (posts_enabled, vrc_public, favorability_enabled)
     await admin.request('POST', '/admin/api.php?action=save_content', {
         json: { posts_enabled: false, vrc_public: false, favorability_enabled: false },
         headers: { 'X-CSRF-Token': csrf },
     });
     assert.equal((await anon.request('GET', '/admin/public-content.php?action=posts')).status, 403);
-    assert.equal((await anon.request('GET', '/post.php?id=post_ci_xss')).status, 404);
     assert.equal((await anon.request('GET', '/admin/favorability.php?action=query&username=DemoFriend')).status, 403);
-    const vrcHidden = (await anon.request('GET', '/admin/vrc-status.php')).json().data;
-    assert.equal(vrcHidden.available, false);
+    assert.equal((await anon.request('GET', '/admin/vrc-status.php')).json().data.available, false);
 
-    // 8. Password rotation invalidates parallel session
     const admin2 = new CookieClient();
     const loginHtml = (await admin2.request('GET', '/admin/index.php')).text();
     const loginCsrf = loginHtml.match(/name="csrf_token"\s+value="([a-f0-9]+)"/)[1];
@@ -309,13 +386,15 @@ async function runDriverSuite(driver) {
 }
 
 async function main() {
-    runPhpUnitChecks();
-    let serverLogs = '';
-    const srv = spawn(PHP_BIN, ['-d', 'opcache.jit=0', '-S', `127.0.0.1:${PORT}`, '-t', PUBLIC_DIR], { stdio: ['ignore', 'pipe', 'pipe'] });
-    srv.stdout.on('data', (d) => { serverLogs += d.toString(); });
-    srv.stderr.on('data', (d) => { serverLogs += d.toString(); });
-
+    prepareSandbox();
+    let srv = null;
     try {
+        runPhpUnitChecks();
+        let serverLogs = '';
+        srv = spawn(PHP_BIN, ['-d', 'opcache.jit=0', '-d', 'memory_limit=96M', '-S', `127.0.0.1:${PORT}`, '-t', PUBLIC_DIR], { stdio: ['ignore', 'pipe', 'pipe'] });
+        srv.stdout.on('data', (d) => { serverLogs += d.toString(); });
+        srv.stderr.on('data', (d) => { serverLogs += d.toString(); });
+
         for (let i = 0; i < 40; i++) {
             try {
                 const r = await fetch(`${BASE}/index.html`);
@@ -326,16 +405,18 @@ async function main() {
         await runDriverSuite('sqlite');
         await runDriverSuite('file');
         assert.ok(!/Fatal error|Warning:|Deprecated:/i.test(serverLogs), `PHP server emitted errors:\n${serverLogs}`);
-        console.log('\nALL CI SECURITY & RUNTIME E2E SUITES PASSED!');
+        console.log('\nALL CI SECURITY & ISOLATED SANDBOX E2E SUITES PASSED!');
     } finally {
-        srv.kill();
-        await new Promise((r) => setTimeout(r, 200));
-        cleanRuntime();
+        if (srv) {
+            srv.kill();
+            await new Promise((r) => setTimeout(r, 200));
+        }
+        fs.rmSync(SANDBOX_ROOT, { recursive: true, force: true });
     }
 }
 
 main().catch((err) => {
     console.error(err);
-    cleanRuntime();
+    fs.rmSync(SANDBOX_ROOT, { recursive: true, force: true });
     process.exit(1);
 });

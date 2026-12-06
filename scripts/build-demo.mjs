@@ -397,7 +397,12 @@ function buildDemoMockJs() {
             const wall = await getStore('wall');
             if (method === 'GET') {
                 if (action === 'admin') return jsonRes({ success: true, data: wall.slice().reverse() });
-                const pubWall = wall.filter((w) => w.visibility === 'public' && w.status === 'approved' && !w.deleted);
+                const pubWall = wall
+                    .filter((w) => w.visibility === 'public' && w.status === 'approved' && !w.deleted)
+                    .map((w) => Object.assign({}, w, {
+                        reactions: w.reactions || { heart: 0, hug: 0, sparkles: 0 },
+                        my_reactions: Array.isArray(w.my_reactions) ? w.my_reactions : []
+                    }));
                 return jsonRes({ success: true, token: 'demo-wall-token', data: pubWall });
             }
             if (action === 'submit') {
@@ -467,7 +472,7 @@ function buildDemoMockJs() {
         if (ep === 'logout.php') return jsonRes({ success: true, message: '已退出演示后台' });
 
         if (ep === 'api.php') {
-            if (action === 'get_content') return jsonRes({ success: true, data: await getStore('content') });
+            if (action === 'get_content' || action === 'get_admin_content') return jsonRes({ success: true, data: await getStore('content') });
             if (action === 'track_visit') return jsonRes({ success: true });
             if (action === 'save_message') {
                 const msgs = await getStore('messages');

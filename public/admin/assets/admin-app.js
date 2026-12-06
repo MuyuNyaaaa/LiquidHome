@@ -210,7 +210,7 @@
     // ---------- 2. 站点与外观 ----------
     async function loadSiteAndCarousel() {
         const [contentRes, carRes] = await Promise.all([
-            request('api.php?action=get_content'),
+            request('api.php?action=get_admin_content'),
             request('home-carousel.php'),
         ]);
         const c = contentRes.data;
@@ -507,10 +507,11 @@
                 </div>
             </div>
             <div class="lh-field"><label>正文内容（支持安全 HTML 排版标签）</label><textarea class="lh-textarea" id="epContent" rows="10">${esc(p.content || '')}</textarea></div>
-            <div class="lh-row" style="margin-bottom:14px;">
+            <div class="lh-row" style="margin-bottom:14px;flex-wrap:wrap;gap:14px;">
                 <label class="lh-switch"><input type="checkbox" id="epPub" ${p.published ? 'checked' : ''}><span>公开发布</span></label>
                 <label class="lh-switch"><input type="checkbox" id="epPin" ${p.pinned ? 'checked' : ''}><span>置顶</span></label>
                 <label class="lh-switch"><input type="checkbox" id="epNovel" ${p.novel_mode ? 'checked' : ''}><span>小说分页模式</span></label>
+                <label class="lh-row" style="gap:6px;font-size:13px;"><span>每页字数</span><input class="lh-input" type="number" id="epChars" min="300" max="10000" step="100" value="${esc(p.chars_per_page || 1800)}" style="width:96px;"></label>
             </div>
             <div class="lh-row" style="justify-content:flex-end;">
                 <button type="button" class="lh-btn lh-btn-primary" id="epSaveBtn">保存帖子</button>
@@ -546,6 +547,7 @@
                         published: $('#epPub', body).checked,
                         pinned: $('#epPin', body).checked,
                         novel_mode: $('#epNovel', body).checked,
+                        chars_per_page: Math.max(300, Math.min(10000, Number($('#epChars', body).value) || 1800)),
                     },
                 });
                 closeModal();
@@ -1022,7 +1024,7 @@
     // ---------- 6. 音乐与状态联动 ----------
     async function loadMediaAndStatus() {
         const [contentRes, musicRes, ncRes, vrcRes] = await Promise.all([
-            request('api.php?action=get_content'),
+            request('api.php?action=get_admin_content'),
             request('music-library.php'),
             request('netease.php'),
             request('vrc-status.php'),
@@ -1087,8 +1089,8 @@
             return;
         }
         wrap.innerHTML = nc.catalog.map((pl) => `
-            <label class="lh-item" style="cursor:pointer;">
-                <span class="lh-row"><input type="checkbox" class="nc-pl-cb" value="${esc(pl.id)}" ${selected.has(pl.id) ? 'checked' : ''}><strong>${esc(pl.name)}</strong></span>
+            <label class="lh-item" style="cursor:${pl.private ? 'not-allowed' : 'pointer'};opacity:${pl.private ? '.65' : '1'};">
+                <span class="lh-row"><input type="checkbox" class="nc-pl-cb" value="${esc(pl.id)}" ${pl.private ? 'disabled' : ''} ${(selected.has(pl.id) && !pl.private) ? 'checked' : ''}><strong>${esc(pl.name)}</strong>${pl.private ? '<span class="lh-badge lh-badge-warn">私密歌单·已保护</span>' : ''}</span>
                 <span class="lh-badge">${pl.count} 首</span>
             </label>
         `).join('');

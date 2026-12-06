@@ -27,7 +27,7 @@
         <div class="wall-layout">
             <section class="wall-compose feature-surface" aria-labelledby="wallComposeTitle">
                 <h2 id="wallComposeTitle">写下留言</h2><p class="feature-status">可以公开，也可以只让我看到。</p>
-                <form id="wallForm">
+                <form id="wallForm" method="post" action="admin/community.php?action=submit">
                     <label for="wallName">称呼（可选）</label><input type="text" name="name" id="wallName" maxlength="50" autocomplete="nickname" placeholder="匿名也没关系">
                     <label for="wallMessage">想说的话</label><textarea name="message" id="wallMessage" maxlength="1000" required placeholder="最近过得怎么样？"></textarea>
                     <div class="feature-honeypot" aria-hidden="true"><label>网站<input name="website" type="text" tabindex="-1" autocomplete="off"></label></div>

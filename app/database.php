@@ -135,6 +135,9 @@ function lh_db_connect(array $cfg): PDO
         if (!preg_match('/^[a-zA-Z0-9.\-:\[\]]+$/', $host) || !preg_match('/^[a-zA-Z0-9_\-$]+$/', $dbname)) {
             throw new InvalidArgumentException('数据库主机或库名包含非法字符。');
         }
+        if (defined('PDO::MYSQL_ATTR_LOCAL_INFILE')) {
+            $options[PDO::MYSQL_ATTR_LOCAL_INFILE] = false;
+        }
         $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $host, $port, $dbname);
         return new PDO($dsn, $user, $pass, $options);
     }
@@ -255,10 +258,18 @@ function lh_db_test(array $cfg): array
 function lh_db_read_kind(string $kind, array $default = []): array
 {
     $tables = lh_db_tables();
-    $pdo = lh_db_pdo();
-    $stmt = $pdo->prepare("SELECT payload FROM {$tables['store']} WHERE kind = ?");
-    $stmt->execute([$kind]);
-    $row = $stmt->fetch();
+    try {
+        $pdo = lh_db_pdo();
+        $stmt = $pdo->prepare("SELECT payload FROM {$tables['store']} WHERE kind = ?");
+        $stmt->execute([$kind]);
+        $row = $stmt->fetch();
+    } catch (PDOException $e) {
+        $state = (string) $e->getCode();
+        if ($state === '42S02' || stripos($e->getMessage(), 'no such table') !== false || stripos($e->getMessage(), 'Base table or view not found') !== false) {
+            return $default;
+        }
+        throw $e;
+    }
     if (!$row || !isset($row['payload'])) {
         return $default;
     }

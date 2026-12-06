@@ -8,7 +8,6 @@ try {
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
         lh_json_response(['success' => false, 'message' => '不支持的请求方式。'], 405);
     }
-    lh_rate_limit('netease_public', 90, 60);
     $action = (string) ($_GET['action'] ?? 'catalog');
     if ($action === 'catalog') {
         lh_json_response(['success' => true, 'data' => lh_nc_public_catalog()]);

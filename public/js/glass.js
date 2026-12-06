@@ -1173,6 +1173,7 @@
             SITE_NAME = String(s.site_name).trim() || 'LiquidHome';
             $$('.xh-nav-brand-text').forEach(function (el) { el.textContent = SITE_NAME; });
             if (isHome() && document.title.indexOf(' - ') === -1) document.title = SITE_NAME;
+            else if (document.title.indexOf(' - ') !== -1) document.title = document.title.replace(/\s-\s[^-]+$/, ' - ' + SITE_NAME);
         }
         var hex = String(s.accent_color || '').trim();
         if (/^#[0-9a-f]{6}$/i.test(hex)) {
