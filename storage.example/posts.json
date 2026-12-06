@@ -1,0 +1,17 @@
+[
+  {
+    "id": "post_welcome_demo",
+    "title": "欢迎使用 LiquidHome 开源个人主页",
+    "subtitle": "安全隔离架构 · 前后台同源 Liquid Glass 主题 · 一键容器化部署",
+    "content": "<p>你好！这是一篇随开源版附带的示例文章，你可以在后台「帖子管理」中随时编辑或删除它。</p><h3>核心亮点</h3><ul><li><strong>Web 根与数据完全隔离</strong>：所有 JSON 配置、密码哈希、密钥和快照均保存在 Web 根目录之外的 <code>storage/</code> 目录。</li><li><strong>前后台视觉统一</strong>：后台采用与前台完全同源的 Liquid Glass 液态玻璃设计语言，并共享浅色/深色模式状态。</li><li><strong>开箱即用</strong>：支持 Docker Compose 一键部署，也提供 1Panel / OpenResty / Nginx / Apache 安全配置模板。</li></ul>",
+    "cover": "assets/demo-cover.svg",
+    "tags": ["开源指南", "公告"],
+    "published": true,
+    "pinned": true,
+    "novel_mode": false,
+    "chars_per_page": 1800,
+    "scheduled_at": "",
+    "created_at": "2026-12-01 12:00:00",
+    "updated_at": "2026-12-01 12:00:00"
+  }
+]

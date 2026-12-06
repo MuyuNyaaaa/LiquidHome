@@ -1,0 +1,113 @@
+# LiquidHome
+
+基于 **Liquid Glass（液态玻璃）** 设计语言的开源个人主页系统。前后台视觉 100% 同源，具备 Web 根与私有数据完全隔离的安全架构，支持 **MySQL / MariaDB 网页填账密一键建表安装**、**SQLite 3 单文件数据库** 与 **免数据库 JSON 文件** 三种存储模式，并支持 Docker Compose、1Panel / 宝塔及传统 PHP 虚拟主机部署。
+
+---
+
+## 在线演示站
+
+- **GitHub Pages 纯前端沙盒演示**：https://xiguaohh.github.io/LiquidHome/
+  - 前台主页与后台管理控制台（`/admin/index.html`）均可直接在线体验，所有修改保存在本地浏览器 `localStorage`，支持随时重置演示数据。
+  - 若需体验真实 PHP + MySQL/SQLite 完整服务端能力，请参照下方方式 1–4 部署。
+
+---
+
+## 核心特性
+
+- **统一 Liquid Glass 审美体系**：前后台共享设计令牌（`glass-tokens.css`），流动柔和粉彩渐变背景、多层通透磨砂玻璃与高光描边、物理弹簧微交互，并自动同步浅色 / 深色模式（`gScheme`）。
+- **三种存储引擎自由选择**：
+  - **MySQL / MariaDB（推荐）**：安装向导填写数据库账密并一键测试连接、自动建表，支持 `SELECT ... FOR UPDATE` 行锁事务与多并发安全写入。
+  - **SQLite 3 单文件数据库**：零额外数据库账号依赖，自动开启 WAL 并发模式并隔离存放在 `storage/`。
+  - **本地隔离 JSON 文件**：极简零数据库部署，基于排他锁 + 原子重命名写入。
+- **丰富的个人主页模块**：
+  - 个人简介、公告条、友链卡片与联系方式
+  - 富文本帖子动态（支持标签筛选、置顶、定时发布、分页阅读模式与收藏）
+  - 时间线照片墙（批量上传、EXIF 方向自动修正、WebP 缩略图与首页照片轮播）
+  - 公开留言墙（先审后发、表情互动、站长回复与置顶）与右下角快速留言面板
+  - 好感度查询页（支持公开限流查询与后台维护）
+  - 音乐播放器（本地歌单 + LRC 歌词，支持可选接入自建 NeteaseCloudMusicApi 网易云歌单）
+  - VRChat 实时状态联动（通过 HMAC-SHA256 签名本地 Bridge 推送）
+- **安全加固设计**：
+  - `public/` 为唯一 Web 根目录，核心后端 `app/` 与存储目录 `storage/` 均位于 Web 根外；同时 `storage/` 内置 `.htaccess` 与安装锁 `install.lock`。
+  - 所有管理员写接口强制 `POST` + `Origin` + `X-CSRF-Token` 校验；所有数据库操作统一采用 PDO 预处理与合法表前缀白名单校验。
+
+---
+
+## 目录结构
+
+```text
+liquid-home/
+├── app/                   # 核心 PHP 后端逻辑（位于 Web 根外）
+├── public/                # 唯一 Web 根目录（网站运行目录请指向此处）
+│   ├── admin/             # 三模式一键安装向导、Liquid Glass 管理后台与接口
+│   ├── assets/            # 内置开源 SVG 默认头像、图标与占位图
+│   ├── js/                # 前台交互脚本
+│   ├── style/             # 前后台共享设计令牌与样式表
+│   └── uploads/           # 用户上传的公开图片（严禁执行 PHP）
+├── storage.example/       # 开源示例数据模板
+├── deploy/                # OpenResty/Nginx、Caddy、Apache 安全配置与权限脚本
+├── docs/                  # 扩展功能集成指南（VRChat Bridge / 网易云）
+├── Dockerfile             # 单容器镜像（PHP 8.3 FPM + Nginx + GD/Exif/PDO）
+├── docker-compose.yml     # 一键容器编排
+└── .env.example           # 环境变量配置示例
+```
+
+---
+
+## 运行环境要求
+
+- **PHP**：8.1 – 8.4
+- **扩展**：`json`、`mbstring`、`openssl`、`fileinfo`、`pdo_mysql`（用 MySQL 时）或 `pdo_sqlite`（用 SQLite 时）；推荐 `gd`（WebP 缩略图）与 `exif`（照片方向校正）
+
+---
+
+## 全部安装部署方式
+
+### 方式一：经典上传 + 网页填数据库账密一键安装（适合虚拟主机 / LNMP / 传统服务器）
+
+1. 将整个 `liquid-home/` 上传到站点目录，并将网站 **运行目录（DocumentRoot）** 指向 **`liquid-home/public`**。
+2. 在数据库面板（如 phpMyAdmin / 1Panel 数据库）新建一个空数据库与独立数据库用户。
+3. 浏览器打开 `https://你的域名/admin/install.php`：
+   - 存储方式选择 **MySQL / MariaDB**；
+   - 填写数据库主机、端口、库名、用户名、密码、表前缀（默认 `lh_`），点击 **「测试数据库连接」** 确认无误；
+   - 设置站点名称与管理员账号密码，勾选是否导入示例数据，点击 **「一键初始化并进入后台」** 即可自动建表并锁死安装向导。
+
+### 方式二：1Panel / 宝塔面板部署（推荐面板用户）
+
+1. 上传源码至站点目录（例如 `/opt/1panel/www/sites/your-site/liquid-home`）。
+2. 在面板「网站设置 → 运行目录」选择 **`liquid-home/public`**。
+3. 将 [deploy/nginx-openresty.conf](deploy/nginx-openresty.conf) 的安全规则（含 `location ^~ /uploads/` 禁 PHP 规则）复制到网站配置并重载 OpenResty。
+4. 在面板终端运行权限初始化脚本（1Panel 默认运行用户常见为 `www-data` 或 `1000`）：
+   ```bash
+   sh deploy/init-permissions.sh www-data
+   ```
+5. 访问 `https://你的域名/admin/install.php`，选择 MySQL（填面板创建的数据库账密）或 SQLite 3 一键完成安装。
+
+### 方式三：Docker Compose 一键部署（最省心）
+
+1. 复制 `.env.example` 为 `.env` 并按需修改端口：
+   ```bash
+   cp .env.example .env
+   ```
+2. （可选）如需同时拉起 MariaDB 容器，取消 `docker-compose.yml` 中 `mariadb` 段落注释。
+3. 一键构建并启动：
+   ```bash
+   docker compose up -d --build
+   ```
+4. 打开 `http://服务器IP:8080/admin/install.php` 完成安装（单容器可直接选 **SQLite 3**，全栈编排可选 **MySQL / MariaDB**，主机填 `mariadb`）。
+
+### 方式四：极简零数据库部署（本地体验或轻量主机）
+
+无需安装和配置任何数据库服务：
+- 本机或单机直接运行 `php -S 127.0.0.1:8080 -t public`（或使用任意 PHP Web 环境指向 `public/`），打开 `http://127.0.0.1:8080/admin/install.php`，存储方式选择 **SQLite 3** 或 **本地隔离 JSON 文件** 即可瞬间跑起来。
+
+---
+
+## 扩展文档
+
+- [VRChat 本地状态桥接指南](docs/vrchat-bridge.md)
+- [网易云音乐接口联动指南](docs/netease-music.md)
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。

@@ -1,0 +1,818 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * 统一核心接口（公开读写 + 管理员管理操作）
+ * 全量重写：零混淆、零广告/跑路后门、严格 CSRF 与输入校验
+ */
+
+require_once __DIR__ . '/../../app/bootstrap.php';
+require_once LH_APP_DIR . '/smtp.php';
+require_once LH_APP_DIR . '/media.php';
+require_once LH_APP_DIR . '/vrc.php';
+
+$action = trim((string) ($_GET['action'] ?? $_POST['action'] ?? ''));
+$method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
+
+try {
+    // ------------------------------------------------------------------
+    // 1. 公开接口
+    // ------------------------------------------------------------------
+    if ($action === 'get_content') {
+        if ($method !== 'GET') {
+            lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
+        }
+        lh_rate_limit('get_content', 180, 60);
+        lh_json_response(['success' => true, 'data' => lh_public_content()]);
+    }
+
+    if ($action === 'track_visit') {
+        if ($method !== 'POST') {
+            lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
+        }
+        lh_rate_limit('track_visit', 60, 60);
+        lh_track_visit();
+        lh_json_response(['success' => true]);
+    }
+
+    if ($action === 'save_message') {
+        if ($method !== 'POST') {
+            lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
+        }
+        lh_rate_limit('save_message', 6, 120);
+        $body = lh_read_json_body(3 * 1024 * 1024);
+        if (!empty($body['website'])) {
+            lh_json_response(['success' => false, 'message' => '提交未通过验证。'], 422);
+        }
+        $name = lh_limit_str(trim((string) ($body['name'] ?? '')), 50);
+        $contact = lh_limit_str(trim((string) ($body['email'] ?? $body['contact'] ?? '')), 120);
+        $message = trim((string) ($body['message'] ?? ''));
+        if ($message === '' || lh_strlen($message) > 2000) {
+            lh_json_response(['success' => false, 'message' => '请输入 1–2000 字留言内容。'], 422);
+        }
+
+        $imagePath = '';
+        if (!empty($body['image']) && is_string($body['image'])) {
+            $rawImg = trim($body['image']);
+            if (preg_match('/^data:image\/(jpeg|png|gif|webp);base64,([a-zA-Z0-9+\/=]+)$/i', $rawImg, $m)) {
+                $bin = base64_decode($m[2], true);
+                if ($bin === false || strlen($bin) > 2 * 1024 * 1024) {
+                    lh_json_response(['success' => false, 'message' => '附带图片不能超过 2MB。'], 422);
+                }
+                $info = @getimagesizefromstring($bin);
+                $extMap = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp'];
+                $mime = (string) ($info['mime'] ?? '');
+                if (!$info || !isset($extMap[$mime])) {
+                    lh_json_response(['success' => false, 'message' => '附带图片格式无效，仅支持 JPG/PNG/GIF/WebP。'], 422);
+                }
+                $msgDir = LH_UPLOADS_DIR . '/msg_images';
+                lh_ensure_dir($msgDir, 0755);
+                $filename = 'msg_' . bin2hex(random_bytes(8)) . '.' . $extMap[$mime];
+                $dest = $msgDir . '/' . $filename;
+                if (@file_put_contents($dest, $bin, LOCK_EX) === false) {
+                    lh_json_response(['success' => false, 'message' => '附带图片保存失败，请检查上传目录权限。'], 500);
+                }
+                @chmod($dest, 0644);
+                $imagePath = 'uploads/msg_images/' . $filename;
+            } else {
+                $imagePath = lh_safe_url($rawImg, true);
+            }
+        }
+
+        $entry = [
+            'id'         => 'msg_' . bin2hex(random_bytes(8)),
+            'name'       => $name !== '' ? $name : '匿名访客',
+            'contact'    => $contact,
+            'message'    => lh_limit_str($message, 2000),
+            'image'      => $imagePath,
+            'time'       => date('Y-m-d H:i:s'),
+            'read'       => false,
+            'reply'      => '',
+            'reply_time' => '',
+            'public_reply' => false,
+        ];
+
+        lh_update('messages', static function (array $items) use ($entry): array {
+            array_unshift($items, $entry);
+            return array_slice($items, 0, 1000);
+        });
+        lh_json_response(['success' => true, 'message' => '消息已发送，感谢你的联系！']);
+    }
+
+    if ($action === 'get_replies') {
+        if ($method !== 'GET') {
+            lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
+        }
+        lh_rate_limit('get_replies', 120, 60);
+        $items = lh_read('messages');
+        $replies = [];
+        foreach ($items as $item) {
+            if (!is_array($item) || empty($item['reply']) || empty($item['public_reply'])) {
+                continue;
+            }
+            $replies[] = [
+                'id'              => (string) ($item['id'] ?? ''),
+                'name'            => lh_limit_str((string) ($item['name'] ?? '匿名访客'), 40),
+                'message_preview' => lh_limit_str((string) ($item['message'] ?? ''), 120),
+                'reply_preview'   => lh_limit_str((string) ($item['reply'] ?? ''), 300),
+                'reply_time'      => (string) ($item['reply_time'] ?? ''),
+            ];
+            if (count($replies) >= 30) {
+                break;
+            }
+        }
+        lh_json_response(['success' => true, 'data' => $replies]);
+    }
+
+    // ------------------------------------------------------------------
+    // 2. 管理员只读接口
+    // ------------------------------------------------------------------
+    $adminGetActions = [
+        'get_overview', 'get_stats', 'get_all_posts', 'get_post',
+        'get_messages', 'get_smtp', 'get_operation_logs', 'list_backups', 'download_backup',
+    ];
+    if (in_array($action, $adminGetActions, true)) {
+        if ($method !== 'GET') {
+            lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
+        }
+        lh_require_admin();
+
+        if ($action === 'get_overview') {
+            $stats = lh_read('stats');
+            $today = date('Y-m-d');
+            $totalPv = 0;
+            $uvSet = [];
+            $series = [];
+            ksort($stats);
+            foreach ($stats as $date => $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $pv = (int) ($row['pv'] ?? 0);
+                $uvList = is_array($row['uv'] ?? null) ? $row['uv'] : [];
+                $totalPv += $pv;
+                foreach ($uvList as $hash) {
+                    $uvSet[$hash] = true;
+                }
+                $series[] = ['date' => $date, 'pv' => $pv, 'uv' => count($uvList)];
+            }
+
+            $posts = lh_read('posts');
+            $albums = lh_read('photos');
+            $wall = lh_read('wall');
+            $guest = lh_read('guest_messages');
+            $messages = lh_read('messages');
+            $pendingWall = count(array_filter($wall, static fn($w): bool => is_array($w) && ($w['status'] ?? 'pending') === 'pending' && empty($w['deleted'])));
+            $unreadGuest = count(array_filter($guest, static fn($g): bool => is_array($g) && empty($g['read'])));
+            $unreadMsg = count(array_filter($messages, static fn($m): bool => is_array($m) && empty($m['read'])));
+
+            $env = [
+                'php_version'     => PHP_VERSION,
+                'app_version'     => LH_APP_VERSION,
+                'storage_driver'  => lh_storage_driver(),
+                'gd_enabled'      => extension_loaded('gd'),
+                'webp_enabled'    => function_exists('imagewebp'),
+                'openssl_enabled' => extension_loaded('openssl'),
+                'mbstring_enabled'=> extension_loaded('mbstring'),
+                'fileinfo_enabled'=> extension_loaded('fileinfo'),
+                'storage_writable'=> is_writable(LH_STORAGE_DIR),
+                'uploads_writable'=> is_writable(LH_UPLOADS_DIR),
+                'storage_isolated'=> strpos(str_replace('\\', '/', LH_STORAGE_DIR), str_replace('\\', '/', LH_PUBLIC_DIR)) !== 0,
+            ];
+
+            lh_json_response([
+                'success' => true,
+                'data'    => [
+                    'today_pv'     => (int) ($stats[$today]['pv'] ?? 0),
+                    'today_uv'     => count((array) ($stats[$today]['uv'] ?? [])),
+                    'total_pv'     => $totalPv,
+                    'total_uv'     => count($uvSet),
+                    'series_14d'   => array_slice($series, -14),
+                    'counts'       => [
+                        'posts'         => count($posts),
+                        'albums'        => count($albums),
+                        'pending_wall'  => $pendingWall,
+                        'unread_guest'  => $unreadGuest,
+                        'unread_msg'    => $unreadMsg,
+                    ],
+                    'env'          => $env,
+                    'vrc_secret_configured' => lh_vrc_secret() !== '',
+                ],
+            ]);
+        }
+
+        if ($action === 'get_stats') {
+            $stats = lh_read('stats');
+            ksort($stats);
+            $rows = [];
+            foreach ($stats as $date => $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $rows[] = [
+                    'date' => $date,
+                    'pv'   => (int) ($row['pv'] ?? 0),
+                    'uv'   => count((array) ($row['uv'] ?? [])),
+                ];
+            }
+            lh_json_response(['success' => true, 'data' => $rows]);
+        }
+
+        if ($action === 'get_all_posts') {
+            $posts = array_values(array_filter(lh_read('posts'), 'is_array'));
+            usort($posts, static function (array $a, array $b): int {
+                return ((int) !empty($b['pinned']) <=> (int) !empty($a['pinned']))
+                    ?: strcmp((string) ($b['created_at'] ?? ''), (string) ($a['created_at'] ?? ''));
+            });
+            lh_json_response(['success' => true, 'data' => $posts]);
+        }
+
+        if ($action === 'get_post') {
+            $id = (string) ($_GET['id'] ?? '');
+            foreach (lh_read('posts') as $post) {
+                if (is_array($post) && ($post['id'] ?? '') === $id) {
+                    lh_json_response(['success' => true, 'data' => $post]);
+                }
+            }
+            lh_json_response(['success' => false, 'message' => '帖子不存在。'], 404);
+        }
+
+        if ($action === 'get_messages') {
+            lh_json_response(['success' => true, 'data' => array_values(array_filter(lh_read('messages'), 'is_array'))]);
+        }
+
+        if ($action === 'get_smtp') {
+            $admin = lh_read('admin');
+            $smtp = LiquidSmtpClient::resolveConfig($admin);
+            lh_json_response([
+                'success' => true,
+                'data'    => [
+                    'enabled'      => (bool) $smtp['enabled'],
+                    'host'         => $smtp['host'],
+                    'port'         => $smtp['port'],
+                    'encryption'   => $smtp['encryption'],
+                    'username'     => $smtp['username'],
+                    'from_name'    => $smtp['from_name'],
+                    'from_email'   => $smtp['from_email'],
+                    'has_password' => $smtp['password'] !== '',
+                ],
+            ]);
+        }
+
+        if ($action === 'get_operation_logs') {
+            lh_json_response(['success' => true, 'data' => array_values(array_filter(lh_read('operation_logs'), 'is_array'))]);
+        }
+
+        if ($action === 'list_backups') {
+            lh_json_response(['success' => true, 'data' => lh_list_backups()]);
+        }
+
+        if ($action === 'download_backup') {
+            $file = basename((string) ($_GET['file'] ?? ''));
+            if (!preg_match('/^backup_\d{8}_\d{6}_[a-f0-9]{8}\.json$/', $file)) {
+                lh_json_response(['success' => false, 'message' => '备份文件名无效。'], 400);
+            }
+            $path = lh_backups_dir() . '/' . $file;
+            if (!is_file($path)) {
+                lh_json_response(['success' => false, 'message' => '备份文件不存在。'], 404);
+            }
+            header('Content-Type: application/json; charset=utf-8');
+            header('Cache-Control: no-store');
+            header('Content-Disposition: attachment; filename="' . $file . '"');
+            readfile($path);
+            exit;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 3. 管理员写操作（强制 POST + Origin + CSRF）
+    // ------------------------------------------------------------------
+    if ($method !== 'POST') {
+        lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
+    }
+
+    // 文件上传类型直接从 $_POST 鉴权，其余读 JSON Body
+    $isUpload = in_array($action, ['upload_avatar', 'upload_post_cover', 'restore_backup'], true);
+    $body = $isUpload ? [] : lh_read_json_body(2 * 1024 * 1024);
+    lh_require_admin_write($body);
+
+    switch ($action) {
+        case 'save_content': {
+            $oldBgToClean = '';
+            $updated = lh_update('content', static function (array $current) use ($body, &$oldBgToClean): array {
+                $base = array_replace_recursive(lh_default_content(), $current);
+                foreach (['site_name' => 60, 'title_prefix' => 60, 'title' => 100, 'subtitle_prefix' => 80, 'subtitle_name' => 80, 'pixel_text' => 80, 'icp_text' => 120] as $k => $lim) {
+                    if (isset($body[$k])) {
+                        $base[$k] = lh_limit_str(trim((string) $body[$k]), $lim);
+                    }
+                }
+                if (isset($body['intro'])) {
+                    $base['intro'] = lh_limit_str((string) $body['intro'], 4000);
+                }
+                if (isset($body['pixel_mode'])) {
+                    $base['pixel_mode'] = in_array($body['pixel_mode'], ['marquee', 'static'], true) ? $body['pixel_mode'] : 'marquee';
+                }
+                if (isset($body['accent_color'])) {
+                    $color = trim((string) $body['accent_color']);
+                    if (preg_match('/^#[0-9a-fA-F]{6}$/', $color)) {
+                        $base['accent_color'] = strtolower($color);
+                    }
+                }
+                if (isset($body['icp_url'])) {
+                    $base['icp_url'] = $body['icp_url'] === '' ? '' : lh_safe_url((string) $body['icp_url'], false);
+                }
+                if (isset($body['posts_enabled'])) {
+                    $base['posts_enabled'] = (bool) $body['posts_enabled'];
+                }
+                if (isset($body['project_link_confirm'])) {
+                    $base['project_link_confirm'] = (bool) $body['project_link_confirm'];
+                }
+                if (isset($body['gradient_animate'])) {
+                    $base['gradient_animate'] = (bool) $body['gradient_animate'];
+                }
+                if (isset($body['gradient_colors']) && is_array($body['gradient_colors'])) {
+                    $colors = [];
+                    foreach (array_slice($body['gradient_colors'], 0, 4) as $c) {
+                        if (is_string($c) && preg_match('/^#[0-9a-fA-F]{6}$/', trim($c))) {
+                            $colors[] = strtolower(trim($c));
+                        }
+                    }
+                    if (count($colors) >= 2) {
+                        $base['gradient_colors'] = $colors;
+                    }
+                }
+                if (isset($body['announcement']) && is_array($body['announcement'])) {
+                    $base['announcement'] = [
+                        'enabled' => !empty($body['announcement']['enabled']),
+                        'text'    => lh_limit_str(trim((string) ($body['announcement']['text'] ?? '')), 200),
+                        'link'    => trim((string) ($body['announcement']['link'] ?? '')) === '' ? '' : lh_safe_url((string) $body['announcement']['link'], false),
+                    ];
+                }
+                if (isset($body['projects']) && is_array($body['projects'])) {
+                    $projects = [];
+                    foreach (array_slice($body['projects'], 0, 50) as $p) {
+                        if (!is_array($p)) {
+                            continue;
+                        }
+                        $title = lh_limit_str(trim((string) ($p['title'] ?? '')), 80);
+                        $link = lh_safe_url((string) ($p['link'] ?? ''), false);
+                        if ($title === '' || $link === '') {
+                            continue;
+                        }
+                        $projects[] = [
+                            'title' => $title,
+                            'desc'  => lh_limit_str(trim((string) ($p['desc'] ?? '')), 160),
+                            'icon'  => lh_limit_str(preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($p['icon'] ?? 'link')) ?: 'link', 30),
+                            'link'  => $link,
+                        ];
+                    }
+                    $base['projects'] = $projects;
+                }
+                if (isset($body['contact']) && is_array($body['contact'])) {
+                    $base['contact'] = [
+                        'qq'     => lh_limit_str(trim((string) ($body['contact']['qq'] ?? '')), 40),
+                        'wechat' => lh_limit_str(trim((string) ($body['contact']['wechat'] ?? '')), 60),
+                        'email'  => lh_limit_str(trim((string) ($body['contact']['email'] ?? '')), 120),
+                        'github' => lh_limit_str(trim((string) ($body['contact']['github'] ?? '')), 160),
+                    ];
+                }
+                if (isset($body['music_player']) && is_array($body['music_player'])) {
+                    $mp = $body['music_player'];
+                    $playlist = [];
+                    foreach (array_slice((array) ($mp['playlist'] ?? []), 0, 200) as $song) {
+                        if (!is_array($song)) {
+                            continue;
+                        }
+                        $url = lh_safe_url((string) ($song['url'] ?? ''), true);
+                        if ($url === '') {
+                            continue;
+                        }
+                        $playlist[] = [
+                            'name'   => lh_limit_str(trim((string) ($song['name'] ?? '未知歌曲')), 120),
+                            'artist' => lh_limit_str(trim((string) ($song['artist'] ?? '未知歌手')), 120),
+                            'url'    => $url,
+                            'cover'  => trim((string) ($song['cover'] ?? '')) === '' ? '' : lh_safe_url((string) $song['cover'], true),
+                        ];
+                    }
+                    $base['music_player'] = [
+                        'enabled'  => isset($mp['enabled']) ? (bool) $mp['enabled'] : true,
+                        'mode'     => in_array($mp['mode'] ?? 'list', ['list', 'random', 'single'], true) ? $mp['mode'] : 'list',
+                        'playlist' => $playlist,
+                    ];
+                }
+                if (isset($body['bg_mode'])) {
+                    $mode = in_array($body['bg_mode'], ['default', 'image'], true) ? $body['bg_mode'] : 'default';
+                    if ($mode === 'default' && !empty($base['bg_image'])) {
+                        $oldBgToClean = (string) $base['bg_image'];
+                        $base['bg_image'] = '';
+                    }
+                    $base['bg_mode'] = $mode;
+                }
+                if (isset($body['bg_blur'])) {
+                    $base['bg_blur'] = max(0, min(30, (int) $body['bg_blur']));
+                }
+                if (isset($body['bg_opacity'])) {
+                    $base['bg_opacity'] = max(0, min(100, (int) $body['bg_opacity']));
+                }
+                return $base;
+            }, true, '保存站点与外观设置');
+
+            if ($oldBgToClean !== '') {
+                lh_delete_local_upload($oldBgToClean, 'backgrounds');
+            }
+            lh_append_log('save_content', '更新了站点设置与外观配置');
+            lh_json_response(['success' => true, 'message' => '站点设置已保存。', 'data' => $updated]);
+        }
+
+        case 'upload_avatar': {
+            $relPath = lh_save_single_upload($_FILES['avatar'] ?? [], 'avatars', 'avatar', 5 * 1024 * 1024);
+            $oldAvatar = '';
+            lh_update('content', static function (array $current) use ($relPath, &$oldAvatar): array {
+                $oldAvatar = (string) ($current['avatar'] ?? '');
+                $current['avatar'] = $relPath;
+                return $current;
+            }, true, '更换站点头像');
+            lh_delete_local_upload($oldAvatar, 'avatars');
+            lh_append_log('upload_avatar', '上传了新头像');
+            lh_json_response(['success' => true, 'message' => '头像已更新。', 'data' => ['avatar' => $relPath]]);
+        }
+
+        case 'delete_avatar': {
+            $oldAvatar = '';
+            lh_update('content', static function (array $current) use (&$oldAvatar): array {
+                $oldAvatar = (string) ($current['avatar'] ?? '');
+                $current['avatar'] = 'assets/avatar-default.svg';
+                return $current;
+            }, true, '恢复默认头像');
+            lh_delete_local_upload($oldAvatar, 'avatars');
+            lh_append_log('delete_avatar', '恢复默认头像');
+            lh_json_response(['success' => true, 'message' => '已恢复默认头像。', 'data' => ['avatar' => 'assets/avatar-default.svg']]);
+        }
+
+        case 'delete_bg': {
+            $oldBg = '';
+            lh_update('content', static function (array $current) use (&$oldBg): array {
+                $oldBg = (string) ($current['bg_image'] ?? '');
+                $current['bg_mode'] = 'default';
+                $current['bg_image'] = '';
+                $current['bg_updated_at'] = time();
+                return $current;
+            }, true, '重置前台背景');
+            lh_delete_local_upload($oldBg, 'backgrounds');
+            lh_append_log('delete_bg', '重置前台背景为默认流动渐变');
+            lh_json_response(['success' => true, 'message' => '已恢复默认背景。']);
+        }
+
+        case 'upload_post_cover': {
+            $relPath = lh_save_single_upload($_FILES['cover'] ?? [], 'post_covers', 'cover', 8 * 1024 * 1024);
+            lh_append_log('upload_post_cover', '上传帖子封面图');
+            lh_json_response(['success' => true, 'message' => '封面图上传成功。', 'data' => ['url' => $relPath]]);
+        }
+
+        case 'save_post': {
+            $id = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($body['id'] ?? '')) ?: '';
+            $title = lh_limit_str(trim((string) ($body['title'] ?? '')), 150);
+            if ($title === '') {
+                lh_json_response(['success' => false, 'message' => '帖子标题不能为空。'], 422);
+            }
+            $subtitle = lh_limit_str(trim((string) ($body['subtitle'] ?? '')), 250);
+            $rawContent = (string) ($body['content'] ?? '');
+            $cleanContent = lh_sanitize_html($rawContent);
+            $cover = trim((string) ($body['cover'] ?? '')) === '' ? '' : lh_safe_url((string) $body['cover'], true);
+            $tags = [];
+            foreach (array_slice((array) ($body['tags'] ?? []), 0, 12) as $t) {
+                $tag = lh_limit_str(trim((string) $t), 30);
+                if ($tag !== '' && !in_array($tag, $tags, true)) {
+                    $tags[] = $tag;
+                }
+            }
+            $published = !empty($body['published']);
+            $pinned = !empty($body['pinned']);
+            $novelMode = !empty($body['novel_mode']);
+            $charsPerPage = max(300, min(10000, (int) ($body['chars_per_page'] ?? 1800)));
+            $scheduledAt = trim((string) ($body['scheduled_at'] ?? ''));
+
+            $savedPost = null;
+            lh_update('posts', static function (array $posts) use (
+                $id, $title, $subtitle, $cleanContent, $cover, $tags, $published,
+                $pinned, $novelMode, $charsPerPage, $scheduledAt, &$savedPost
+            ): array {
+                $now = date('Y-m-d H:i:s');
+                $foundIdx = -1;
+                if ($id !== '') {
+                    foreach ($posts as $idx => $p) {
+                        if (is_array($p) && ($p['id'] ?? '') === $id) {
+                            $foundIdx = $idx;
+                            break;
+                        }
+                    }
+                }
+                $record = [
+                    'id'             => $foundIdx >= 0 ? $id : ('post_' . bin2hex(random_bytes(6))),
+                    'title'          => $title,
+                    'subtitle'       => $subtitle,
+                    'content'        => $cleanContent,
+                    'cover'          => $cover,
+                    'tags'           => $tags,
+                    'published'      => $published,
+                    'pinned'         => $pinned,
+                    'novel_mode'     => $novelMode,
+                    'chars_per_page' => $charsPerPage,
+                    'scheduled_at'   => $scheduledAt,
+                    'created_at'     => $foundIdx >= 0 ? (string) ($posts[$foundIdx]['created_at'] ?? $now) : $now,
+                    'updated_at'     => $now,
+                ];
+                if ($foundIdx >= 0) {
+                    $posts[$foundIdx] = $record;
+                } else {
+                    array_unshift($posts, $record);
+                }
+                $savedPost = $record;
+                return array_values($posts);
+            }, true, '保存帖子');
+
+            lh_append_log('save_post', '保存帖子：' . $title);
+            lh_json_response(['success' => true, 'message' => '帖子已保存。', 'data' => $savedPost]);
+        }
+
+        case 'delete_post': {
+            $id = (string) ($body['id'] ?? '');
+            $oldCover = '';
+            $removed = false;
+            lh_update('posts', static function (array $posts) use ($id, &$oldCover, &$removed): array {
+                $next = [];
+                foreach ($posts as $p) {
+                    if (is_array($p) && ($p['id'] ?? '') === $id) {
+                        $oldCover = (string) ($p['cover'] ?? '');
+                        $removed = true;
+                        continue;
+                    }
+                    $next[] = $p;
+                }
+                return $next;
+            }, true, '删除帖子');
+            if (!$removed) {
+                lh_json_response(['success' => false, 'message' => '未找到目标帖子。'], 404);
+            }
+            if ($oldCover !== '') {
+                lh_delete_local_upload($oldCover, 'post_covers');
+            }
+            lh_append_log('delete_post', '删除帖子 ID：' . $id);
+            lh_json_response(['success' => true, 'message' => '帖子已删除。']);
+        }
+
+        case 'toggle_pin': {
+            $id = (string) ($body['id'] ?? '');
+            $found = false;
+            lh_update('posts', static function (array $posts) use ($id, &$found): array {
+                foreach ($posts as &$p) {
+                    if (is_array($p) && ($p['id'] ?? '') === $id) {
+                        $p['pinned'] = empty($p['pinned']);
+                        $found = true;
+                        break;
+                    }
+                }
+                return $posts;
+            });
+            if (!$found) {
+                lh_json_response(['success' => false, 'message' => '帖子不存在。'], 404);
+            }
+            lh_json_response(['success' => true, 'message' => '置顶状态已更新。']);
+        }
+
+        case 'batch_update_posts_status': {
+            $ids = array_map('strval', (array) ($body['ids'] ?? []));
+            $published = !empty($body['published']);
+            lh_update('posts', static function (array $posts) use ($ids, $published): array {
+                foreach ($posts as &$p) {
+                    if (is_array($p) && in_array((string) ($p['id'] ?? ''), $ids, true)) {
+                        $p['published'] = $published;
+                    }
+                }
+                return $posts;
+            }, true, '批量修改帖子发布状态');
+            lh_append_log('batch_posts', ($published ? '批量发布 ' : '批量设为草稿 ') . count($ids) . ' 篇帖子');
+            lh_json_response(['success' => true, 'message' => '批量状态更新完成。']);
+        }
+
+        case 'batch_delete_posts': {
+            $ids = array_map('strval', (array) ($body['ids'] ?? []));
+            $coversToClean = [];
+            lh_update('posts', static function (array $posts) use ($ids, &$coversToClean): array {
+                $next = [];
+                foreach ($posts as $p) {
+                    if (is_array($p) && in_array((string) ($p['id'] ?? ''), $ids, true)) {
+                        if (!empty($p['cover'])) {
+                            $coversToClean[] = (string) $p['cover'];
+                        }
+                        continue;
+                    }
+                    $next[] = $p;
+                }
+                return $next;
+            }, true, '批量删除帖子');
+            foreach ($coversToClean as $cov) {
+                lh_delete_local_upload($cov, 'post_covers');
+            }
+            lh_append_log('batch_delete_posts', '批量删除 ' . count($ids) . ' 篇帖子');
+            lh_json_response(['success' => true, 'message' => '已批量删除所选帖子。']);
+        }
+
+        case 'mark_read': {
+            $id = (string) ($body['id'] ?? '');
+            lh_update('messages', static function (array $items) use ($id): array {
+                foreach ($items as &$item) {
+                    if (is_array($item) && ($item['id'] ?? '') === $id) {
+                        $item['read'] = true;
+                    }
+                }
+                return $items;
+            });
+            lh_json_response(['success' => true, 'message' => '已标记为已读。']);
+        }
+
+        case 'delete_message': {
+            $id = (string) ($body['id'] ?? '');
+            $oldImg = '';
+            lh_update('messages', static function (array $items) use ($id, &$oldImg): array {
+                $next = [];
+                foreach ($items as $m) {
+                    if (is_array($m) && ($m['id'] ?? '') === $id) {
+                        $oldImg = (string) ($m['image'] ?? '');
+                        continue;
+                    }
+                    $next[] = $m;
+                }
+                return $next;
+            });
+            if ($oldImg !== '') {
+                lh_delete_local_upload($oldImg, 'msg_images');
+            }
+            lh_append_log('delete_message', '删除联系消息：' . $id);
+            lh_json_response(['success' => true, 'message' => '消息已删除。']);
+        }
+
+        case 'reply_message': {
+            $id = (string) ($body['id'] ?? '');
+            $replyText = lh_limit_str(trim((string) ($body['reply'] ?? '')), 2000);
+            if ($replyText === '') {
+                lh_json_response(['success' => false, 'message' => '回复内容不能为空。'], 422);
+            }
+            $sendEmail = !empty($body['send_email']);
+            $publicReply = !empty($body['public_reply']);
+            $targetContact = '';
+            $targetFound = false;
+
+            lh_update('messages', static function (array $items) use ($id, $replyText, $publicReply, &$targetContact, &$targetFound): array {
+                foreach ($items as &$item) {
+                    if (is_array($item) && ($item['id'] ?? '') === $id) {
+                        $item['reply'] = $replyText;
+                        $item['reply_time'] = date('Y-m-d H:i:s');
+                        $item['read'] = true;
+                        $item['public_reply'] = $publicReply;
+                        $targetContact = (string) ($item['contact'] ?? '');
+                        $targetFound = true;
+                        break;
+                    }
+                }
+                return $items;
+            });
+            if (!$targetFound) {
+                lh_json_response(['success' => false, 'message' => '找不到该消息。'], 404);
+            }
+
+            $mailNote = '';
+            if ($sendEmail && filter_var($targetContact, FILTER_VALIDATE_EMAIL)) {
+                $smtp = LiquidSmtpClient::resolveConfig(lh_read('admin'));
+                if (!empty($smtp['enabled']) && !empty($smtp['host']) && !empty($smtp['from_email'])) {
+                    $client = new LiquidSmtpClient($smtp);
+                    $content = lh_public_content();
+                    $siteName = (string) ($content['site_name'] ?? 'LiquidHome');
+                    $client->send($smtp['from_email'], $smtp['from_name'] ?: $siteName, $targetContact, '来自 ' . $siteName . ' 的消息回复', $replyText);
+                    $mailNote = '，并已发送邮件通知';
+                } else {
+                    $mailNote = '（SMTP 未启用，未发邮件）';
+                }
+            }
+
+            lh_append_log('reply_message', '回复消息 ' . $id . $mailNote);
+            lh_json_response(['success' => true, 'message' => '回复已保存' . $mailNote . '。']);
+        }
+
+        case 'save_smtp': {
+            $host = lh_limit_str(trim((string) ($body['host'] ?? '')), 120);
+            $port = max(1, min(65535, (int) ($body['port'] ?? 465)));
+            $encryption = in_array($body['encryption'] ?? 'ssl', ['ssl', 'tls', 'none'], true) ? $body['encryption'] : 'ssl';
+            $username = lh_limit_str(trim((string) ($body['username'] ?? '')), 120);
+            $password = (string) ($body['password'] ?? '');
+            $fromName = lh_limit_str(trim((string) ($body['from_name'] ?? 'LiquidHome')), 80);
+            $fromEmail = lh_limit_str(trim((string) ($body['from_email'] ?? '')), 120);
+            $enabled = !empty($body['enabled']);
+
+            lh_update('admin', static function (array $admin) use ($enabled, $host, $port, $encryption, $username, $password, $fromName, $fromEmail): array {
+                $prevPass = (string) ($admin['smtp']['password'] ?? '');
+                $admin['smtp'] = [
+                    'enabled'    => $enabled,
+                    'host'       => $host,
+                    'port'       => $port,
+                    'encryption' => $encryption,
+                    'username'   => $username,
+                    'password'   => $password !== '' ? $password : $prevPass,
+                    'from_name'  => $fromName,
+                    'from_email' => $fromEmail,
+                ];
+                return $admin;
+            });
+            lh_append_log('save_smtp', '更新 SMTP 邮件配置');
+            lh_json_response(['success' => true, 'message' => 'SMTP 配置已保存。']);
+        }
+
+        case 'test_smtp': {
+            $smtp = LiquidSmtpClient::resolveConfig(lh_read('admin'));
+            if (empty($smtp['host'])) {
+                lh_json_response(['success' => false, 'message' => '请先填写并保存 SMTP 服务器地址。'], 422);
+            }
+            $client = new LiquidSmtpClient($smtp);
+            $testTo = trim((string) ($body['to'] ?? ''));
+            if ($testTo !== '') {
+                $client->send($smtp['from_email'] ?: $smtp['username'], $smtp['from_name'] ?: 'LiquidHome', $testTo, 'LiquidHome SMTP 测试邮件', "这是一封来自 LiquidHome 后台的测试邮件。\n发送时间：" . date('Y-m-d H:i:s'));
+                lh_json_response(['success' => true, 'message' => '测试邮件已成功发送至 ' . $testTo]);
+            } else {
+                $client->testConnection();
+                lh_json_response(['success' => true, 'message' => 'SMTP 服务器握手及登录认证测试通过！']);
+            }
+        }
+
+        case 'export_backup': {
+            $info = lh_export_backup(trim((string) ($body['note'] ?? '后台手动备份')));
+            lh_append_log('export_backup', '导出整站数据备份：' . $info['filename']);
+            lh_json_response(['success' => true, 'message' => '备份已生成。', 'data' => $info]);
+        }
+
+        case 'restore_backup': {
+            if (!empty($_FILES['backup']['tmp_name']) && is_uploaded_file((string) $_FILES['backup']['tmp_name'])) {
+                $raw = @file_get_contents((string) $_FILES['backup']['tmp_name']);
+                $bundle = json_decode((string) $raw, true);
+                if (!is_array($bundle)) {
+                    lh_json_response(['success' => false, 'message' => '上传的备份文件不是有效的 JSON。'], 422);
+                }
+            } else {
+                $file = basename((string) ($_POST['file'] ?? ''));
+                if (!preg_match('/^backup_\d{8}_\d{6}_[a-f0-9]{8}\.json$/', $file)) {
+                    lh_json_response(['success' => false, 'message' => '请选择备份文件或上传备份 JSON。'], 422);
+                }
+                $bundle = lh_read_json_file(lh_backups_dir() . '/' . $file);
+            }
+            lh_restore_backup_array($bundle);
+            lh_append_log('restore_backup', '从整站备份恢复了数据');
+            lh_json_response(['success' => true, 'message' => '备份已恢复，恢复前的数据已自动存入历史快照。']);
+        }
+
+        case 'delete_backup': {
+            $file = basename((string) ($body['file'] ?? ''));
+            if (!preg_match('/^backup_\d{8}_\d{6}_[a-f0-9]{8}\.json$/', $file)) {
+                lh_json_response(['success' => false, 'message' => '文件名无效。'], 422);
+            }
+            $path = lh_backups_dir() . '/' . $file;
+            if (is_file($path)) {
+                @unlink($path);
+            }
+            lh_append_log('delete_backup', '删除备份文件：' . $file);
+            lh_json_response(['success' => true, 'message' => '备份文件已删除。']);
+        }
+
+        case 'clear_operation_logs': {
+            lh_update('operation_logs', static fn(): array => []);
+            lh_append_log('clear_logs', '清空了历史操作日志');
+            lh_json_response(['success' => true, 'message' => '操作日志已清空。']);
+        }
+
+        case 'change_password': {
+            $oldPass = (string) ($body['old_password'] ?? '');
+            $newPass = (string) ($body['new_password'] ?? '');
+            $res = lh_change_password($oldPass, $newPass);
+            lh_json_response($res, $res['success'] ? 200 : 422);
+        }
+
+        case 'save_vrc_secret': {
+            $secret = trim((string) ($body['secret'] ?? ''));
+            if ($secret !== '' && strlen($secret) < 32) {
+                lh_json_response(['success' => false, 'message' => 'VRChat Bridge 密钥至少需要 32 个字符。'], 422);
+            }
+            lh_update('admin', static function (array $admin) use ($secret): array {
+                $admin['vrc_ingest_secret'] = $secret;
+                return $admin;
+            });
+            lh_append_log('save_vrc_secret', $secret === '' ? '清空了 VRChat Bridge 密钥' : '更新了 VRChat Bridge 密钥');
+            lh_json_response(['success' => true, 'message' => 'VRChat Bridge 密钥设置已保存。']);
+        }
+
+        default:
+            lh_json_response(['success' => false, 'message' => '未知的操作类型。'], 400);
+    }
+} catch (InvalidArgumentException $e) {
+    lh_json_response(['success' => false, 'message' => $e->getMessage()], 422);
+} catch (Throwable $e) {
+    error_log('[LiquidHome API] ' . $e->getMessage());
+    lh_json_response(['success' => false, 'message' => '服务器处理请求时出错，请检查存储目录权限。'], 500);
+}

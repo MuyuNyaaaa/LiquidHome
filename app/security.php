@@ -1,0 +1,417 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * 安全与校验模块
+ * 涵盖：IP 解析防伪造、持久化限流、HTML XSS 白名单净化、上传图片校验、SSRF 防护
+ */
+
+function lh_limit_str(string $value, int $length): string
+{
+    if (function_exists('mb_substr')) {
+        return mb_substr($value, 0, $length, 'UTF-8');
+    }
+    $chars = preg_split('//u', $value, -1, PREG_SPLIT_NO_EMPTY);
+    return is_array($chars) ? implode('', array_slice($chars, 0, $length)) : substr($value, 0, $length);
+}
+
+function lh_strlen(string $value): int
+{
+    if (function_exists('mb_strlen')) {
+        return mb_strlen($value, 'UTF-8');
+    }
+    $chars = preg_split('//u', $value, -1, PREG_SPLIT_NO_EMPTY);
+    return is_array($chars) ? count($chars) : strlen($value);
+}
+
+function lh_escape(string $value): string
+{
+    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function lh_json_response(array $payload, int $status = 200): void
+{
+    if (!headers_sent()) {
+        http_response_code($status);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, max-age=0');
+        header('X-Content-Type-Options: nosniff');
+    }
+    echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
+function lh_read_json_body(int $maxBytes = 65536): array
+{
+    $raw = @file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+    if ($raw === false || strlen($raw) > $maxBytes) {
+        throw new InvalidArgumentException('提交的数据体积超出限制。');
+    }
+    if (trim($raw) === '') {
+        return [];
+    }
+    $data = json_decode($raw, true);
+    if (!is_array($data)) {
+        throw new InvalidArgumentException('请求体 JSON 格式无效。');
+    }
+    return $data;
+}
+
+function lh_ip_in_cidr(string $ip, string $cidr): bool
+{
+    if (strpos($cidr, '/') === false) {
+        return strcasecmp($ip, $cidr) === 0;
+    }
+    [$subnet, $bitsStr] = explode('/', $cidr, 2);
+    $ipBin = @inet_pton($ip);
+    $subBin = @inet_pton($subnet);
+    if ($ipBin === false || $subBin === false || strlen($ipBin) !== strlen($subBin)) {
+        return false;
+    }
+    $bits = (int) $bitsStr;
+    $maxBits = strlen($ipBin) * 8;
+    if ($bits < 0 || $bits > $maxBits) {
+        return false;
+    }
+    $bytes = intdiv($bits, 8);
+    $rem = $bits % 8;
+    if ($bytes > 0 && substr($ipBin, 0, $bytes) !== substr($subBin, 0, $bytes)) {
+        return false;
+    }
+    if ($rem === 0) {
+        return true;
+    }
+    $mask = (0xFF << (8 - $rem)) & 0xFF;
+    return (ord($ipBin[$bytes]) & $mask) === (ord($subBin[$bytes]) & $mask);
+}
+
+/**
+ * 获取客户端真实 IP：默认仅信任 REMOTE_ADDR，仅当命中 TRUSTED_PROXIES 时才采信转发头
+ */
+function lh_client_ip(): string
+{
+    $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'));
+    $trustedRaw = trim((string) (getenv('TRUSTED_PROXIES') ?: ''));
+    if ($trustedRaw === '') {
+        return filter_var($remote, FILTER_VALIDATE_IP) ? $remote : '0.0.0.0';
+    }
+
+    $trustedList = array_filter(array_map('trim', explode(',', $trustedRaw)));
+    $isTrusted = false;
+    foreach ($trustedList as $cidr) {
+        if (lh_ip_in_cidr($remote, $cidr)) {
+            $isTrusted = true;
+            break;
+        }
+    }
+    if (!$isTrusted) {
+        return filter_var($remote, FILTER_VALIDATE_IP) ? $remote : '0.0.0.0';
+    }
+
+    foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR'] as $header) {
+        $val = trim((string) ($_SERVER[$header] ?? ''));
+        if ($val === '') {
+            continue;
+        }
+        foreach (explode(',', $val) as $candidate) {
+            $ip = trim($candidate);
+            if (filter_var($ip, FILTER_VALIDATE_IP)) {
+                return $ip;
+            }
+        }
+    }
+    return filter_var($remote, FILTER_VALIDATE_IP) ? $remote : '0.0.0.0';
+}
+
+/**
+ * 持久化限流检查（不抛出普通错误，超出则返回 false 或直接响应 429）
+ */
+function lh_rate_check(string $action, int $limit, int $windowSeconds, ?string $subject = null): array
+{
+    $actor = $subject ?? lh_client_ip();
+    $key = hash_hmac('sha256', $action . '|' . $actor, lh_secret());
+    $allowed = false;
+    $remaining = 0;
+
+    lh_update('limits', static function (array $limits) use ($key, $limit, $windowSeconds, &$allowed, &$remaining): array {
+        $now = time();
+        foreach ($limits as $id => $entry) {
+            if (!is_array($entry) || (int) ($entry['until'] ?? 0) < $now) {
+                unset($limits[$id]);
+            }
+        }
+        $entry = $limits[$key] ?? ['until' => $now + $windowSeconds, 'count' => 0];
+        $count = (int) ($entry['count'] ?? 0);
+        $allowed = $count < $limit;
+        if ($allowed) {
+            $count++;
+            $entry['count'] = $count;
+        }
+        $remaining = max(0, $limit - $count);
+        $limits[$key] = $entry;
+        return $limits;
+    });
+
+    return ['allowed' => $allowed, 'remaining' => $remaining];
+}
+
+function lh_rate_limit(string $action, int $limit, int $windowSeconds, ?string $subject = null): void
+{
+    $res = lh_rate_check($action, $limit, $windowSeconds, $subject);
+    if (!$res['allowed']) {
+        lh_json_response(['success' => false, 'message' => '操作过于频繁，请稍后再试。'], 429);
+    }
+}
+
+/**
+ * 校验并清洗 URL：只允许 http/https，或允许的站内静态资源路径（拦截路径穿越与 javascript/data:）
+ */
+function lh_safe_url(string $value, bool $allowLocalMedia = false): string
+{
+    $raw = trim(str_replace(["\0", "\r", "\n"], '', $value));
+    if ($raw === '' || strlen($raw) > 2048) {
+        return '';
+    }
+    if ($allowLocalMedia) {
+        if (strpos($raw, '..') === false && preg_match('~^(?:uploads|assets)/[a-zA-Z0-9_./-]+\.(?:jpe?g|png|gif|webp|svg|mp3|ogg|wav|flac|m4a)$~i', $raw)) {
+            // 禁止用户上传目录中出现 svg
+            if (stripos($raw, 'uploads/') === 0 && preg_match('~\.svg$~i', $raw)) {
+                return '';
+            }
+            return $raw;
+        }
+    }
+    $parts = @parse_url($raw);
+    if (!is_array($parts)) {
+        return '';
+    }
+    $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+    if (!in_array($scheme, ['http', 'https'], true) || empty($parts['host'])) {
+        return '';
+    }
+    return filter_var($raw, FILTER_VALIDATE_URL) ? $raw : '';
+}
+
+/**
+ * 服务端富文本白名单净化器（防御存储型 XSS）
+ */
+function lh_sanitize_html(string $html): string
+{
+    $html = trim($html);
+    if ($html === '') {
+        return '';
+    }
+    if (!class_exists('DOMDocument')) {
+        return nl2br(lh_escape(strip_tags($html)));
+    }
+
+    $allowedTags = [
+        'p', 'br', 'div', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+        'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'strong', 'em',
+        'b', 'i', 'u', 's', 'del', 'hr', 'a', 'img', 'table', 'thead',
+        'tbody', 'tr', 'th', 'td', 'figure', 'figcaption',
+    ];
+    $dropWithContent = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'svg', 'math', 'template', 'link', 'meta'];
+
+    $prevErrors = libxml_use_internal_errors(true);
+    $doc = new DOMDocument('1.0', 'UTF-8');
+    $wrapped = '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body><div id="__lh_root__">' . $html . '</div></body></html>';
+    $doc->loadHTML('<?xml encoding="utf-8" ?>' . $wrapped, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NONET);
+    libxml_clear_errors();
+    libxml_use_internal_errors($prevErrors);
+
+    $root = $doc->getElementById('__lh_root__');
+    if (!$root) {
+        return nl2br(lh_escape(strip_tags($html)));
+    }
+
+    $walk = static function (DOMNode $node) use (&$walk, $allowedTags, $dropWithContent, $doc): void {
+        $children = [];
+        foreach ($node->childNodes as $child) {
+            $children[] = $child;
+        }
+        foreach ($children as $child) {
+            if ($child instanceof DOMComment) {
+                $node->removeChild($child);
+                continue;
+            }
+            if (!($child instanceof DOMElement)) {
+                continue;
+            }
+            $tag = strtolower($child->tagName);
+            if (in_array($tag, $dropWithContent, true)) {
+                $node->removeChild($child);
+                continue;
+            }
+            $walk($child);
+            if (!in_array($tag, $allowedTags, true)) {
+                while ($child->firstChild) {
+                    $node->insertBefore($child->firstChild, $child);
+                }
+                $node->removeChild($child);
+                continue;
+            }
+
+            $attrs = [];
+            foreach ($child->attributes as $attr) {
+                $attrs[] = $attr->name;
+            }
+            foreach ($attrs as $attrName) {
+                $lower = strtolower($attrName);
+                if (!in_array($lower, ['href', 'src', 'alt', 'title', 'class', 'colspan', 'rowspan', 'width', 'height'], true)) {
+                    $child->removeAttribute($attrName);
+                    continue;
+                }
+                if ($lower === 'href') {
+                    if ($tag !== 'a') {
+                        $child->removeAttribute($attrName);
+                        continue;
+                    }
+                    $clean = lh_safe_url($child->getAttribute($attrName), false);
+                    if ($clean === '') {
+                        $child->removeAttribute($attrName);
+                    } else {
+                        $child->setAttribute('href', $clean);
+                    }
+                } elseif ($lower === 'src') {
+                    if ($tag !== 'img') {
+                        $child->removeAttribute($attrName);
+                        continue;
+                    }
+                    $clean = lh_safe_url($child->getAttribute($attrName), true);
+                    if ($clean === '') {
+                        $child->removeAttribute($attrName);
+                    } else {
+                        $child->setAttribute('src', $clean);
+                    }
+                } elseif ($lower === 'class') {
+                    $cls = preg_replace('/[^a-zA-Z0-9_\-\s]/', '', $child->getAttribute($attrName)) ?? '';
+                    $child->setAttribute('class', trim($cls));
+                }
+            }
+            if ($tag === 'a') {
+                $child->setAttribute('rel', 'noopener noreferrer');
+                $child->setAttribute('target', '_blank');
+            }
+            if ($tag === 'img') {
+                $child->setAttribute('loading', 'lazy');
+                $child->setAttribute('decoding', 'async');
+            }
+        }
+    };
+
+    $walk($root);
+
+    $out = '';
+    foreach ($root->childNodes as $child) {
+        $out .= $doc->saveHTML($child);
+    }
+    return $out;
+}
+
+/**
+ * 校验上传图片文件（严格拦截 SVG 与伪造扩展名）
+ */
+function lh_validate_image_upload(?array $file, int $maxBytes = 10485760, int $maxSide = 20000): array
+{
+    if (!$file || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        throw new InvalidArgumentException('请选择有效的图片文件。');
+    }
+    $tmp = (string) ($file['tmp_name'] ?? '');
+    if ($tmp === '' || !is_uploaded_file($tmp)) {
+        throw new InvalidArgumentException('非法的上传文件来源。');
+    }
+    $size = (int) ($file['size'] ?? 0);
+    if ($size <= 0 || $size > $maxBytes) {
+        throw new InvalidArgumentException('图片大小超出限制（最大 ' . round($maxBytes / 1048576, 1) . ' MB）。');
+    }
+    $info = @getimagesize($tmp);
+    if (!$info || ($info[0] ?? 0) < 1 || ($info[1] ?? 0) < 1 || max($info[0], $info[1]) > $maxSide) {
+        throw new InvalidArgumentException('无效的图片尺寸或损坏的图片文件。');
+    }
+    $mime = (string) ($info['mime'] ?? '');
+    if (function_exists('finfo_open')) {
+        $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+        if ($finfo) {
+            $detected = (string) @finfo_file($finfo, $tmp);
+            @finfo_close($finfo);
+            if ($detected !== '' && $detected !== $mime) {
+                throw new InvalidArgumentException('文件内容类型与图像头不一致。');
+            }
+        }
+    }
+    $extMap = [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/gif'  => 'gif',
+        'image/webp' => 'webp',
+    ];
+    if (!isset($extMap[$mime])) {
+        throw new InvalidArgumentException('仅支持 JPG、PNG、GIF 和 WebP 图片格式。');
+    }
+    return [
+        'tmp_name'  => $tmp,
+        'mime'      => $mime,
+        'extension' => $extMap[$mime],
+        'width'     => (int) $info[0],
+        'height'    => (int) $info[1],
+        'size'      => $size,
+    ];
+}
+
+/**
+ * 远程服务端点 SSRF 防护
+ * 始终阻断云元数据网段（169.254.0.0/16, fd00:ec2::254）与非 HTTP(S) 协议
+ */
+function lh_assert_safe_remote_endpoint(string $url): string
+{
+    $url = rtrim(trim($url), '/');
+    $parts = @parse_url($url);
+    if (
+        !$parts ||
+        !in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true) ||
+        empty($parts['host']) ||
+        isset($parts['user']) ||
+        isset($parts['pass']) ||
+        isset($parts['query']) ||
+        isset($parts['fragment'])
+    ) {
+        throw new InvalidArgumentException('服务地址必须是干净的 HTTP/HTTPS URL，不能包含认证信息或查询参数。');
+    }
+
+    $host = strtolower((string) $parts['host']);
+    if (!preg_match('~^[a-z0-9.\-:\[\]]+$~D', $host) || !preg_match('~^(/[a-zA-Z0-9_\-]+)*$~D', (string) ($parts['path'] ?? ''))) {
+        throw new InvalidArgumentException('服务地址格式不正确。');
+    }
+
+    $bareHost = trim($host, '[]');
+    $ips = [];
+    if (filter_var($bareHost, FILTER_VALIDATE_IP)) {
+        $ips[] = $bareHost;
+    } else {
+        $records = @dns_get_record($bareHost, DNS_A | DNS_AAAA);
+        if (is_array($records)) {
+            foreach ($records as $rec) {
+                if (!empty($rec['ip'])) {
+                    $ips[] = $rec['ip'];
+                }
+                if (!empty($rec['ipv6'])) {
+                    $ips[] = $rec['ipv6'];
+                }
+            }
+        }
+    }
+
+    $allowPrivate = strtolower((string) (getenv('ALLOW_PRIVATE_NETEASE_ENDPOINT') ?: 'true')) === 'true';
+    foreach ($ips as $ip) {
+        // 永远封死链路本地 / 云元数据地址
+        if (lh_ip_in_cidr($ip, '169.254.0.0/16') || lh_ip_in_cidr($ip, 'fe80::/10') || strcasecmp($ip, 'fd00:ec2::254') === 0) {
+            throw new InvalidArgumentException('出于安全限制，禁止连接元数据或链路本地地址。');
+        }
+        if (!$allowPrivate && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            throw new InvalidArgumentException('当前环境未允许连接内网或回环服务地址。');
+        }
+    }
+
+    return $url;
+}

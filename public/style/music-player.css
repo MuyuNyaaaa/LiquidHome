@@ -1,0 +1,494 @@
+/* 音乐播放器基础样式 */
+:root {
+    --site-spectrum-gradient: linear-gradient(135deg, #fff5f8, #ffb0c7 48%, #f58eaf);
+    --site-spectrum-flow: linear-gradient(90deg, #fff0f4, #ffabc4, #fff0f4);
+    --site-spectrum-glow: #ff9abe;
+    --site-player-surface: rgba(14, 14, 17, .2);
+    --site-player-surface-hover: rgba(38, 38, 44, .54);
+    --site-player-border: rgba(255, 255, 255, .14);
+    --site-player-blur: 10px;
+    --site-player-surface-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 16px 42px rgba(0,0,0,.3);
+}
+
+.music-player {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 48px 10px 14px;
+    background: var(--site-player-surface);
+    backdrop-filter: blur(var(--site-player-blur)) saturate(1.25);
+    -webkit-backdrop-filter: blur(var(--site-player-blur)) saturate(1.25);
+    border: 1px solid var(--site-player-border);
+    border-radius: 20px;
+    box-shadow: var(--site-player-surface-shadow);
+    z-index: 1000;
+    overflow: visible;
+    transition: transform 320ms cubic-bezier(.16, 1, .3, 1), opacity 220ms ease, background 220ms ease, box-shadow 220ms ease;
+    max-width: 380px;
+    transform: translateX(0);
+    opacity: 1;
+}
+
+.guest-message-widget {
+    position: fixed;
+    right: 24px;
+    bottom: 92px;
+    z-index: 1020;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+}
+.guest-message-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--site-player-border);
+    border-radius: 17px;
+    background: var(--site-player-surface);
+    color: rgba(255,255,255,.8);
+    box-shadow: var(--site-player-surface-shadow);
+    backdrop-filter: blur(var(--site-player-blur)) saturate(1.25);
+    -webkit-backdrop-filter: blur(var(--site-player-blur)) saturate(1.25);
+    cursor: pointer;
+    font: inherit;
+    font-size: 12px;
+    transition: background 220ms ease, color 180ms ease, transform 220ms cubic-bezier(.16, 1, .3, 1), box-shadow 220ms ease;
+}
+.guest-message-toggle:hover, .guest-message-widget.is-open .guest-message-toggle {
+    background: var(--site-player-surface-hover);
+    color: #fff;
+    transform: translateY(-1px);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 20px 48px rgba(0,0,0,.38);
+}
+.guest-message-toggle svg { width: 16px; height: 16px; }
+.guest-message-panel {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(10px) scale(.94);
+    transform-origin: bottom right;
+    width: min(330px, calc(100vw - 32px));
+    padding: 14px;
+    border: 1px solid var(--site-player-border);
+    border-radius: 16px;
+    background: var(--site-player-surface-hover);
+    box-shadow: var(--site-player-surface-shadow);
+    backdrop-filter: blur(var(--site-player-blur)) saturate(1.25);
+    -webkit-backdrop-filter: blur(var(--site-player-blur)) saturate(1.25);
+    transition: opacity 220ms ease, visibility 220ms ease, transform 320ms cubic-bezier(.16, 1, .3, 1), background 220ms ease, box-shadow 220ms ease;
+}
+.guest-message-panel.is-visible {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0) scale(1);
+}
+.guest-message-header, .guest-message-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.guest-message-header { margin-bottom: 10px; }
+.guest-message-header strong, .guest-message-header span { display: block; }
+.guest-message-header strong { color: #fff; font-size: 14px; }
+.guest-message-header span { margin-top: 3px; color: rgba(255,255,255,.48); font-size: 11px; }
+.guest-message-close { width: 26px; height: 26px; border: 0; border-radius: 50%; background: transparent; color: rgba(255,255,255,.55); cursor: pointer; font-size: 20px; line-height: 1; }
+.guest-message-close:hover { background: var(--site-player-surface-hover); color: #fff; }
+.guest-message-panel textarea { display: block; width: 100%; min-height: 108px; max-height: 220px; resize: vertical; padding: 10px 11px; border: 1px solid rgba(255,255,255,.14); border-radius: 10px; outline: 0; background: rgba(0,0,0,.2); color: #fff; font: inherit; font-size: 13px; line-height: 1.6; }
+.guest-message-panel textarea:focus { border-color: rgba(255, 176, 199, .62); box-shadow: 0 0 0 3px rgba(255, 176, 199, .1); }
+.guest-message-footer { margin-top: 9px; }
+.guest-message-status { min-width: 0; flex: 1; color: rgba(255,255,255,.5); font-size: 11px; }
+.guest-message-status.is-success { color: #9ee7b0; }
+.guest-message-status.is-error { color: #ffb0b0; }
+.guest-message-status.is-pending { color: #ffd3df; }
+.guest-message-count { color: rgba(255,255,255,.38); font-size: 10px; }
+.guest-message-submit { min-width: 54px; height: 30px; padding: 0 11px; border: 0; border-radius: 15px; background: var(--site-spectrum-gradient); color: #fff; cursor: pointer; font: inherit; font-size: 12px; }
+.guest-message-submit:disabled { opacity: .55; cursor: wait; }
+
+@media (prefers-reduced-motion: reduce) {
+    .guest-message-toggle, .guest-message-panel { transition: none; }
+}
+.music-player.show-progress {
+    padding-bottom: 22px;
+    border-radius: 20px;
+    transition: transform 320ms cubic-bezier(.16, 1, .3, 1), opacity 220ms ease, border-radius 220ms ease;
+}
+
+/* ================= 纯 CSS 独立控制动画逻辑 ================= */
+/* 当开关被勾选（折叠隐藏）时：大胶囊平滑移出右侧屏幕 */
+#musicToggleCheckbox:checked ~ .music-player {
+    transform: translateX(calc(100% + 30px));
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* 当开关被勾选（折叠隐藏）时：留在原地的独立按钮自动向右靠拢，缩为一个精致的圆形常驻小盲点 */
+#musicToggleCheckbox:checked ~ .music-standalone-toggle-btn {
+    right: 20px !important;
+    background: rgba(30, 33, 40, 0.95);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    width: 32px !important;
+    height: 32px !important;
+    border-radius: 50% !important;
+}
+
+/* 按钮内独立小箭头的交替状态渲染 */
+.music-standalone-toggle-btn .icon-unfold { display: none; }
+.music-standalone-toggle-btn .icon-fold { display: block; }
+
+#musicToggleCheckbox:checked ~ .music-standalone-toggle-btn .icon-unfold { display: block; }
+#musicToggleCheckbox:checked ~ .music-standalone-toggle-btn .icon-fold { display: none; }
+/* ========================================================== */
+
+.music-player:hover {
+    transform: translateY(-2px);
+    background: rgba(38, 38, 44, 0.54);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.16), 0 20px 48px rgba(0, 0, 0, 0.38);
+}
+#musicToggleCheckbox:checked ~ .music-player:hover {
+    transform: translateX(calc(100% + 30px)) translateY(0);
+}
+
+.music-cover {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, .20);
+    overflow: hidden;
+    flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.05);
+}
+.music-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+.music-cover img.loaded {
+    opacity: 1;
+}
+.music-cover-placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.3);
+}
+.music-cover-placeholder svg {
+    width: 20px;
+    height: 20px;
+}
+
+.music-player.playing .music-cover img {
+    animation: musicCoverSpin 10s linear infinite;
+}
+.music-player.playing .music-cover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--site-spectrum-glow) 34%, transparent), 0 0 18px color-mix(in srgb, var(--site-spectrum-glow) 24%, transparent); }
+@keyframes musicCoverSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.music-info {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+}
+.music-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.9);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.music-artist {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.4);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.music-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.music-volume-control { position: relative; display: flex; align-items: center; }
+.music-volume-popover {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 10px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 112px;
+    padding: 12px 0;
+    border: 1px solid rgba(255,255,255,.16);
+    border-radius: 12px;
+    background: rgba(10,10,12,.72);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 12px 28px rgba(0,0,0,.34);
+    z-index: 40;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(6px) scale(.94);
+    transform-origin: bottom right;
+    transition: opacity 160ms ease, transform 160ms cubic-bezier(.16, 1, .3, 1);
+}
+.music-volume-control.open .music-volume-popover { opacity: 1; pointer-events: auto; transform: translateY(0) scale(1); }
+.music-volume-slider {
+    width: 76px;
+    height: 4px;
+    margin: 0;
+    appearance: none;
+    -webkit-appearance: none;
+    border-radius: 999px;
+    outline: none;
+    background: linear-gradient(90deg, var(--site-spectrum-glow) 0 72%, rgba(255,255,255,.16) 72% 100%);
+    cursor: pointer;
+    transform: rotate(-90deg);
+}
+.music-volume-slider::-webkit-slider-thumb {
+    width: 10px;
+    height: 10px;
+    appearance: none;
+    -webkit-appearance: none;
+    border: 1px solid rgba(255,255,255,.72);
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 8px color-mix(in srgb, var(--site-spectrum-glow) 46%, transparent);
+}
+.music-volume-slider::-moz-range-thumb {
+    width: 9px;
+    height: 9px;
+    border: 1px solid rgba(255,255,255,.72);
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 8px color-mix(in srgb, var(--site-spectrum-glow) 46%, transparent);
+}
+
+.music-visualizer { display: flex; align-items: center; gap: 2px; width: 17px; height: 20px; }
+.music-visualizer i { display: block; width: 2px; height: 4px; border-radius: 2px; background: var(--site-spectrum-gradient); transform-origin: center; }
+.music-player.playing .music-visualizer i { animation: equalize 750ms ease-in-out infinite alternate; }
+.music-player.playing .music-visualizer i:nth-child(2) { animation-delay: -350ms; }
+.music-player.playing .music-visualizer i:nth-child(3) { animation-delay: -120ms; }
+.music-player.playing .music-visualizer i:nth-child(4) { animation-delay: -520ms; }
+.music-player.playing .music-visualizer i:nth-child(5) { animation-delay: -220ms; }
+@keyframes equalize { to { height: 17px; background: rgba(255, 255, 255, .96); } }
+
+.music-btn {
+    width: 32px;
+    height: 32px;
+    border: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.7);
+    cursor: pointer;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 150ms ease, background 150ms ease, transform 150ms ease;
+    padding: 0;
+    flex-shrink: 0;
+}
+.music-btn:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.1);
+}
+.music-btn:active { transform: scale(.90); }
+.music-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+.music-btn svg {
+    width: 16px;
+    height: 16px;
+}
+
+.music-play-btn {
+    width: 36px;
+    height: 36px;
+    background: var(--site-spectrum-gradient);
+    color: #fff;
+    box-shadow: 0 0 18px color-mix(in srgb, var(--site-spectrum-glow) 28%, transparent);
+}
+.music-play-btn:hover {
+    background: var(--site-spectrum-gradient);
+    box-shadow: 0 5px 22px color-mix(in srgb, var(--site-spectrum-glow) 42%, transparent);
+}
+.music-player.playing .music-play-btn { animation: playGlow 1.8s ease-in-out infinite alternate; }
+@keyframes playGlow { to { box-shadow: 0 0 24px color-mix(in srgb, var(--site-spectrum-glow) 56%, transparent); } }
+.music-play-btn svg {
+    width: 18px;
+    height: 18px;
+}
+
+/* 外部完全独立的悬浮控制按钮样式 */
+.music-standalone-toggle-btn {
+    position: fixed !important;
+    bottom: 35px !important; /* PC 端完美对齐 */
+    right: 30px !important;  
+    width: 24px !important;
+    height: 32px !important;
+    border: 1px solid transparent !important;
+    background: transparent !important;
+    color: rgba(255, 255, 255, 0.4) !important;
+    cursor: pointer !important;
+    border-radius: 4px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    z-index: 1010 !important; /* 确保盖在播放器上面 */
+    transition: all 0.4s cubic-bezier(0.25, 1, 0.5, 1) !important;
+    padding: 0 !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+}
+.music-standalone-toggle-btn:hover {
+    color: #fff !important;
+}
+.music-standalone-toggle-btn svg {
+    width: 14px !important;
+    height: 14px !important;
+    pointer-events: none !important;
+}
+
+/* 进度条 */
+.music-progress-wrap {
+    position: absolute;
+    left: 16px;
+    right: 48px; /* 进度条右侧也同步收缩，避免覆盖在独立按钮的触控层下方 */
+    bottom: 9px;
+    height: 6px;
+    background: rgba(255, 255, 255, 0.13);
+    border-radius: 999px;
+    cursor: pointer;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(4px);
+    transition: opacity 0.25s ease, visibility 0.25s ease, transform 0.25s ease;
+    pointer-events: none;
+    z-index: 20;
+}
+.music-player.show-progress .music-progress-wrap {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+.music-progress-bar {
+    height: 100%;
+    width: 100%;
+    transform: scaleX(0);
+    transform-origin: left;
+    background: var(--site-spectrum-flow);
+    border-radius: 999px;
+    transition: none;
+    position: relative;
+    will-change: transform;
+}
+.music-player.playing .music-progress-bar { animation: progressGlow 1.8s ease-in-out infinite alternate; }
+@keyframes progressGlow { to { box-shadow: 0 0 10px color-mix(in srgb, var(--site-spectrum-glow) 46%, transparent); } }
+.music-progress-dot {
+    position: absolute;
+    left: -5px;
+    top: 50%;
+    transform: translateY(-50%) scale(0);
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 10px rgba(255,255,255,.48);
+    transition: transform 0.2s ease;
+    pointer-events: none;
+}
+.music-player.show-progress .music-progress-dot {
+    transform: translateY(-50%) scale(1);
+}
+
+/* ================= 核心：移动端响应式精准适配 ================= */
+@media (max-width: 480px) {
+    .guest-message-widget { right: 10px; bottom: 86px; }
+    .music-player {
+        bottom: 10px !important;
+        right: 10px !important;
+        left: 10px !important;
+        max-width: none !important;
+        padding: 8px 44px 8px 12px !important; /* 手机端微调右内边距 */
+        gap: 10px !important;
+        overflow: visible !important;
+    }
+    .music-visualizer { display: none; }
+    .music-volume-popover { bottom: calc(100% + 8px); }
+    
+    /* 手机端勾选折叠时大胶囊滑出屏幕 */
+    #musicToggleCheckbox:checked ~ .music-player {
+        transform: translateX(calc(100% + 20px)) !important;
+    }
+    
+    /* 手机端展开时，按钮定位在右下角大胶囊的内部边缘 */
+    .music-standalone-toggle-btn {
+        bottom: 12px !important; /* 手机端高度对齐 */
+        right: 20px !important; /* 手机端靠右距离 */
+    }
+    
+    /* 手机端折叠隐藏后，变成一个小悬浮圆圈靠在屏幕最右侧 */
+    #musicToggleCheckbox:checked ~ .music-standalone-toggle-btn {
+        bottom: 10px !important;
+        right: 10px !important;
+        width: 36px !important;
+        height: 36px !important;
+        background: rgba(30, 33, 40, 0.95) !important;
+    }
+}
+
+@media (max-width: 360px) {
+    .music-player {
+        gap: 7px !important;
+        padding-left: 9px !important;
+        padding-right: 40px !important;
+    }
+
+    .music-cover {
+        width: 34px;
+        height: 34px;
+    }
+
+    .music-info {
+        max-width: calc(100% - 116px);
+    }
+
+    .music-controls {
+        gap: 0;
+    }
+
+    .music-btn {
+        width: 29px;
+        height: 29px;
+    }
+
+    .music-play-btn {
+        width: 34px;
+        height: 34px;
+    }
+
+    .guest-message-widget {
+        right: 8px;
+        bottom: 82px;
+    }
+
+    .guest-message-panel {
+        width: calc(100vw - 16px);
+    }
+}

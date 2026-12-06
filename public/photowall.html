@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="个人照片墙">
+    <title>照片墙 - LiquidHome</title>
+    <link rel="stylesheet" href="style/word.css?v=4">
+    <link rel="stylesheet" href="style/new.css?v=2">
+    
+    <link rel="stylesheet" href="style/pages.css?v=20261008">
+    <link rel="stylesheet" href="style/music-player.css?v=6">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#ddd8f4">
+    <script>(function(r){r.classList.add("g-js");window.__globalEffectsLoaded=true;if(!matchMedia("(prefers-reduced-motion: reduce)").matches){r.classList.add("g-intro");try{if(localStorage.getItem("gBuildDay")===new Date().toDateString())r.classList.add("g-intro-quick")}catch(e){}var g=function(){if(!r.classList.contains("g-intro-ready")&&!r.classList.contains("g-built"))r.classList.remove("g-intro","g-js")};addEventListener("load",function(){setTimeout(g,2500)});setTimeout(g,15000);}try{var d=localStorage.getItem("gScheme")==="dark";r.setAttribute("data-g-scheme",d?"dark":"light");var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=d?"#0d0c22":"#ddd8f4"}catch(e){r.setAttribute("data-g-scheme","light")}})(document.documentElement);</script>
+    <link rel="icon" href="assets/avatar-default.svg" type="image/png">
+    <link rel="stylesheet" href="style/experience.css?v=20261006-3">
+    <script src="js/site-experience.js?v=20261006-2" defer></script>
+    <link rel="stylesheet" href="style/features.css?v=20261008-3"><link rel="stylesheet" href="style/netease-player.css?v=20261012-4">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="assets/app-icon.svg">
+    <script src="js/site-library.js?v=20261011-2" defer></script>
+    <script src="js/site-search.js?v=20261008" defer></script>
+    <script src="js/post-tools.js?v=20261008" defer></script>
+    <script src="js/community.js?v=20261008" defer></script>
+    <script src="js/pwa.js?v=20261013-3" defer></script>
+
+    <link rel="stylesheet" href="style/glass-tokens.css?v=1.0.0">
+    <link rel="stylesheet" href="style/glass.css?v=20261116-2">
+    <script src="js/glass.js?v=20261116-2" defer></script>
+</head>
+<body class="inner-page">
+    <a class="skip-link" id="skipLink" href="#pageContent">跳到主要内容</a>
+    <header class="xh-top-nav is-scrolled" id="topNav">
+        <div class="xh-top-nav-inner">
+            <a class="xh-nav-brand" href="index.html" aria-label="返回首页"><span class="xh-nav-brand-text">LiquidHome</span></a>
+            <button class="xh-nav-toggle" id="topNavToggle" type="button" aria-expanded="false" aria-controls="topNavLinks" aria-label="打开导航菜单"><span></span><span></span><span></span></button>
+            <nav class="xh-nav-links" id="topNavLinks" aria-label="主导航"><a class="xh-nav-link" href="index.html">首页</a><a class="xh-nav-link" href="posts.html">帖子</a><a class="xh-nav-link is-active" href="photowall.html">照片墙</a><a class="xh-nav-link" href="favorability.html">好感度查询</a><a class="xh-nav-link" href="community.html">留言墙</a><a class="xh-nav-link" href="contact.html">联系</a></nav>
+        </div>
+    </header>
+    <main class="page-shell">
+        <section id="albumList">
+            <header class="page-heading">
+                <div><div class="page-eyebrow">Light And Memory</div><h1 class="page-title">光影画廊</h1><p class="page-lead">定格时间，封存虚拟与现实的每一次心跳。</p></div>
+                <label class="page-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="albumSearch" type="search" placeholder="搜索相册名或照片描述" aria-label="搜索相册"></label>
+            </header>
+            <p class="album-results" id="albumResultCount" role="status" aria-live="polite">正在整理相册...</p>
+            <div class="album-grid" id="albumGrid"><div class="posts-loading"><span>正在读取照片墙...</span></div></div>
+            <div class="search-empty" id="albumSearchEmpty" hidden><p>没有找到匹配的相册，试试名字、日期或照片描述。</p><button id="albumSearchClear" type="button">清空搜索</button></div>
+        </section>
+        <section class="gallery-view" id="galleryView">
+            <div class="gallery-toolbar"><div><button class="gallery-back" id="galleryBack" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>返回画廊</button><h1 class="gallery-name" id="galleryName"></h1></div><span class="gallery-count" id="galleryCount"></span></div>
+            <div class="gallery-layout">
+                <aside class="gallery-timeline-nav" id="galleryTimelineNav" aria-label="时间线导航"></aside>
+                <div class="gallery-content" id="photoGrid"></div>
+            </div>
+        </section>
+        <div class="lightbox" id="photoLightbox" role="dialog" aria-modal="true" aria-label="照片浏览器" aria-hidden="true">
+            <span class="lightbox-counter" id="lightboxCounter" role="status" aria-live="polite"></span>
+            <button class="lightbox-close" type="button" aria-label="关闭照片浏览器">×</button>
+            <button class="lightbox-nav lightbox-prev" id="lightboxPrev" type="button" aria-label="上一张照片">‹</button>
+            <img class="lightbox-image" id="lightboxImage" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" alt="" decoding="async">
+            <button class="lightbox-nav lightbox-next" id="lightboxNext" type="button" aria-label="下一张照片">›</button>
+            <div class="lightbox-caption"><span id="lightboxCaption"></span><a class="photo-original-link" id="lightboxOriginal" target="_blank" rel="noopener noreferrer">查看原图 ↗</a></div>
+            <span class="lightbox-help">左右方向键 / 滑动切换 · Esc 关闭</span>
+        </div>
+        <footer class="site-footer"><span class="lh-icp-slot">Powered by LiquidHome</span></footer>
+    </main>
+    <script src="js/photo-thumbnails.js?v=20261006" defer></script><script src="js/top-nav.js?v=20261006" defer></script><script src="js/pages.js?v=20261008" defer></script><script src="js/global-shell.js?v=20261108-2" defer></script><script src="js/global-nav.js?v=20261107-2" defer></script>
+    <script src="js/music-tools.js?v=20261012-4" defer></script>
+</body>
+</html>

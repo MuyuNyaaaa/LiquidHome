@@ -1,0 +1,20 @@
+# 运行时环境变量与敏感配置
+.env
+.env.*
+!.env.example
+
+# 隔离式私有数据目录、演示构建产物与快照（严禁入库）
+storage/
+uploads/
+dist-demo/
+
+# 公开上传目录（仅保留占位文件）
+public/uploads/*
+!public/uploads/.gitkeep
+
+# 临时与系统文件
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

@@ -1,0 +1,24 @@
+# LiquidHome · Caddy v2 配置参考
+example.com {
+    root * /var/www/liquid-home/public
+    encode gzip zstd
+
+    @blocked_uploads {
+        path_regexp uploads_php ^/uploads/.*\.(php|phtml|phar|phps)$
+    }
+    respond @blocked_uploads 403
+
+    @hidden path_regexp ^/\.
+    respond @hidden 404
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+        -Server
+    }
+
+    php_fastcgi 127.0.0.1:9000
+    file_server
+}

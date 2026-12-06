@@ -1,0 +1,115 @@
+/* =====================================================================
+   LiquidHome · Liquid Glass 共享设计令牌 (2026)
+   前后台共同依赖的颜色、玻璃材质、阴影、圆角与弹簧缓动变量
+   ===================================================================== */
+
+:root {
+    --g-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+    --g-font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+    --g-font-round: ui-rounded, "SF Pro Rounded", var(--g-font-display);
+
+    --g-text: #10101c;
+    --g-text-2: rgba(28, 28, 56, .64);
+    --g-text-3: rgba(28, 28, 56, .44);
+    --g-glass: rgba(255, 255, 255, .48);
+    --g-glass-strong: rgba(255, 255, 255, .72);
+    --g-sheen: rgba(255, 255, 255, .34);
+    --g-rim: rgba(255, 255, 255, .9);
+    --g-edge: rgba(255, 255, 255, .55);
+    --g-hair: rgba(40, 40, 100, .1);
+    --g-fill: rgba(255, 255, 255, .46);
+    --g-fill-2: rgba(255, 255, 255, .76);
+    --g-shadow: 0 1px 2px rgba(50, 50, 120, .06), 0 14px 36px rgba(70, 70, 150, .14);
+    --g-shadow-lg: 0 2px 8px rgba(50, 50, 120, .08), 0 28px 70px rgba(70, 70, 150, .24);
+
+    --g-accent: #d92b55;
+    --g-accent-solid: #e0325b;
+    --g-accent-rgb: 224, 50, 91;
+    --g-on-accent: #fff;
+    --g-green: #22b14c;
+    --g-warn: #d97706;
+    --g-danger: #dc2626;
+    --g-scrim: rgba(40, 40, 90, .14);
+
+    --g-lq-tint: rgba(255, 255, 255, .14);
+    --g-lq-soft: rgba(255, 255, 255, .34);
+    --g-lq-nav: rgba(255, 255, 255, .46);
+    --g-lq-shadow:
+        inset 0 0 2px 1px rgba(40, 40, 90, .12),
+        inset 0 0 10px 4px rgba(40, 40, 90, .06),
+        inset 0 1px 0 rgba(255, 255, 255, .75),
+        0 4px 16px rgba(17, 17, 26, .05),
+        0 8px 24px rgba(17, 17, 26, .05),
+        0 16px 56px rgba(17, 17, 26, .06),
+        inset 0 4px 16px rgba(17, 17, 26, .03),
+        inset 0 8px 24px rgba(17, 17, 26, .03);
+
+    --g-bg-fallback:
+        radial-gradient(60% 50% at 15% 5%, #aa9ef2 0%, transparent 70%),
+        radial-gradient(55% 45% at 90% 10%, #b3dbf3 0%, transparent 70%),
+        radial-gradient(70% 50% at 50% 100%, #a9b3df 0%, transparent 70%),
+        linear-gradient(180deg, #cfc8f5 0%, #eee9f6 45%, #e6e3f2 70%, #b9c1e2 100%);
+
+    --g-r-xl: 32px;
+    --g-r-lg: 26px;
+    --g-r: 20px;
+    --g-r-sm: 14px;
+    --g-gutter: clamp(16px, 4vw, 40px);
+    --g-wrap: 1120px;
+    --g-top: calc(env(safe-area-inset-top, 0px) + 14px);
+    --g-bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+
+    --g-ease: cubic-bezier(.25, .1, .25, 1);
+    --g-spring: cubic-bezier(.3, 1.2, .4, 1);
+    --g-smooth: cubic-bezier(.22, 1, .36, 1);
+    color-scheme: light;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+    :root {
+        --g-spring: linear(0, 0.0428, 0.1426, 0.2659, 0.3987, 0.5253, 0.6358, 0.7323, 0.8112, 0.8721, 0.9197, 0.9547, 0.9787, 0.9953, 1.0057, 1.0114, 1.0141, 1.0146, 1.0138, 1.0123, 1.0104, 1.0085, 1.0067, 1.0051, 1.0037, 1.0026, 1.0017, 1.0011, 1.0006, 1.0003, 1);
+        --g-smooth: linear(0, 0.061, 0.1882, 0.3319, 0.4678, 0.5858, 0.6832, 0.7609, 0.8215, 0.8678, 0.9029, 0.929, 0.9484, 0.9627, 0.9731, 0.9806, 0.9861, 0.9901, 0.9929, 0.995, 0.9964, 0.9975, 0.9982, 0.9987, 1);
+    }
+}
+
+:root[data-g-scheme="dark"] {
+    --g-text: #f6f7ff;
+    --g-text-2: rgba(228, 232, 255, .74);
+    --g-text-3: rgba(228, 232, 255, .5);
+    --g-glass: rgba(255, 255, 255, .065);
+    --g-glass-strong: rgba(22, 24, 48, .84);
+    --g-sheen: rgba(255, 255, 255, .06);
+    --g-rim: rgba(255, 255, 255, .2);
+    --g-edge: rgba(255, 255, 255, .1);
+    --g-hair: rgba(255, 255, 255, .1);
+    --g-fill: rgba(255, 255, 255, .07);
+    --g-fill-2: rgba(255, 255, 255, .14);
+    --g-shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 18px 44px rgba(0, 0, 12, .45);
+    --g-shadow-lg: 0 2px 8px rgba(0, 0, 0, .3), 0 30px 80px rgba(0, 0, 12, .6);
+    --g-lq-tint: rgba(255, 255, 255, .035);
+    --g-lq-soft: rgba(255, 255, 255, .07);
+    --g-lq-nav: rgba(16, 18, 40, .54);
+    --g-lq-shadow:
+        inset 0 0 2px 1px rgba(255, 255, 255, .16),
+        inset 0 0 10px 4px rgba(255, 255, 255, .06),
+        inset 0 1px 0 rgba(255, 255, 255, .2),
+        0 4px 16px rgba(0, 0, 0, .18),
+        0 8px 24px rgba(0, 0, 0, .2),
+        0 16px 56px rgba(0, 0, 10, .3),
+        inset 0 4px 16px rgba(0, 0, 0, .08),
+        inset 0 8px 24px rgba(0, 0, 0, .08);
+    --g-accent: #ff7d99;
+    --g-accent-solid: #e0325b;
+    --g-accent-rgb: 255, 125, 153;
+    --g-green: #30d158;
+    --g-warn: #fbbf24;
+    --g-danger: #f87171;
+    --g-scrim: rgba(0, 0, 12, .45);
+    --g-bg-fallback:
+        radial-gradient(55% 45% at 12% 0%, #4d36c9 0%, transparent 70%),
+        radial-gradient(50% 40% at 92% 8%, #1b5fc2 0%, transparent 70%),
+        radial-gradient(45% 40% at 25% 45%, #5a1f72 0%, transparent 70%),
+        radial-gradient(70% 50% at 50% 100%, #0d1d48 0%, transparent 70%),
+        linear-gradient(180deg, #120f2e 0%, #090a1a 50%, #0a0c1f 100%);
+    color-scheme: dark;
+}

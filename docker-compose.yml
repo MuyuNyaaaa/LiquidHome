@@ -1,0 +1,35 @@
+services:
+  liquidhome:
+    build: .
+    container_name: liquidhome
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:80"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Shanghai}
+      ALLOW_PRIVATE_NETEASE_ENDPOINT: ${ALLOW_PRIVATE_NETEASE_ENDPOINT:-true}
+    volumes:
+      - ./storage:/var/www/html/storage
+      - ./uploads:/var/www/html/public/uploads
+
+  # 可选：若需要搭配独立 MariaDB/MySQL 容器（在安装向导中主机填 mariadb，端口 3306）
+  # mariadb:
+  #   image: mariadb:11
+  #   container_name: liquidhome-db
+  #   restart: unless-stopped
+  #   environment:
+  #     MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASS:-ChangeThisRootPass!}
+  #     MARIADB_DATABASE: ${DB_NAME:-liquidhome}
+  #     MARIADB_USER: ${DB_USER:-liquidhome}
+  #     MARIADB_PASSWORD: ${DB_PASS:-ChangeThisUserPass!}
+  #   volumes:
+  #     - ./db-data:/var/lib/mysql
+
+  # 可选：若需要启用网易云音乐歌单联动，取消下方注释并在后台填写 http://netease-api:3000
+  # netease-api:
+  #   image: binaryify/netease_cloud_music_api:latest
+  #   container_name: liquidhome-netease-api
+  #   restart: unless-stopped

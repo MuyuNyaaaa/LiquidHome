@@ -1,0 +1,53 @@
+{
+  "site_name": "LiquidHome",
+  "title_prefix": "欢迎来到",
+  "title": "LiquidHome 示例主页",
+  "subtitle_prefix": "Liquid Glass",
+  "subtitle_name": "开源个人主页",
+  "pixel_text": "Open Source",
+  "pixel_mode": "marquee",
+  "intro": "这是一个基于 Liquid Glass 设计的开源个人主页演示。\n支持帖子、时间线照片墙、好感度查询、公开留言墙、音乐播放与后台同步主题。\n请前往 /admin/ 登录后台修改为你自己的简介与社交链接。",
+  "avatar": "assets/avatar-default.svg",
+  "accent_color": "#d92b55",
+  "icp_text": "Powered by LiquidHome (MIT)",
+  "icp_url": "",
+  "projects": [
+    {
+      "title": "GitHub",
+      "desc": "查看开源项目与代码仓库",
+      "icon": "github",
+      "link": "https://github.com"
+    },
+    {
+      "title": "项目文档",
+      "desc": "查看 LiquidHome 部署与安全文档",
+      "icon": "link",
+      "link": "https://github.com"
+    }
+  ],
+  "contact": {
+    "qq": "",
+    "wechat": "",
+    "email": "hello@example.com",
+    "github": "https://github.com"
+  },
+  "music_player": {
+    "enabled": true,
+    "mode": "list",
+    "playlist": []
+  },
+  "bg_mode": "default",
+  "bg_image": "",
+  "bg_blur": 8,
+  "bg_opacity": 72,
+  "bg_updated_at": 0,
+  "announcement": {
+    "enabled": true,
+    "text": "欢迎体验 LiquidHome 开源演示站，点击查看部署说明",
+    "link": "posts.html"
+  },
+  "gradient_colors": ["#aa9ef2", "#b3dbf3", "#a9b3df"],
+  "gradient_animate": true,
+  "posts_enabled": true,
+  "project_link_confirm": true
+}

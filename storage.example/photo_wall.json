@@ -1,0 +1,37 @@
+[
+  {
+    "id": "album_demo_01",
+    "title": "示例相册 · 流动光影",
+    "description": "开源内置矢量占位示例，可在后台上传你自己的照片并自动生成缩略图。",
+    "date": "2026.12",
+    "photos": [
+      {
+        "url": "assets/demo-photo-1.svg",
+        "thumbnail": "assets/demo-photo-1.svg",
+        "preview_url": "assets/demo-photo-1.svg",
+        "caption": "晨曦渐变 · 示例图片 1"
+      },
+      {
+        "url": "assets/demo-photo-2.svg",
+        "thumbnail": "assets/demo-photo-2.svg",
+        "preview_url": "assets/demo-photo-2.svg",
+        "caption": "玻璃层叠 · 示例图片 2"
+      }
+    ],
+    "timeline": [
+      {
+        "id": "node_demo_01",
+        "date": "2026.12.01",
+        "title": "项目初始化",
+        "description": "第一组示例时间线节点",
+        "photos": [
+          {
+            "url": "assets/demo-photo-1.svg",
+            "thumbnail": "assets/demo-photo-1.svg",
+            "caption": "节点留念"
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,457 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * LiquidHome 统一管理控制台（8 大模块 · Liquid Glass 主题）
+ */
+
+require_once __DIR__ . '/../../app/bootstrap.php';
+lh_require_login_page();
+
+$csrf = lh_csrf_token();
+$content = lh_public_content();
+$siteName = (string) ($content['site_name'] ?? 'LiquidHome');
+$avatar = (string) ($content['avatar'] ?? 'assets/avatar-default.svg');
+$avatarSrc = strpos($avatar, 'http') === 0 ? $avatar : '../' . ltrim($avatar, '/');
+$adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
+?>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="<?= lh_escape($csrf) ?>">
+    <title>管理控制台 - <?= lh_escape($siteName) ?></title>
+    <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
+    <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
+    <link rel="stylesheet" href="../style/glass-tokens.css?v=1.0.0">
+    <link rel="stylesheet" href="../style/admin-glass.css?v=1.0.0">
+    <script src="assets/admin-app.js?v=1.0.0" defer></script>
+</head>
+<body>
+    <div class="lh-bg" aria-hidden="true"></div>
+
+    <div class="lh-layout">
+        <!-- 悬浮玻璃侧边栏 -->
+        <aside class="lh-glass lh-sidebar" id="lhSidebar" aria-label="后台导航">
+            <div class="lh-sidebar-brand">
+                <img id="sbAvatar" src="<?= lh_escape($avatarSrc) ?>" alt="<?= lh_escape($siteName) ?>">
+                <div>
+                    <strong id="sbSiteName"><?= lh_escape($siteName) ?></strong>
+                    <span><?= lh_escape($adminUser) ?> · v<?= lh_escape(LH_APP_VERSION) ?></span>
+                </div>
+            </div>
+
+            <nav class="lh-nav" id="lhNav">
+                <button type="button" class="lh-nav-item is-active" data-section="overview">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+                    <span>概览与统计</span>
+                </button>
+                <button type="button" class="lh-nav-item" data-section="site">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.44 1.07H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    <span>站点与外观</span>
+                </button>
+                <button type="button" class="lh-nav-item" data-section="posts">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                    <span>帖子管理</span>
+                </button>
+                <button type="button" class="lh-nav-item" data-section="photos">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                    <span>照片墙管理</span>
+                </button>
+                <button type="button" class="lh-nav-item" data-section="interactions">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    <span>互动与好感度</span>
+                    <span class="lh-nav-badge" id="badgeInteract" hidden>0</span>
+                </button>
+                <button type="button" class="lh-nav-item" data-section="media">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                    <span>音乐与状态联动</span>
+                </button>
+                <button type="button" class="lh-nav-item" data-section="smtp">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                    <span>邮件通知</span>
+                </button>
+                <button type="button" class="lh-nav-item" data-section="security">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <span>数据与安全</span>
+                </button>
+            </nav>
+
+            <div class="lh-sidebar-foot">
+                <a class="lh-btn lh-btn-sm" href="../index.html" target="_blank" rel="noopener">预览前台首页 ↗</a>
+                <form method="post" action="logout.php" style="margin:0;">
+                    <input type="hidden" name="csrf_token" value="<?= lh_escape($csrf) ?>">
+                    <button type="submit" class="lh-btn lh-btn-sm lh-btn-danger" style="width:100%;">退出登录</button>
+                </form>
+            </div>
+        </aside>
+
+        <!-- 主工作区 -->
+        <div class="lh-main">
+            <header class="lh-topbar">
+                <div class="lh-topbar-left">
+                    <button type="button" class="lh-btn lh-btn-icon lh-mobile-toggle" id="mobileMenuBtn" aria-label="打开菜单">☰</button>
+                    <h1 class="lh-topbar-title" id="topbarTitle">概览与统计</h1>
+                </div>
+                <div class="lh-topbar-actions">
+                    <button type="button" class="lh-btn lh-btn-sm" id="schemeBtn">日/夜切换</button>
+                </div>
+            </header>
+
+            <!-- 1. 概览与统计 -->
+            <section class="lh-section" data-pane="overview">
+                <div class="lh-grid-4" id="overviewCards">
+                    <div class="lh-stat-card"><div class="lh-stat-label">今日 PV / UV</div><div class="lh-stat-value" id="statToday">--</div><div class="lh-stat-sub" id="statTotal">累计 --</div></div>
+                    <div class="lh-stat-card"><div class="lh-stat-label">已发布 / 总帖子</div><div class="lh-stat-value" id="statPosts">--</div><div class="lh-stat-sub" id="statAlbums">相册 -- 组</div></div>
+                    <div class="lh-stat-card"><div class="lh-stat-label">待审核公开留言</div><div class="lh-stat-value" id="statWall">--</div><div class="lh-stat-sub">前往「互动与好感度」处理</div></div>
+                    <div class="lh-stat-card"><div class="lh-stat-label">未读私信 / 访客留言</div><div class="lh-stat-value" id="statUnread">--</div><div class="lh-stat-sub">联系面板实时汇总</div></div>
+                </div>
+                <div class="lh-card">
+                    <h2 class="lh-card-title">近 14 天访问趋势 (PV)</h2>
+                    <p class="lh-card-desc">UV 统计采用带应用密钥的当日 HMAC 哈希去重，不落盘明文访客 IP。</p>
+                    <div class="lh-chart" id="pvChart"></div>
+                </div>
+                <div class="lh-card">
+                    <h2 class="lh-card-title">运行环境与安全自检</h2>
+                    <p class="lh-card-desc">确认隔离存储目录、上传目录权限及 PHP 核心扩展状态。</p>
+                    <div class="lh-env-grid" id="envChecks"></div>
+                </div>
+            </section>
+
+            <!-- 2. 站点与外观 -->
+            <section class="lh-section" data-pane="site" hidden>
+                <div class="lh-tabs" data-subtabs="site">
+                    <button type="button" class="lh-tab is-active" data-subtab="site-base">基础信息与简介</button>
+                    <button type="button" class="lh-tab" data-subtab="site-appearance">外观与背景</button>
+                    <button type="button" class="lh-tab" data-subtab="site-projects">友链与联系</button>
+                    <button type="button" class="lh-tab" data-subtab="site-carousel">首页照片轮播</button>
+                </div>
+
+                <div class="lh-card" data-subpane="site-base">
+                    <h2 class="lh-card-title">站点基础信息</h2>
+                    <p class="lh-card-desc">控制网页标题、Hero 欢迎语、公告条、页脚备案文案与个人简介。</p>
+                    <div class="lh-grid-2">
+                        <div class="lh-field"><label>站点名称（导航与标题）</label><input class="lh-input" id="cSiteName" maxlength="60"></div>
+                        <div class="lh-field"><label>主标题前缀</label><input class="lh-input" id="cTitlePrefix" maxlength="60"></div>
+                        <div class="lh-field"><label>主标题</label><input class="lh-input" id="cTitle" maxlength="100"></div>
+                        <div class="lh-field"><label>副标题前缀</label><input class="lh-input" id="cSubtitlePrefix" maxlength="80"></div>
+                        <div class="lh-field"><label>副标题高亮词</label><input class="lh-input" id="cSubtitleName" maxlength="80"></div>
+                        <div class="lh-field"><label>像素徽标文字</label><input class="lh-input" id="cPixelText" maxlength="80"></div>
+                    </div>
+                    <div class="lh-field"><label>个人简介（支持换行）</label><textarea class="lh-textarea" id="cIntro" rows="5"></textarea></div>
+                    <div class="lh-grid-2">
+                        <div class="lh-field"><label>页脚备案/版权文案</label><input class="lh-input" id="cIcpText" placeholder="例如：Powered by LiquidHome"></div>
+                        <div class="lh-field"><label>页脚链接 URL（留空则纯文本）</label><input class="lh-input" id="cIcpUrl" placeholder="https://..."></div>
+                    </div>
+                    <hr class="lh-divider">
+                    <div class="lh-row" style="margin-bottom:12px;">
+                        <label class="lh-switch"><input type="checkbox" id="cAnnounceEnabled"><span>开启顶部公告条</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="cPostsEnabled"><span>启用帖子栏目</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="cLinkConfirm"><span>外链跳转前二次确认</span></label>
+                    </div>
+                    <div class="lh-grid-2">
+                        <div class="lh-field"><label>公告内容</label><input class="lh-input" id="cAnnounceText" maxlength="200"></div>
+                        <div class="lh-field"><label>公告跳转链接（可选）</label><input class="lh-input" id="cAnnounceLink"></div>
+                    </div>
+                    <button type="button" class="lh-btn lh-btn-primary" id="saveSiteBaseBtn">保存基础信息</button>
+                </div>
+
+                <div class="lh-card" data-subpane="site-appearance" hidden>
+                    <h2 class="lh-card-title">头像、主题色与前台背景</h2>
+                    <p class="lh-card-desc">更换背景图或头像时会自动清理服务器上的旧图片文件，不留垃圾冗余。</p>
+                    <div class="lh-row" style="margin-bottom:18px;">
+                        <img id="avatarPreview" src="<?= lh_escape($avatarSrc) ?>" alt="头像预览" style="width:68px;height:68px;border-radius:50%;object-fit:cover;border:2px solid var(--g-rim);">
+                        <input type="file" id="avatarFile" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+                        <button type="button" class="lh-btn" id="uploadAvatarBtn">上传新头像</button>
+                        <button type="button" class="lh-btn lh-btn-danger" id="resetAvatarBtn">恢复默认头像</button>
+                    </div>
+                    <div class="lh-grid-3">
+                        <div class="lh-field"><label>主题强调色</label><input class="lh-input" id="cAccentColor" type="color" value="#d92b55" style="height:44px;padding:4px;"></div>
+                        <div class="lh-field"><label>背景模式</label><select class="lh-select" id="bgMode"><option value="default">默认 Liquid Glass 流动粉彩</option><option value="image">自定义背景图片</option></select></div>
+                        <div class="lh-field"><label>自定义背景 URL（或下方上传）</label><input class="lh-input" id="bgImageUrl" placeholder="https://..."></div>
+                    </div>
+                    <div class="lh-grid-2">
+                        <div class="lh-field"><label>背景模糊度：<span id="bgBlurVal">8</span>px</label><input type="range" id="bgBlur" min="0" max="30" value="8"></div>
+                        <div class="lh-field"><label>背景遮罩不透明度：<span id="bgOpacityVal">72</span>%</label><input type="range" id="bgOpacity" min="0" max="100" value="72"></div>
+                    </div>
+                    <div class="lh-row">
+                        <input type="file" id="bgFile" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+                        <button type="button" class="lh-btn" id="pickBgFileBtn">选择本地背景图</button>
+                        <span id="bgFileName" style="font-size:13px;color:var(--g-text-2);"></span>
+                        <button type="button" class="lh-btn lh-btn-primary" id="saveBgBtn">保存背景与主题色</button>
+                        <button type="button" class="lh-btn lh-btn-danger" id="resetBgBtn">恢复默认背景</button>
+                    </div>
+                </div>
+
+                <div class="lh-card" data-subpane="site-projects" hidden>
+                    <h2 class="lh-card-title">友链卡片与联系方式</h2>
+                    <p class="lh-card-desc">管理首页展示的项目/社交链接卡片与联系页公开信息。</p>
+                    <div class="lh-grid-2">
+                        <div class="lh-field"><label>QQ</label><input class="lh-input" id="ctQq"></div>
+                        <div class="lh-field"><label>微信</label><input class="lh-input" id="ctWechat"></div>
+                        <div class="lh-field"><label>邮箱</label><input class="lh-input" id="ctEmail"></div>
+                        <div class="lh-field"><label>GitHub / 主页链接</label><input class="lh-input" id="ctGithub"></div>
+                    </div>
+                    <hr class="lh-divider">
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:12px;">
+                        <strong>友链列表</strong>
+                        <button type="button" class="lh-btn lh-btn-sm" id="addProjectBtn">+ 添加友链</button>
+                    </div>
+                    <div class="lh-list" id="projectsList"></div>
+                    <div style="margin-top:16px;"><button type="button" class="lh-btn lh-btn-primary" id="saveProjectsBtn">保存友链与联系方式</button></div>
+                </div>
+
+                <div class="lh-card" data-subpane="site-carousel" hidden>
+                    <h2 class="lh-card-title">首页照片轮播设置</h2>
+                    <p class="lh-card-desc">选择从照片墙的哪些相册或全部照片中轮播展示在首页卡片。</p>
+                    <div class="lh-row" style="margin-bottom:14px;">
+                        <label class="lh-switch"><input type="checkbox" id="carEnabled"><span>启用首页轮播</span></label>
+                    </div>
+                    <div class="lh-grid-3">
+                        <div class="lh-field"><label>图片来源范围</label><select class="lh-select" id="carSource"><option value="all">全部相册照片</option><option value="albums">指定相册</option></select></div>
+                        <div class="lh-field"><label>切换间隔（3–30 秒）</label><input class="lh-input" id="carInterval" type="number" min="3" max="30" value="6"></div>
+                        <div class="lh-field"><label>展示顺序</label><select class="lh-select" id="carOrder"><option value="wall">按照片墙顺序</option><option value="random">随机顺序</option></select></div>
+                    </div>
+                    <div class="lh-field" id="carAlbumPickWrap" hidden>
+                        <label>勾选参与轮播的相册</label>
+                        <div class="lh-row" id="carAlbumChecks"></div>
+                    </div>
+                    <button type="button" class="lh-btn lh-btn-primary" id="saveCarouselBtn">保存轮播配置</button>
+                </div>
+            </section>
+
+            <!-- 3. 帖子管理 -->
+            <section class="lh-section" data-pane="posts" hidden>
+                <div class="lh-card">
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;">
+                        <div>
+                            <h2 class="lh-card-title">帖子与动态管理</h2>
+                            <p class="lh-card-desc" style="margin-bottom:0;">所有正文在服务端均经过白名单 HTML XSS 净化。</p>
+                        </div>
+                        <div class="lh-row">
+                            <input class="lh-input" id="postSearchInput" placeholder="搜索标题或标签..." style="width:200px;">
+                            <button type="button" class="lh-btn lh-btn-primary" id="newPostBtn">+ 撰写新帖子</button>
+                        </div>
+                    </div>
+                    <div class="lh-row" style="margin-bottom:12px;">
+                        <button type="button" class="lh-btn lh-btn-sm" id="batchPublishBtn">批量发布</button>
+                        <button type="button" class="lh-btn lh-btn-sm" id="batchDraftBtn">批量设为草稿</button>
+                        <button type="button" class="lh-btn lh-btn-sm lh-btn-danger" id="batchDeletePostBtn">批量删除</button>
+                    </div>
+                    <div class="lh-list" id="postsList"></div>
+                </div>
+            </section>
+
+            <!-- 4. 照片墙管理 -->
+            <section class="lh-section" data-pane="photos" hidden>
+                <div class="lh-card">
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:16px;">
+                        <div>
+                            <h2 class="lh-card-title">照片墙相册与时间线</h2>
+                            <p class="lh-card-desc" style="margin-bottom:0;">上传照片时服务端自动生成 WebP 缩略图与预览图并自动修正 EXIF 旋转。</p>
+                        </div>
+                        <div class="lh-row">
+                            <button type="button" class="lh-btn" id="newAlbumBtn">+ 新建相册</button>
+                            <button type="button" class="lh-btn lh-btn-primary" id="saveAlbumsBtn">保存全部相册更改</button>
+                        </div>
+                    </div>
+                    <div class="lh-list" id="albumsWrap"></div>
+                </div>
+            </section>
+
+            <!-- 5. 互动与好感度 -->
+            <section class="lh-section" data-pane="interactions" hidden>
+                <div class="lh-tabs" data-subtabs="interactions">
+                    <button type="button" class="lh-tab is-active" data-subtab="int-wall">公开留言墙审核</button>
+                    <button type="button" class="lh-tab" data-subtab="int-messages">联系消息与回复</button>
+                    <button type="button" class="lh-tab" data-subtab="int-guest">右下角访客留言</button>
+                    <button type="button" class="lh-tab" data-subtab="int-fav">好感度名单管理</button>
+                </div>
+
+                <div class="lh-card" data-subpane="int-wall">
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;">
+                        <h2 class="lh-card-title" style="margin:0;">留言墙审核</h2>
+                        <select class="lh-select" id="wallFilter" style="width:160px;">
+                            <option value="pending">待审核</option>
+                            <option value="approved">已公开</option>
+                            <option value="private">私密留言</option>
+                            <option value="rejected">已隐藏</option>
+                            <option value="all">全部</option>
+                        </select>
+                    </div>
+                    <div class="lh-list" id="wallList"></div>
+                </div>
+
+                <div class="lh-card" data-subpane="int-messages" hidden>
+                    <h2 class="lh-card-title">联系页私信消息</h2>
+                    <p class="lh-card-desc">支持回复并勾选通过 SMTP 发送邮件通知，或将回复摘要公开展示。</p>
+                    <div class="lh-list" id="messagesList"></div>
+                </div>
+
+                <div class="lh-card" data-subpane="int-guest" hidden>
+                    <h2 class="lh-card-title">右下角快速留言</h2>
+                    <p class="lh-card-desc">所有已读/删除操作均通过 POST + CSRF 令牌校验执行。</p>
+                    <div class="lh-list" id="guestList"></div>
+                </div>
+
+                <div class="lh-card" data-subpane="int-fav" hidden>
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;">
+                        <h2 class="lh-card-title" style="margin:0;">好感度查询记录</h2>
+                        <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="addFavBtn">+ 新增记录</button>
+                    </div>
+                    <div class="lh-list" id="favList"></div>
+                </div>
+            </section>
+
+            <!-- 6. 音乐与状态联动 -->
+            <section class="lh-section" data-pane="media" hidden>
+                <div class="lh-tabs" data-subtabs="media">
+                    <button type="button" class="lh-tab is-active" data-subtab="med-local">本地歌单与歌词</button>
+                    <button type="button" class="lh-tab" data-subtab="med-netease">网易云音乐联动</button>
+                    <button type="button" class="lh-tab" data-subtab="med-vrc">VRChat 状态 Bridge</button>
+                </div>
+
+                <div class="lh-card" data-subpane="med-local">
+                    <h2 class="lh-card-title">本地播放器歌单</h2>
+                    <div class="lh-row" style="margin-bottom:14px;">
+                        <label class="lh-switch"><input type="checkbox" id="mpEnabled"><span>启用音乐播放器</span></label>
+                        <select class="lh-select" id="mpMode" style="width:150px;"><option value="list">列表循环</option><option value="random">随机播放</option><option value="single">单曲循环</option></select>
+                        <button type="button" class="lh-btn lh-btn-sm" id="addTrackBtn">+ 添加歌曲</button>
+                        <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="savePlaylistBtn">保存歌单</button>
+                    </div>
+                    <div class="lh-list" id="playlistWrap" style="margin-bottom:18px;"></div>
+                    <hr class="lh-divider">
+                    <h3 class="lh-card-title">LRC 歌词编辑</h3>
+                    <div class="lh-field"><label>选择歌曲</label><select class="lh-select" id="lyricsSongSelect"></select></div>
+                    <div class="lh-field"><label>歌词内容（支持导入 .lrc）</label><textarea class="lh-textarea" id="lyricsText" rows="7" placeholder="[00:12.50] 第一句歌词"></textarea></div>
+                    <div class="lh-row">
+                        <input type="file" id="lrcFile" accept=".lrc,text/plain" hidden>
+                        <button type="button" class="lh-btn" id="importLrcBtn">导入 .lrc 文件</button>
+                        <button type="button" class="lh-btn lh-btn-primary" id="saveLyricsBtn">保存歌词</button>
+                    </div>
+                </div>
+
+                <div class="lh-card" data-subpane="med-netease" hidden>
+                    <h2 class="lh-card-title">网易云音乐接口集成（可选）</h2>
+                    <p class="lh-card-desc">连接自建 NeteaseCloudMusicApi 服务并扫码绑定，账号凭据安全保存在 Web 根外。</p>
+                    <div class="lh-row" style="margin-bottom:14px;">
+                        <input class="lh-input" id="ncEndpoint" placeholder="例如：http://netease-api:3000" style="flex:1;">
+                        <button type="button" class="lh-btn lh-btn-primary" id="ncSaveEndpointBtn">连接测试</button>
+                    </div>
+                    <div id="ncStatusBox" class="lh-alert">正在读取状态...</div>
+                    <div class="lh-row" style="margin-bottom:14px;">
+                        <button type="button" class="lh-btn" id="ncQrBtn">生成扫码二维码</button>
+                        <button type="button" class="lh-btn" id="ncRefreshBtn">刷新歌单</button>
+                        <button type="button" class="lh-btn lh-btn-danger" id="ncDisconnectBtn">解除绑定</button>
+                    </div>
+                    <div id="ncQrWrap" hidden style="margin-bottom:14px;"><img id="ncQrImg" alt="网易云登录二维码" style="width:180px;border-radius:14px;border:1px solid var(--g-rim);"><p id="ncQrState" style="font-size:13px;color:var(--g-text-2);"></p></div>
+                    <div class="lh-row" style="margin-bottom:10px;"><label class="lh-switch"><input type="checkbox" id="ncEnabled"><span>公开启用网易云歌单替换本地歌单</span></label></div>
+                    <div class="lh-list" id="ncCatalogList" style="margin-bottom:14px;"></div>
+                    <button type="button" class="lh-btn lh-btn-primary" id="ncPublishBtn">保存歌单展示设置</button>
+                </div>
+
+                <div class="lh-card" data-subpane="med-vrc" hidden>
+                    <h2 class="lh-card-title">VRChat 本地桥接状态与密钥</h2>
+                    <p class="lh-card-desc">推送地址：<code>admin/vrc-ingest.php</code>（需 HMAC-SHA256 签名）。详细接入方法见开源文档 <code>docs/vrchat-bridge.md</code>。</p>
+                    <div id="vrcCurrentStatus" class="lh-alert">正在读取 VRChat 状态...</div>
+                    <div class="lh-field">
+                        <label>VRChat Bridge 共享密钥（留空表示保留或改由环境变量 VRC_INGEST_SECRET 提供，不少于 32 位）</label>
+                        <div class="lh-row">
+                            <input class="lh-input" id="vrcSecretInput" type="text" placeholder="点击右侧生成随机 64 位密钥" style="flex:1;">
+                            <button type="button" class="lh-btn" id="genVrcSecretBtn">随机生成</button>
+                            <button type="button" class="lh-btn lh-btn-primary" id="saveVrcSecretBtn">保存密钥</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 7. 邮件通知 -->
+            <section class="lh-section" data-pane="smtp" hidden>
+                <div class="lh-card">
+                    <h2 class="lh-card-title">SMTP 发信配置</h2>
+                    <p class="lh-card-desc">密码不会在接口明文回传；也支持在部署环境的 <code>.env</code> 中通过 <code>SMTP_*</code> 变量注入。</p>
+                    <div class="lh-row" style="margin-bottom:14px;"><label class="lh-switch"><input type="checkbox" id="smtpEnabled"><span>启用邮件回复通知</span></label></div>
+                    <div class="lh-grid-3">
+                        <div class="lh-field"><label>SMTP 主机</label><input class="lh-input" id="smtpHost" placeholder="smtp.example.com"></div>
+                        <div class="lh-field"><label>端口</label><input class="lh-input" id="smtpPort" type="number" value="465"></div>
+                        <div class="lh-field"><label>加密方式</label><select class="lh-select" id="smtpEnc"><option value="ssl">SSL (465)</option><option value="tls">STARTTLS (587)</option><option value="none">不加密</option></select></div>
+                    </div>
+                    <div class="lh-grid-2">
+                        <div class="lh-field"><label>SMTP 账号</label><input class="lh-input" id="smtpUser"></div>
+                        <div class="lh-field"><label>授权码 / 密码（留空不修改）</label><input class="lh-input" id="smtpPass" type="password" autocomplete="new-password" placeholder="••••••••"></div>
+                        <div class="lh-field"><label>发件人名称</label><input class="lh-input" id="smtpFromName"></div>
+                        <div class="lh-field"><label>发件人邮箱</label><input class="lh-input" id="smtpFromEmail"></div>
+                    </div>
+                    <div class="lh-row">
+                        <button type="button" class="lh-btn lh-btn-primary" id="saveSmtpBtn">保存配置</button>
+                        <input class="lh-input" id="smtpTestTo" placeholder="测试收件箱（留空只测握手登录）" style="width:240px;">
+                        <button type="button" class="lh-btn" id="testSmtpBtn">发送测试</button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 8. 数据与安全 -->
+            <section class="lh-section" data-pane="security" hidden>
+                <div class="lh-tabs" data-subtabs="security">
+                    <button type="button" class="lh-tab is-active" data-subtab="sec-history">内容版本快照</button>
+                    <button type="button" class="lh-tab" data-subtab="sec-backup">整站数据备份与恢复</button>
+                    <button type="button" class="lh-tab" data-subtab="sec-logs">操作审计日志</button>
+                    <button type="button" class="lh-tab" data-subtab="sec-pass">修改管理员密码</button>
+                </div>
+
+                <div class="lh-card" data-subpane="sec-history">
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;">
+                        <div><h2 class="lh-card-title" style="margin:0;">内容版本快照</h2><p class="lh-card-desc" style="margin:4px 0 0;">每次修改帖子、相册、站点配置前自动存档，支持校验与一键回滚。</p></div>
+                        <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="checkpointBtn">立即记录版本</button>
+                    </div>
+                    <div class="lh-list" id="historyList"></div>
+                </div>
+
+                <div class="lh-card" data-subpane="sec-backup" hidden>
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;">
+                        <div><h2 class="lh-card-title" style="margin:0;">整站 JSON 备份与恢复</h2><p class="lh-card-desc" style="margin:4px 0 0;">含 SHA-256 校验和验证，恢复前会自动为当前数据建立快照。</p></div>
+                        <div class="lh-row">
+                            <input type="file" id="restoreFileInput" accept=".json,application/json" hidden>
+                            <button type="button" class="lh-btn" id="uploadRestoreBtn">上传备份 JSON 恢复</button>
+                            <button type="button" class="lh-btn lh-btn-primary" id="createBackupBtn">生成新备份</button>
+                        </div>
+                    </div>
+                    <div class="lh-list" id="backupsList"></div>
+                </div>
+
+                <div class="lh-card" data-subpane="sec-logs" hidden>
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;">
+                        <h2 class="lh-card-title" style="margin:0;">操作审计日志（最近 500 条）</h2>
+                        <button type="button" class="lh-btn lh-btn-sm lh-btn-danger" id="clearLogsBtn">清空日志</button>
+                    </div>
+                    <div class="lh-list" id="logsList"></div>
+                </div>
+
+                <div class="lh-card" data-subpane="sec-pass" hidden>
+                    <h2 class="lh-card-title">修改管理员密码</h2>
+                    <div class="lh-grid-3">
+                        <div class="lh-field"><label>当前密码</label><input class="lh-input" id="oldPassInput" type="password"></div>
+                        <div class="lh-field"><label>新密码（至少 8 位）</label><input class="lh-input" id="newPassInput" type="password"></div>
+                        <div class="lh-field"><label>确认新密码</label><input class="lh-input" id="confirmPassInput" type="password"></div>
+                    </div>
+                    <button type="button" class="lh-btn lh-btn-primary" id="changePassBtn">确认修改密码</button>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <!-- 通用模态框 -->
+    <div class="lh-modal-backdrop" id="lhModalBackdrop" hidden>
+        <div class="lh-modal" role="dialog" aria-modal="true" aria-labelledby="lhModalTitle">
+            <div class="lh-modal-head">
+                <h3 class="lh-card-title" id="lhModalTitle" style="margin:0;">编辑</h3>
+                <button type="button" class="lh-btn lh-btn-sm" id="lhModalClose">关闭</button>
+            </div>
+            <div id="lhModalBody"></div>
+        </div>
+    </div>
+
+    <div class="lh-toast-wrap" id="lhToastWrap" aria-live="polite"></div>
+</body>
+</html>

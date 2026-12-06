@@ -1,0 +1,242 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * 站点内容、帖子、访客统计、操作日志与安全备份模块
+ */
+
+function lh_default_content(): array
+{
+    return [
+        'site_name'         => 'LiquidHome',
+        'title_prefix'      => '欢迎来到',
+        'title'             => '我的个人主页',
+        'subtitle_prefix'   => 'Welcome to',
+        'subtitle_name'     => 'LiquidHome',
+        'pixel_text'        => 'Hello World',
+        'pixel_mode'        => 'marquee',
+        'intro'             => "你好，这里是我的个人主页。\n可以在这里记录日常、分享摄影作品、播放喜欢的音乐，或与访客留言互动。",
+        'avatar'            => 'assets/avatar-default.svg',
+        'accent_color'      => '#d92b55',
+        'icp_text'          => 'Powered by LiquidHome',
+        'icp_url'           => '',
+        'projects'          => [],
+        'contact'           => [
+            'qq'     => '',
+            'wechat' => '',
+            'email'  => '',
+            'github' => '',
+        ],
+        'music_player'      => [
+            'enabled'  => true,
+            'mode'     => 'list',
+            'playlist' => [],
+        ],
+        'bg_mode'           => 'default',
+        'bg_image'          => '',
+        'bg_blur'           => 8,
+        'bg_opacity'        => 72,
+        'bg_updated_at'     => 0,
+        'announcement'      => [
+            'enabled' => false,
+            'text'    => '',
+            'link'    => '',
+        ],
+        'gradient_colors'   => ['#aa9ef2', '#b3dbf3', '#a9b3df'],
+        'gradient_animate'  => true,
+        'posts_enabled'     => true,
+        'project_link_confirm' => true,
+    ];
+}
+
+function lh_public_content(): array
+{
+    $stored = lh_read('content');
+    $content = array_replace_recursive(lh_default_content(), $stored);
+    // 确保数组字段结构稳定
+    $content['projects'] = array_values(array_filter((array) ($content['projects'] ?? []), 'is_array'));
+    $content['music_player']['playlist'] = array_values(array_filter((array) ($content['music_player']['playlist'] ?? []), 'is_array'));
+    return $content;
+}
+
+function lh_public_posts(): array
+{
+    $posts = array_values(array_filter(lh_read('posts'), static function ($post): bool {
+        if (!is_array($post) || empty($post['published'])) {
+            return false;
+        }
+        $schedule = trim((string) ($post['scheduled_at'] ?? ''));
+        if ($schedule === '') {
+            return true;
+        }
+        try {
+            $ts = (new DateTimeImmutable($schedule, new DateTimeZone('Asia/Shanghai')))->getTimestamp();
+            return $ts <= time();
+        } catch (Throwable $e) {
+            return false;
+        }
+    }));
+
+    usort($posts, static function (array $a, array $b): int {
+        return ((int) !empty($b['pinned']) <=> (int) !empty($a['pinned']))
+            ?: strcmp((string) ($b['created_at'] ?? ''), (string) ($a['created_at'] ?? ''));
+    });
+
+    $fields = ['id', 'title', 'subtitle', 'content', 'cover', 'created_at', 'pinned', 'tags', 'novel_mode', 'chars_per_page'];
+    return array_map(static function (array $post) use ($fields): array {
+        $out = [];
+        foreach ($fields as $field) {
+            if (isset($post[$field])) {
+                $out[$field] = $post[$field];
+            }
+        }
+        return $out;
+    }, $posts);
+}
+
+function lh_music_tracks(): array
+{
+    $content = lh_public_content();
+    if (empty($content['music_player']['enabled'])) {
+        return [];
+    }
+    $notes = lh_read('music');
+    $tracks = [];
+    foreach (($content['music_player']['playlist'] ?? []) as $song) {
+        if (!is_array($song) || empty($song['url'])) {
+            continue;
+        }
+        $url = (string) $song['url'];
+        $tracks[] = [
+            'url'    => $url,
+            'name'   => (string) ($song['name'] ?? '未知歌曲'),
+            'artist' => (string) ($song['artist'] ?? '未知歌手'),
+            'cover'  => (string) ($song['cover'] ?? ''),
+            'lyrics' => (string) ($notes[$url]['lyrics'] ?? $song['lyrics_text'] ?? ''),
+        ];
+    }
+    return $tracks;
+}
+
+function lh_track_visit(): array
+{
+    $today = date('Y-m-d');
+    // 使用每日带密钥 HMAC 指纹去重 UV，不记录明文访客 IP
+    $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
+    $visitorHash = hash_hmac('sha256', $today . '|' . lh_client_ip() . '|' . substr($ua, 0, 120), lh_secret());
+
+    return lh_update('stats', static function (array $stats) use ($today, $visitorHash): array {
+        if (!isset($stats[$today]) || !is_array($stats[$today])) {
+            $stats[$today] = ['pv' => 0, 'uv' => []];
+        }
+        $stats[$today]['pv'] = (int) ($stats[$today]['pv'] ?? 0) + 1;
+        $uv = is_array($stats[$today]['uv'] ?? null) ? $stats[$today]['uv'] : [];
+        if (!in_array($visitorHash, $uv, true) && count($uv) < 50000) {
+            $uv[] = $visitorHash;
+        }
+        $stats[$today]['uv'] = $uv;
+
+        // 仅保留最近 90 天统计，避免文件无限膨胀
+        if (count($stats) > 90) {
+            ksort($stats);
+            $stats = array_slice($stats, -90, 90, true);
+        }
+        return $stats;
+    });
+}
+
+function lh_append_log(string $action, string $detail, string $result = 'success', ?string $user = null): void
+{
+    try {
+        $actor = $user ?? (string) ($_SESSION['lh_admin_user'] ?? 'system');
+        $ip = lh_client_ip();
+        $entry = [
+            'id'     => 'log_' . bin2hex(random_bytes(6)),
+            'time'   => date('Y-m-d H:i:s'),
+            'ip'     => $ip,
+            'user'   => lh_limit_str($actor, 50),
+            'action' => lh_limit_str($action, 50),
+            'detail' => lh_limit_str($detail, 240),
+            'result' => $result === 'failed' ? 'failed' : 'success',
+        ];
+        lh_update('operation_logs', static function (array $logs) use ($entry): array {
+            array_unshift($logs, $entry);
+            return array_slice($logs, 0, 500);
+        });
+    } catch (Throwable $e) {
+        // 日志写入失败不应阻塞主流程
+    }
+}
+
+function lh_backups_dir(): string
+{
+    $dir = LH_STORAGE_DIR . '/backups';
+    lh_ensure_dir($dir, 0750);
+    return $dir;
+}
+
+function lh_backup_kinds(): array
+{
+    return ['content', 'posts', 'photos', 'wall', 'guest_messages', 'messages', 'favorability', 'music', 'carousel', 'stats'];
+}
+
+function lh_export_backup(string $note = '手动全量备份'): array
+{
+    $bundle = [
+        'format'     => 'liquidhome-backup-v1',
+        'version'    => LH_APP_VERSION,
+        'created_at' => gmdate('c'),
+        'note'       => lh_limit_str($note, 100),
+        'data'       => [],
+    ];
+    foreach (lh_backup_kinds() as $kind) {
+        $bundle['data'][$kind] = lh_read($kind);
+    }
+    $bundle['checksum'] = hash('sha256', lh_encode_json($bundle['data']));
+
+    $filename = 'backup_' . gmdate('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.json';
+    $path = lh_backups_dir() . '/' . $filename;
+    lh_atomic_write($path, $bundle, 0600);
+    return [
+        'filename'   => $filename,
+        'created_at' => $bundle['created_at'],
+        'size'       => (int) @filesize($path),
+    ];
+}
+
+function lh_list_backups(): array
+{
+    $items = [];
+    foreach (glob(lh_backups_dir() . '/backup_*.json') ?: [] as $file) {
+        $name = basename($file);
+        if (!preg_match('/^backup_\d{8}_\d{6}_[a-f0-9]{8}\.json$/', $name)) {
+            continue;
+        }
+        $items[] = [
+            'filename'   => $name,
+            'size'       => (int) @filesize($file),
+            'created_at' => gmdate('c', (int) @filemtime($file)),
+        ];
+    }
+    usort($items, static fn(array $a, array $b): int => strcmp($b['filename'], $a['filename']));
+    return $items;
+}
+
+function lh_restore_backup_array(array $bundle): void
+{
+    if (($bundle['format'] ?? '') !== 'liquidhome-backup-v1' || !is_array($bundle['data'] ?? null)) {
+        throw new InvalidArgumentException('备份文件格式不兼容，仅支持 liquidhome-backup-v1。');
+    }
+    $expectedChecksum = (string) ($bundle['checksum'] ?? '');
+    $actualChecksum = hash('sha256', lh_encode_json($bundle['data']));
+    if ($expectedChecksum === '' || !hash_equals($expectedChecksum, $actualChecksum)) {
+        throw new InvalidArgumentException('备份校验和验证失败，文件可能已损坏或被修改。');
+    }
+    foreach (lh_backup_kinds() as $kind) {
+        if (!isset($bundle['data'][$kind]) || !is_array($bundle['data'][$kind])) {
+            continue;
+        }
+        $payload = $bundle['data'][$kind];
+        lh_update($kind, static fn(): array => $payload, true, '恢复整站备份前自动快照');
+    }
+}

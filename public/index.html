@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="基于 LiquidHome 构建的个人主页，分享日常动态、照片墙与音乐。">
+    <title>LiquidHome</title>
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#ddd8f4">
+    <meta property="og:title" content="LiquidHome">
+    <meta property="og:description" content="个人主页 · 动态、照片与日常记录">
+    <meta property="og:image" content="assets/app-icon.svg">
+    <script>
+        (function (r) {
+            r.classList.add('g-js');
+            window.__globalEffectsLoaded = true;
+            if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                r.classList.add('g-intro');
+                // The full build plays on the first load of the day; later loads get the quick one.
+                try { if (localStorage.getItem('gBuildDay') === new Date().toDateString()) r.classList.add('g-intro-quick'); } catch (e) {}
+                // Safety net only: if the build never starts (a script failed to load), show the page
+                // a little after everything has loaded. A slow connection just means a later build.
+                var giveUp = function () { if (!r.classList.contains('g-intro-ready') && !r.classList.contains('g-built')) r.classList.remove('g-intro', 'g-js'); };
+                addEventListener('load', function () { setTimeout(giveUp, 2500); });
+                setTimeout(giveUp, 15000);
+            }
+            // Light unless the visitor picked dark; the system setting is not followed.
+            try {
+                var d = localStorage.getItem('gScheme') === 'dark';
+                r.setAttribute('data-g-scheme', d ? 'dark' : 'light');
+                document.querySelector('meta[name="theme-color"]').content = d ? '#0d0c22' : '#ddd8f4';
+            } catch (e) { r.setAttribute('data-g-scheme', 'light'); }
+        })(document.documentElement);
+    </script>
+    <link rel="stylesheet" href="style/features.css?v=20261008-3">
+    <link rel="stylesheet" href="style/glass-tokens.css?v=1.0.0">
+    <link rel="stylesheet" href="style/glass.css?v=20261116-2">
+    <link rel="icon" href="assets/avatar-default.svg" type="image/png">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="assets/app-icon.svg">
+    <script src="js/site-experience.js?v=20261006-2" defer></script>
+    <script src="js/site-library.js?v=20261011-2" defer></script>
+    <script src="js/site-search.js?v=20261008" defer></script>
+    <script src="js/post-tools.js?v=20261008" defer></script>
+    <script src="js/community.js?v=20261008" defer></script>
+    <script src="js/pwa.js?v=20261013-3" defer></script>
+    <script src="js/photo-thumbnails.js?v=20261006" defer></script>
+    <script src="js/glass.js?v=20261116-2" defer></script>
+</head>
+<body class="g-home-page">
+    <a class="skip-link" id="skipLink" href="#pageContent">跳到主要内容</a>
+
+    <header class="xh-top-nav" id="topNav">
+        <div class="xh-top-nav-inner">
+            <a class="xh-nav-brand" href="index.html" aria-label="返回首页"><span class="xh-nav-brand-text">LiquidHome</span></a>
+            <button class="xh-nav-toggle" id="topNavToggle" type="button" aria-expanded="false" aria-controls="topNavLinks" aria-label="打开导航菜单"><span></span><span></span><span></span></button>
+            <nav class="xh-nav-links" id="topNavLinks" aria-label="主导航">
+                <a class="xh-nav-link is-active" href="index.html" aria-current="page">首页</a>
+                <a class="xh-nav-link" href="posts.html">帖子</a>
+                <a class="xh-nav-link" href="photowall.html">照片墙</a>
+                <a class="xh-nav-link" href="favorability.html">好感度查询</a>
+                <a class="xh-nav-link" href="community.html">留言墙</a>
+                <a class="xh-nav-link" href="contact.html">联系</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="page-shell g-home" id="pageContent" tabindex="-1">
+        <a class="g-ribbon g-glass" id="gRibbon" href="#" target="_blank" rel="noopener noreferrer" hidden><b>公告</b><span id="gRibbonText"></span></a>
+
+        <section class="g-hero" aria-labelledby="gTitle">
+            <div class="g-hero-inner">
+                <div class="g-me g-glass">
+                    <img id="gAvatar" src="assets/avatar-default.svg" alt="站点头像" width="88" height="88" decoding="async" fetchpriority="high">
+                    <span class="g-me-status" id="gMeStatus" data-state="unknown"><span class="g-dot"></span><span id="gMeText">VRChat 连接中…</span></span>
+                </div>
+                <p class="g-kicker" id="gKicker" hidden></p>
+                <h1 class="g-title" id="gTitle" data-text="LiquidHome">LiquidHome</h1>
+                <p class="g-poem" id="gPoem">Welcome to my space</p>
+                <div class="g-actions">
+                    <a class="g-btn g-btn-primary" href="photowall.html" data-global-navigation>看照片墙</a>
+                    <a class="g-btn" href="community.html" data-global-navigation>给我留言</a>
+                </div>
+            </div>
+        </section>
+
+        <div class="g-wrap g-grid">
+            <article class="g-card g-glass g-about" data-g-reveal aria-labelledby="gAboutTitle">
+                <div class="g-card-head"><h2 id="gAboutTitle">关于我</h2></div>
+                <div class="g-lines" id="gIntro"><p>正在读取…</p></div>
+            </article>
+
+            <article class="g-card g-glass g-status" id="gStatus" data-state="unknown" data-g-reveal style="--d:.08s" aria-labelledby="gStatusTitle">
+                <div class="g-card-head"><h2 id="gStatusTitle">VRChat</h2><span class="g-aside g-live">实时</span></div>
+                <div class="g-status-state"><span class="g-dot"></span><span id="gState">连接中</span></div>
+                <div class="g-status-desc" id="gDesc"></div>
+                <div class="g-tags">
+                    <span class="g-tag" id="gWorldTag" hidden><svg viewBox="0 0 24 24" aria-hidden="true" class="g-ico"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span id="gWorld"></span></span>
+                    <span class="g-tag" id="gGroupTag" hidden><svg viewBox="0 0 24 24" aria-hidden="true" class="g-ico"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg><span id="gGroup"></span></span>
+                </div>
+                <div class="g-meters">
+                    <div class="g-meter"><small>今日在线</small><b id="gToday">—</b></div>
+                    <div class="g-meter"><small>本次在线</small><b id="gSession">—</b></div>
+                </div>
+            </article>
+
+            <article class="g-card g-glass g-photos" data-g-reveal aria-labelledby="gPhotosTitle">
+                <div class="g-card-head">
+                    <h2 id="gPhotosTitle">照片</h2>
+                    <div class="g-head-tools">
+                        <div class="g-strip-nav">
+                            <button type="button" data-strip="-1" aria-label="往前看"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+                            <button type="button" data-strip="1" aria-label="往后看"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+                        </div>
+                        <a href="photowall.html" data-global-navigation>全部</a>
+                    </div>
+                </div>
+                <div class="g-strip" id="gStrip"></div>
+            </article>
+
+            <article class="g-card g-glass g-links-card" data-g-reveal aria-labelledby="gLinksTitle">
+                <div class="g-card-head"><h2 id="gLinksTitle">在别处找到我</h2></div>
+                <ul class="g-links" id="gLinks"></ul>
+            </article>
+
+            <article class="g-card g-glass g-contact" data-g-reveal style="--d:.08s" aria-labelledby="gContactTitle">
+                <div class="g-card-head"><h2 id="gContactTitle">联系我</h2></div>
+                <div class="g-contact-list" id="gContact"></div>
+            </article>
+        </div>
+
+        <footer class="site-footer">
+            <span>© 2026 LiquidHome</span>
+            <span><button type="button" data-g-search>搜索全站</button> · <span class="lh-icp-slot">Powered by LiquidHome</span></span>
+        </footer>
+    </main>
+
+    <script src="js/top-nav.js?v=20261006" defer></script>
+    <script src="js/global-shell.js?v=20261108-2" defer></script>
+    <script src="js/global-nav.js?v=20261107-2" defer></script>
+    <script src="js/music-tools.js?v=20261012-4" defer></script>
+</body>
+</html>

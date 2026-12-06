@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="输入 VRChat 用户名，查询LiquidHome公开的朋友好感度记录。">
+    <title>好感度查询 - LiquidHome</title>
+    <link rel="stylesheet" href="style/word.css?v=4">
+    <link rel="stylesheet" href="style/new.css?v=2">
+    
+    <link rel="stylesheet" href="style/pages.css?v=20261008">
+    <link rel="stylesheet" href="style/music-player.css?v=6">
+    <link rel="stylesheet" href="style/favorability.css?v=3">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#ddd8f4">
+    <script>(function(r){r.classList.add("g-js");window.__globalEffectsLoaded=true;if(!matchMedia("(prefers-reduced-motion: reduce)").matches){r.classList.add("g-intro");try{if(localStorage.getItem("gBuildDay")===new Date().toDateString())r.classList.add("g-intro-quick")}catch(e){}var g=function(){if(!r.classList.contains("g-intro-ready")&&!r.classList.contains("g-built"))r.classList.remove("g-intro","g-js")};addEventListener("load",function(){setTimeout(g,2500)});setTimeout(g,15000);}try{var d=localStorage.getItem("gScheme")==="dark";r.setAttribute("data-g-scheme",d?"dark":"light");var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=d?"#0d0c22":"#ddd8f4"}catch(e){r.setAttribute("data-g-scheme","light")}})(document.documentElement);</script>
+    <link rel="icon" href="assets/avatar-default.svg" type="image/png">
+    <link rel="stylesheet" href="style/experience.css?v=20261006-3">
+    <script src="js/site-experience.js?v=20261006-2" defer></script>
+    <link rel="stylesheet" href="style/features.css?v=20261008-3"><link rel="stylesheet" href="style/netease-player.css?v=20261012-4">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" href="assets/app-icon.svg">
+    <script src="js/site-library.js?v=20261011-2" defer></script>
+    <script src="js/site-search.js?v=20261008" defer></script>
+    <script src="js/post-tools.js?v=20261008" defer></script>
+    <script src="js/community.js?v=20261008" defer></script>
+    <script src="js/pwa.js?v=20261013-3" defer></script>
+
+    <link rel="stylesheet" href="style/glass-tokens.css?v=1.0.0">
+    <link rel="stylesheet" href="style/glass.css?v=20261116-2">
+    <script src="js/glass.js?v=20261116-2" defer></script>
+</head>
+<body class="inner-page favorability-page">
+    <a class="skip-link" id="skipLink" href="#pageContent">跳到主要内容</a>
+    <header class="xh-top-nav is-scrolled" id="topNav">
+        <div class="xh-top-nav-inner">
+            <a class="xh-nav-brand" href="index.html" aria-label="返回首页"><span class="xh-nav-brand-text">LiquidHome</span></a>
+            <button class="xh-nav-toggle" id="topNavToggle" type="button" aria-expanded="false" aria-controls="topNavLinks" aria-label="打开导航菜单"><span></span><span></span><span></span></button>
+            <nav class="xh-nav-links" id="topNavLinks" aria-label="主导航"><a class="xh-nav-link" href="index.html">首页</a><a class="xh-nav-link" href="posts.html">帖子</a><a class="xh-nav-link" href="photowall.html">照片墙</a><a class="xh-nav-link is-active" href="favorability.html">好感度查询</a><a class="xh-nav-link" href="community.html">留言墙</a><a class="xh-nav-link" href="contact.html">联系</a></nav>
+        </div>
+    </header>
+    <main class="page-shell favorability-shell">
+        <section class="favorability-console" aria-labelledby="favorabilityTitle">
+            <div class="favorability-query-pane">
+                <div class="favorability-system-line">
+                    <span class="favorability-system-state"><i aria-hidden="true"></i>在线</span>
+                    <span>Friend Index / 2026</span>
+                </div>
+                <div class="favorability-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 8.7c0 5.3-8.8 10.8-8.8 10.8S3.2 14 3.2 8.7A4.6 4.6 0 0 1 12 6.1a4.6 4.6 0 0 1 8.8 2.6Z"/><circle cx="12" cy="10.8" r="1.8"/></svg>
+                </div>
+                <div class="favorability-heading">
+                    <div class="favorability-eyebrow">Favorability Query</div>
+                    <h1 id="favorabilityTitle">好感度查询</h1>
+                    <p>输入你的 VRC 名字，看看我们之间留下了多少好感。</p>
+                </div>
+                <form class="favorability-form" id="favorabilityForm">
+                    <label class="favorability-label" for="favorabilityUsername">VRC 用户名</label>
+                    <div class="favorability-controls">
+                        <div class="favorability-input-wrap">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+                            <input id="favorabilityUsername" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="输入名字">
+                        </div>
+                        <button id="favorabilityQuery" type="submit">
+                            <svg class="favorability-button-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                            <span class="favorability-button-label">查询</span>
+                            <span class="favorability-button-spinner" aria-hidden="true"></span>
+                        </button>
+                    </div>
+                </form>
+                <div class="favorability-query-meta" aria-label="查询状态">
+                    <span><i aria-hidden="true"></i>公开记录</span>
+                    <span>数据由站点后台同步</span>
+                </div>
+            </div>
+            <div class="favorability-result is-empty" id="favorabilityResult" aria-live="polite">
+                <div class="favorability-message">
+                    <div class="favorability-message-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 8.7c0 5.3-8.8 10.8-8.8 10.8S3.2 14 3.2 8.7A4.6 4.6 0 0 1 12 6.1a4.6 4.6 0 0 1 8.8 2.6Z"/><path d="M8.5 11.5h7"/></svg>
+                    </div>
+                    <span class="favorability-message-kicker">Waiting</span>
+                    <h2>结果尚未揭晓</h2>
+                    <p>名字会把答案带到这里。</p>
+                </div>
+            </div>
+        </section>
+        <footer class="site-footer"><span class="lh-icp-slot">Powered by LiquidHome</span></footer>
+    </main><script src="js/top-nav.js?v=20261006" defer></script><script src="js/favorability.js?v=20261006" defer></script><script src="js/global-shell.js?v=20261108-2" defer></script><script src="js/global-nav.js?v=20261107-2" defer></script>
+    <script src="js/music-tools.js?v=20261012-4" defer></script>
+</body>
+</html>

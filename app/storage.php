@@ -1,0 +1,363 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * 隔离式存储与版本快照引擎
+ * 所有敏感 JSON、密钥、锁文件与历史快照均存储在 Web 根目录之外的 storage/
+ */
+
+function lh_storage_files(): array
+{
+    return [
+        'admin'          => 'admin.json',
+        'content'        => 'content.json',
+        'posts'          => 'posts.json',
+        'photos'         => 'photo_wall.json',
+        'wall'           => 'community_wall.json',
+        'guest_messages' => 'guest_messages.json',
+        'messages'       => 'messages.json',
+        'favorability'   => 'favorability.json',
+        'music'          => 'music_library.json',
+        'carousel'       => 'home_carousel.json',
+        'stats'          => 'stats.json',
+        'operation_logs' => 'operation_logs.json',
+        'limits'         => 'feature_limits.json',
+        'vrc_status'     => 'vrc_status.json',
+        'netease'        => 'netease.json',
+    ];
+}
+
+function lh_ensure_dir(string $dir, int $mode = 0750): void
+{
+    if (!is_dir($dir) && !@mkdir($dir, $mode, true) && !is_dir($dir)) {
+        throw new RuntimeException('存储目录不可写：' . basename($dir));
+    }
+}
+
+function lh_storage_path(string $kind): string
+{
+    $map = lh_storage_files();
+    if (!isset($map[$kind])) {
+        throw new InvalidArgumentException('不支持的数据类型。');
+    }
+    return LH_STORAGE_DIR . '/' . $map[$kind];
+}
+
+function lh_encode_json(array $value): string
+{
+    $json = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    if ($json === false) {
+        throw new RuntimeException('JSON 数据编码失败。');
+    }
+    return $json;
+}
+
+function lh_read_json_file(string $path, array $default = []): array
+{
+    if (!is_file($path)) {
+        return $default;
+    }
+    $raw = @file_get_contents($path);
+    if ($raw === false) {
+        throw new RuntimeException('无法读取数据文件：' . basename($path));
+    }
+    $clean = preg_replace('/^\xEF\xBB\xBF/', '', $raw) ?? $raw;
+    if (trim($clean) === '') {
+        return $default;
+    }
+    $decoded = json_decode($clean, true);
+    if (!is_array($decoded)) {
+        throw new RuntimeException('数据文件格式无效：' . basename($path));
+    }
+    return $decoded;
+}
+
+function lh_storage_driver(): string
+{
+    $cfg = lh_db_config();
+    return in_array($cfg['driver'] ?? '', ['mysql', 'sqlite', 'file'], true) ? (string) $cfg['driver'] : 'file';
+}
+
+function lh_install_lock_path(): string
+{
+    return LH_STORAGE_DIR . '/install.lock';
+}
+
+function lh_read(string $kind, array $default = []): array
+{
+    if (lh_storage_driver() !== 'file') {
+        lh_storage_path($kind);
+        return lh_db_read_kind($kind, $default);
+    }
+    return lh_read_json_file(lh_storage_path($kind), $default);
+}
+
+function lh_atomic_write(string $path, array $value, int $mode = 0600): void
+{
+    lh_ensure_dir(dirname($path), 0750);
+    $temp = $path . '.' . bin2hex(random_bytes(8)) . '.tmp';
+    try {
+        $encoded = lh_encode_json($value);
+        if (@file_put_contents($temp, $encoded, LOCK_EX) === false || !@rename($temp, $path)) {
+            throw new RuntimeException('写入数据文件失败，请检查 storage 目录权限。');
+        }
+        @chmod($path, $mode);
+    } finally {
+        if (is_file($temp)) {
+            @unlink($temp);
+        }
+    }
+}
+
+function lh_update(string $kind, callable $mutator, bool $snapshot = false, string $snapshotLabel = '内容修改前'): array
+{
+    lh_storage_path($kind);
+    if (lh_storage_driver() !== 'file') {
+        return lh_db_update_kind($kind, $mutator, $snapshot, $snapshotLabel);
+    }
+
+    $path = lh_storage_path($kind);
+    lh_ensure_dir(LH_STORAGE_DIR, 0750);
+    $lockDir = LH_STORAGE_DIR . '/.locks';
+    lh_ensure_dir($lockDir, 0750);
+
+    $lockFile = $lockDir . '/' . $kind . '.lock';
+    $lock = @fopen($lockFile, 'c');
+    if (!$lock || !@flock($lock, LOCK_EX)) {
+        if ($lock) {
+            fclose($lock);
+        }
+        throw new RuntimeException('数据正在被其他请求修改，请稍后重试。');
+    }
+
+    try {
+        $previous = lh_read($kind);
+        $next = $mutator($previous);
+        if (!is_array($next)) {
+            throw new RuntimeException('数据更新器返回了无效格式。');
+        }
+        if ($next !== $previous || !is_file($path)) {
+            if ($snapshot && is_file($path) && !in_array($kind, ['limits', 'stats', 'operation_logs'], true)) {
+                lh_snapshot($kind, $previous, $snapshotLabel);
+            }
+            lh_atomic_write($path, $next, 0600);
+        }
+        return $next;
+    } finally {
+        @flock($lock, LOCK_UN);
+        @fclose($lock);
+    }
+}
+
+/**
+ * 获取或初始化站点签名主密钥（存储在 Web 根外或数据库受保护记录中）
+ */
+function lh_secret(): string
+{
+    static $cached = null;
+    if ($cached !== null) {
+        return $cached;
+    }
+    $envKey = trim((string) (getenv('APP_SECRET') ?: ''));
+    if (strlen($envKey) >= 32) {
+        $cached = $envKey;
+        return $cached;
+    }
+
+    if (lh_storage_driver() !== 'file') {
+        $stored = lh_db_update_kind('_secret', static function (array $cur): array {
+            if (empty($cur['key']) || strlen((string) $cur['key']) < 32) {
+                $cur['key'] = bin2hex(random_bytes(32));
+            }
+            return $cur;
+        });
+        $cached = (string) $stored['key'];
+        return $cached;
+    }
+
+    lh_ensure_dir(LH_STORAGE_DIR, 0750);
+    $path = LH_STORAGE_DIR . '/.secret.key';
+    $handle = @fopen($path, 'c+');
+    if (!$handle || !@flock($handle, LOCK_EX)) {
+        if ($handle) {
+            fclose($handle);
+        }
+        throw new RuntimeException('无法初始化应用安全密钥。');
+    }
+    try {
+        $secret = trim((string) stream_get_contents($handle));
+        if (strlen($secret) < 32) {
+            $secret = bin2hex(random_bytes(32));
+            rewind($handle);
+            ftruncate($handle, 0);
+            fwrite($handle, $secret);
+            fflush($handle);
+            @chmod($path, 0600);
+        }
+        $cached = $secret;
+        return $cached;
+    } finally {
+        @flock($handle, LOCK_UN);
+        @fclose($handle);
+    }
+}
+
+/**
+ * 内容历史版本目录（始终位于 storage/history/，绝对隔离于 Web 根目录）
+ */
+function lh_history_dir(): string
+{
+    $dir = LH_STORAGE_DIR . '/history';
+    lh_ensure_dir($dir, 0750);
+    return $dir;
+}
+
+function lh_snapshot(string $kind, array $data, string $label = '内容修改前'): string
+{
+    if (in_array($kind, ['limits', 'admin', 'stats', 'operation_logs'], true)) {
+        throw new InvalidArgumentException('不支持为该类型创建内容快照。');
+    }
+    lh_storage_path($kind);
+    if (lh_storage_driver() !== 'file') {
+        $tables = lh_db_tables();
+        return lh_db_insert_snapshot(lh_db_pdo(), lh_storage_driver(), $tables['history'], $kind, $data, $label);
+    }
+    $id = gmdate('YmdHis') . '_' . $kind . '_' . bin2hex(random_bytes(6));
+    $path = lh_history_dir() . '/' . $id . '.json';
+    lh_atomic_write($path, [
+        'id'           => $id,
+        'kind'         => $kind,
+        'created_at'   => gmdate('c'),
+        'created_unix' => microtime(true),
+        'label'        => lh_limit_str($label, 100),
+        'checksum'     => hash('sha256', lh_encode_json($data)),
+        'data'         => $data,
+    ], 0600);
+    return $id;
+}
+
+function lh_versions(): array
+{
+    if (lh_storage_driver() !== 'file') {
+        return lh_db_list_versions();
+    }
+    $output = [];
+    foreach (glob(lh_history_dir() . '/*.json') ?: [] as $path) {
+        $id = basename($path, '.json');
+        if (!preg_match('/^\d{14}_(posts|photos|content|wall|music|carousel|favorability)_[a-f0-9]{12}$/', $id)) {
+            continue;
+        }
+        try {
+            $v = lh_read_json_file($path);
+            if (!isset($v['kind'], $v['created_at'], $v['checksum'])) {
+                continue;
+            }
+            $output[] = [
+                'id'           => $id,
+                'kind'         => (string) $v['kind'],
+                'created_at'   => (string) $v['created_at'],
+                'label'        => (string) ($v['label'] ?? '历史快照'),
+                'checksum'     => (string) $v['checksum'],
+                'bytes'        => (int) @filesize($path),
+                'created_unix' => (float) ($v['created_unix'] ?? strtotime((string) $v['created_at'])),
+            ];
+        } catch (Throwable $e) {
+            // 忽略损坏的单个历史文件
+        }
+    }
+    usort($output, static function (array $a, array $b): int {
+        return ($b['created_unix'] <=> $a['created_unix']) ?: strcmp($b['id'], $a['id']);
+    });
+    return $output;
+}
+
+function lh_version(string $id): array
+{
+    if (lh_storage_driver() !== 'file') {
+        return lh_db_get_version($id);
+    }
+    if (!preg_match('/^\d{14}_(posts|photos|content|wall|music|carousel|favorability)_[a-f0-9]{12}$/', $id)) {
+        throw new InvalidArgumentException('版本编号格式无效。');
+    }
+    $path = lh_history_dir() . '/' . $id . '.json';
+    if (!is_file($path)) {
+        throw new InvalidArgumentException('找不到指定的历史版本。');
+    }
+    $value = lh_read_json_file($path);
+    if (
+        ($value['id'] ?? '') !== $id ||
+        !is_array($value['data'] ?? null) ||
+        !hash_equals((string) ($value['checksum'] ?? ''), hash('sha256', lh_encode_json($value['data'])))
+    ) {
+        throw new RuntimeException('版本完整性校验失败，无法恢复。');
+    }
+    lh_storage_path((string) ($value['kind'] ?? ''));
+    return $value;
+}
+
+function lh_is_installed(): bool
+{
+    if (is_file(lh_install_lock_path())) {
+        try {
+            $admin = lh_read('admin');
+            if (!empty($admin['username']) && !empty($admin['password_hash'])) {
+                return true;
+            }
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+    if (lh_storage_driver() === 'file') {
+        $path = lh_storage_path('admin');
+        if (!is_file($path)) {
+            return false;
+        }
+        try {
+            $admin = lh_read_json_file($path);
+            return !empty($admin['username']) && !empty($admin['password_hash']);
+        } catch (Throwable $e) {
+            return false;
+        }
+    }
+    return false;
+}
+
+function lh_seed_demo_data(bool $importDemo): void
+{
+    lh_protect_storage_dir();
+    lh_ensure_dir(LH_UPLOADS_DIR, 0755);
+
+    $emptyMap = [
+        'posts'          => [],
+        'photos'         => [],
+        'wall'           => [],
+        'guest_messages' => [],
+        'messages'       => [],
+        'favorability'   => [],
+        'music'          => [],
+        'carousel'       => ['enabled' => false, 'source' => 'all', 'album_ids' => [], 'node_keys' => [], 'photo_keys' => [], 'interval' => 6, 'order' => 'wall'],
+        'stats'          => [],
+        'operation_logs' => [],
+        'limits'         => [],
+        'vrc_status'     => ['configured' => false, 'available' => false, 'updated_at' => '', 'ttl_seconds' => 20, 'profile' => null, 'message' => ''],
+    ];
+
+    foreach ($emptyMap as $kind => $fallback) {
+        $existing = lh_read($kind);
+        if (!empty($existing)) {
+            continue;
+        }
+        $exampleFile = LH_EXAMPLE_STORAGE_DIR . '/' . lh_storage_files()[$kind];
+        $payload = ($importDemo && is_file($exampleFile)) ? lh_read_json_file($exampleFile, $fallback) : $fallback;
+        lh_update($kind, static fn(): array => $payload);
+    }
+
+    $existingContent = lh_read('content');
+    if (empty($existingContent)) {
+        $exampleContent = LH_EXAMPLE_STORAGE_DIR . '/content.json';
+        $payload = ($importDemo && is_file($exampleContent))
+            ? array_replace_recursive(lh_default_content(), lh_read_json_file($exampleContent, lh_default_content()))
+            : lh_default_content();
+        lh_update('content', static fn(): array => $payload);
+    }
+}

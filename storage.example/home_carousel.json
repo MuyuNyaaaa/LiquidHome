@@ -1,0 +1,9 @@
+{
+  "enabled": true,
+  "source": "all",
+  "album_ids": [],
+  "node_keys": [],
+  "photo_keys": [],
+  "interval": 6,
+  "order": "wall"
+}

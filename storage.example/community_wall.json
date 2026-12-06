@@ -1,0 +1,13 @@
+[
+  {
+    "id": "wall_demo_01",
+    "name": "示例访客",
+    "message": "很喜欢这个通透的 Liquid Glass 界面！",
+    "time": "2026-12-01T12:00:00+00:00",
+    "visibility": "public",
+    "status": "approved",
+    "reply": "感谢来访，欢迎在后台体验审核与回复功能。",
+    "pinned": true,
+    "votes": []
+  }
+]

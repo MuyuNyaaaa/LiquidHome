@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "LiquidHome 个人主页",
+  "short_name": "LiquidHome",
+  "description": "帖子、照片与日常记录的 Liquid Glass 个人主页",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "lang": "zh-CN",
+  "background_color": "#39263f",
+  "theme_color": "#795b76",
+  "icons": [
+    {"src": "assets/app-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}
+  ],
+  "shortcuts": [
+    {"name": "帖子与动态", "url": "./posts.html"},
+    {"name": "照片墙", "url": "./photowall.html"},
+    {"name": "留言墙", "url": "./community.html"}
+  ]
+}

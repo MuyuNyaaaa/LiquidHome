@@ -1,0 +1,102 @@
+(function () {
+    'use strict';
+    if (window.__communityReady) return;
+    window.__communityReady = true;
+    function init() {
+        var form = document.getElementById('wallForm');
+        if (!form || form.dataset.ready === '1') return;
+        form.dataset.ready = '1';
+        var feed = document.getElementById('wallFeed');
+        var status = document.getElementById('wallStatus');
+        var token = '';
+        var items = [];
+        var loading = false;
+        var draft = window.SiteLibrary.read('siteWallDraft', {});
+        if (draft && typeof draft === 'object') {
+            form.elements.name.value = String(draft.name || '').slice(0, 50);
+            form.elements.message.value = String(draft.message || '').slice(0, 1000);
+            form.elements.public.checked = draft.public === true;
+        }
+        function saveDraft() {
+            window.SiteLibrary.write('siteWallDraft', { name: form.elements.name.value, message: form.elements.message.value, public: form.elements.public.checked });
+        }
+        form.addEventListener('input', saveDraft);
+        function request(action, body) {
+            return window.SiteUX.fetchJson('admin/community.php?action=' + action, body ? {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Wall-Token': token }, body: JSON.stringify(body)
+            } : undefined);
+        }
+        function card(item) {
+            var element = document.createElement('article'); element.className = 'wall-card feature-surface'; element.dataset.wallId = item.id;
+            var head = document.createElement('header'); head.className = 'wall-card-head';
+            var name = document.createElement('strong'); name.textContent = item.name;
+            if (item.pinned) { var pin = document.createElement('span'); pin.className = 'wall-pin'; pin.textContent = '置顶'; name.appendChild(pin); }
+            var date = document.createElement('time'); date.dateTime = item.time;
+            var parsed = new Date(item.time); date.textContent = isNaN(parsed) ? '' : parsed.toLocaleDateString('zh-CN');
+            head.append(name, date);
+            var message = document.createElement('p'); message.className = 'wall-message'; message.textContent = item.message;
+            element.append(head, message);
+            if (item.reply) {
+                var reply = document.createElement('div'); reply.className = 'wall-reply';
+                var replyTitle = document.createElement('strong'); replyTitle.textContent = '站长回复';
+                var replyBody = document.createElement('p'); replyBody.textContent = item.reply; reply.append(replyTitle, replyBody); element.appendChild(reply);
+            }
+            var reactions = document.createElement('div'); reactions.className = 'wall-reactions';
+            [['heart', '♡', '喜欢'], ['hug', '☻', '抱抱'], ['sparkles', '✦', '赞']].forEach(function (entry) {
+                var button = document.createElement('button'); button.type = 'button'; button.dataset.emoji = entry[0];
+                button.setAttribute('aria-label', entry[2] + '（' + Number(item.reactions[entry[0]] || 0) + '）'); button.setAttribute('aria-pressed', String((item.my_reactions || []).includes(entry[0])));
+                button.textContent = entry[1] + ' ' + (item.reactions[entry[0]] || 0); reactions.appendChild(button);
+            });
+            element.appendChild(reactions); return element;
+        }
+        function render() {
+            feed.textContent = '';
+            if (!items.length) { feed.innerHTML = '<p class="feature-empty feature-surface">墙上还没有公开留言。写下第一句话吧。</p>'; return; }
+            items.forEach(function (item) { feed.appendChild(card(item)); });
+        }
+        function load() {
+            if (loading) return;
+            loading = true;
+            feed.setAttribute('aria-busy', 'true');
+            request('list').then(function (result) { token = result.token || ''; items = result.data || []; render(); })
+                .catch(function (error) {
+                    feed.textContent = '';
+                    var message = document.createElement('p'); message.className = 'feature-empty'; message.textContent = error.message;
+                    var retry = document.createElement('button'); retry.type = 'button'; retry.className = 'feature-button'; retry.textContent = '重新加载'; retry.addEventListener('click', load);
+                    feed.append(message, retry);
+                }).finally(function () { loading = false; feed.removeAttribute('aria-busy'); });
+        }
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            if (!token) { status.textContent = '正在连接留言墙，请稍后再试。'; load(); return; }
+            var submit = form.querySelector('[type="submit"]'); submit.disabled = true;
+            status.textContent = '正在发送…';
+            request('submit', { name: form.elements.name.value.trim(), message: form.elements.message.value.trim(),
+                public: form.elements.public.checked, website: form.elements.website.value })
+                .then(function (result) {
+                    form.elements.message.value = ''; saveDraft(); status.textContent = result.message;
+                }).catch(function (error) { status.textContent = error.message; })
+                .finally(function () { submit.disabled = false; });
+        });
+        feed.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-emoji]');
+            if (!button) return;
+            var element = button.closest('[data-wall-id]');
+            var index = items.findIndex(function (item) { return item.id === element.dataset.wallId; });
+            if (index < 0) return;
+            element.querySelectorAll('button').forEach(function (control) { control.disabled = true; });
+            request('react', { id: element.dataset.wallId, emoji: button.dataset.emoji }).then(function (result) {
+                items[index] = result.data;
+                var replacement = card(result.data); element.replaceWith(replacement);
+                var replacementButton = replacement.querySelector('[data-emoji="' + button.dataset.emoji + '"]');
+                if (replacementButton) replacementButton.focus({ preventScroll: true });
+            }).catch(function (error) {
+                status.textContent = error.message; element.querySelectorAll('button').forEach(function (control) { control.disabled = false; });
+            });
+        });
+        document.getElementById('wallRefresh').addEventListener('click', load);
+        load();
+    }
+    document.addEventListener('globalpagechange', init);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
