@@ -350,6 +350,14 @@ function lh_db_insert_snapshot(PDO $pdo, string $driver, string $historyTable, s
         : "INSERT INTO \"{$historyTable}\" (id, kind, created_at, created_unix, label, checksum, payload, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
     $stmt = $pdo->prepare($sql);
     $stmt->execute([$id, $kind, $createdAt, $createdUnix, $cleanLabel, $checksum, $encodedData, $bytes]);
+
+    // 每个分类最多保留最近 40 条快照记录
+    $pruneSql = $driver === 'mysql'
+        ? "DELETE FROM `{$historyTable}` WHERE kind = ? AND id NOT IN (SELECT id FROM (SELECT id FROM `{$historyTable}` WHERE kind = ? ORDER BY created_unix DESC, id DESC LIMIT 40) AS keep_rows)"
+        : "DELETE FROM \"{$historyTable}\" WHERE kind = ? AND id NOT IN (SELECT id FROM \"{$historyTable}\" WHERE kind = ? ORDER BY created_unix DESC, id DESC LIMIT 40)";
+    $pruneStmt = $pdo->prepare($pruneSql);
+    $pruneStmt->execute([$kind, $kind]);
+
     return $id;
 }
 

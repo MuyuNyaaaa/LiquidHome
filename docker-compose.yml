@@ -4,13 +4,15 @@ services:
     container_name: liquidhome
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${APP_PORT:-8080}:80"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:80"
     env_file:
       - path: .env
         required: false
     environment:
       APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Shanghai}
       ALLOW_PRIVATE_NETEASE_ENDPOINT: ${ALLOW_PRIVATE_NETEASE_ENDPOINT:-false}
+      ALLOW_PRIVATE_SMTP_HOST: ${ALLOW_PRIVATE_SMTP_HOST:-false}
+      INSTALL_TOKEN: ${INSTALL_TOKEN:-}
     volumes:
       - ./storage:/var/www/html/storage
       - ./uploads:/var/www/html/public/uploads

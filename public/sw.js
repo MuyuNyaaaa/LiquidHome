@@ -1,5 +1,5 @@
 'use strict';
-var CACHE = 'liquidhome-public-v1.1.0';
+var CACHE = 'liquidhome-public-v1.2.0';
 var PREFIX = 'liquidhome-public-';
 var BASE = self.registration.scope;
 var SHELL = [
@@ -15,20 +15,15 @@ var SHELL = [
     'js/global-shell.js?v=20261108-2', 'js/global-nav.js?v=20261107-2',
     'js/music-player.js?v=20261108-2', 'js/music-tools.js?v=20261012-4', 'js/pages.js?v=20261008',
     'js/page-content.js?v=20261116-2', 'js/top-nav.js?v=20261006', 
-    'js/favorability.js?v=20261006',
-    'admin/public-content.php?action=index', 'admin/public-content.php?action=posts', 'admin/public-content.php?action=music',
-    'admin/photo-wall.php', 'admin/public-content.php?action=carousel'
+    'js/favorability.js?v=20261006'
 ];
 function relative(url) { return url.pathname.slice(new URL(BASE).pathname.length); }
 function allowed(url) {
     if (url.origin !== self.location.origin || !url.href.startsWith(BASE)) return false;
     var path = relative(url);
     if (/^(?:index|posts|photowall|contact|favorability|community|offline)\.html$/.test(path)) return true;
-    if (path === '' || path === 'post.php') return true;
-    if (path === 'admin/public-content.php') return /^(index|posts|post|music|carousel)$/.test(url.searchParams.get('action') || 'index');
-    if (path === 'admin/photo-wall.php') return !url.search || url.search === '?action=list';
+    if (path === '') return true;
     if (/^(?:js|style|assets)\/[^?#]+\.(?:js|css|svg|png|jpg|webp|woff2)$/.test(path)) return true;
-    if (/^uploads\/(?:avatars|backgrounds|music|photo_wall|post_covers|site)\/[^?#]+\.(?:jpg|jpeg|png|gif|webp|mp3|flac|ogg|wav|m4a|aac)$/i.test(path)) return true;
     return path === 'manifest.webmanifest' || /\.woff2$/.test(path) && !path.includes('/');
 }
 async function remember(request, response) {

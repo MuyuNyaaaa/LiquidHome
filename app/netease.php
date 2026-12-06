@@ -54,11 +54,15 @@ function lh_nc_api(array $state, string $route, array $params = [], bool $accoun
     if (!in_array($route, $allowedRoutes, true)) {
         throw new InvalidArgumentException('不支持的音乐接口路由。');
     }
-    $endpoint = lh_nc_endpoint($state['endpoint'] ?? '');
+    $rawEndpoint = $state['endpoint'] ?? '';
+    if (!is_string($rawEndpoint) || strlen($rawEndpoint) > 400) {
+        throw new InvalidArgumentException('请输入音乐接口服务地址。');
+    }
+    $resolved = lh_resolve_safe_remote_endpoint($rawEndpoint);
     if (!ini_get('allow_url_fopen')) {
         throw new RuntimeException('PHP 未开启 allow_url_fopen，无法请求外部音乐接口。');
     }
-    if (strpos($endpoint, 'https://') === 0 && !extension_loaded('openssl')) {
+    if ($resolved['scheme'] === 'https' && !extension_loaded('openssl')) {
         throw new RuntimeException('PHP 未启用 OpenSSL 扩展，无法连接 HTTPS 接口。');
     }
 
@@ -67,6 +71,7 @@ function lh_nc_api(array $state, string $route, array $params = [], bool $accoun
     $params['noCookie'] = 'true';
     $body = http_build_query($params);
 
+    // 直接向已验证的首个安全 IP 建立连接，同时绑定 HTTP Host 头与 TLS SNI/peer_name，阻断 DNS Rebinding
     $context = stream_context_create([
         'http' => [
             'method'          => 'POST',
@@ -74,14 +79,19 @@ function lh_nc_api(array $state, string $route, array $params = [], bool $accoun
             'ignore_errors'   => true,
             'follow_location' => 0,
             'max_redirects'   => 0,
-            'header'          => "Content-Type: application/x-www-form-urlencoded\r\nConnection: close\r\n",
+            'header'          => "Host: {$resolved['host_header']}\r\nContent-Type: application/x-www-form-urlencoded\r\nConnection: close\r\n",
             'content'         => $body,
         ],
-        'ssl'  => ['verify_peer' => true, 'verify_peer_name' => true],
+        'ssl'  => [
+            'verify_peer'      => true,
+            'verify_peer_name' => true,
+            'peer_name'        => $resolved['host'],
+            'SNI_enabled'      => true,
+        ],
     ]);
 
     $query = http_build_query(['timestamp' => $params['timestamp'], 'nc_nonce' => bin2hex(random_bytes(6))]);
-    $stream = @fopen($endpoint . '/' . $route . '?' . $query, 'rb', false, $context);
+    $stream = @fopen($resolved['connect_url'] . '/' . $route . '?' . $query, 'rb', false, $context);
     if (!$stream) {
         throw new RuntimeException('无法连接音乐接口服务，请核对服务地址与网络连通性。');
     }

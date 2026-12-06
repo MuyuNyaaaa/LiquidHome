@@ -1,5 +1,9 @@
 # LiquidHome
 
+[![CI](https://github.com/XiGuaOhh/LiquidHome/actions/workflows/ci.yml/badge.svg)](https://github.com/XiGuaOhh/LiquidHome/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-8b5cf6)](https://xiguaohh.github.io/LiquidHome/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 基于 **Liquid Glass（液态玻璃）** 设计语言的开源个人主页系统。前后台视觉 100% 同源，具备 Web 根与私有数据完全隔离的安全架构，支持 **MySQL / MariaDB 网页填账密一键建表安装**、**SQLite 3 单文件数据库** 与 **免数据库 JSON 文件** 三种存储模式，并支持 Docker Compose、1Panel / 宝塔及传统 PHP 虚拟主机部署。
 
 ---
@@ -56,18 +60,22 @@ liquid-home/
 
 ## 运行环境要求
 
-- **PHP**：8.1 – 8.4
-- **扩展**：`json`、`mbstring`、`openssl`、`fileinfo`、`pdo_mysql`（用 MySQL 时）或 `pdo_sqlite`（用 SQLite 时）；推荐 `gd`（WebP 缩略图）与 `exif`（照片方向校正）
+- **PHP**：推荐 **8.2 – 8.4**（最低兼容 8.1，生产环境建议使用仍在官方安全维护周期内的 PHP 8.2+）
+- **扩展**：`json`、`mbstring`、`openssl`、`fileinfo`、`gd`（图片重绘剥离 EXIF 与 WebP 缩略图）、`pdo_mysql`（用 MySQL 时）或 `pdo_sqlite`（用 SQLite 时）；推荐开启 `exif`（手机照片方向自动校正）
+- **重要部署前提**：Web 服务器的网站运行目录（DocumentRoot / `root`）**必须指向项目下的 `public/` 子目录**，切勿直接将项目根目录暴露为 Web 根目录。
 
 ---
 
 ## 全部安装部署方式
+
+> **首次安装安全口令说明**：为防止公网或内网穿透环境下被他人抢先初始化，`/admin/install.php` **默认强制校验一次性安装口令**。你可在 `.env` 中预先配置 `INSTALL_TOKEN`，或首次打开安装页后查看服务器 `storage/.install_token` 文件获取口令（安装成功后该口令文件会自动销毁）。
 
 ### 方式一：经典上传 + 网页填数据库账密一键安装（适合虚拟主机 / LNMP / 传统服务器）
 
 1. 将整个 `liquid-home/` 上传到站点目录，并将网站 **运行目录（DocumentRoot）** 指向 **`liquid-home/public`**。
 2. 在数据库面板（如 phpMyAdmin / 1Panel 数据库）新建一个空数据库与独立数据库用户。
 3. 浏览器打开 `https://你的域名/admin/install.php`：
+   - 输入 `storage/.install_token` 中的一次性安装口令；
    - 存储方式选择 **MySQL / MariaDB**；
    - 填写数据库主机、端口、库名、用户名、密码、表前缀（默认 `lh_`），点击 **「测试数据库连接」** 确认无误；
    - 设置站点名称与管理员账号密码，勾选是否导入示例数据，点击 **「一键初始化并进入后台」** 即可自动建表并锁死安装向导。
@@ -76,25 +84,25 @@ liquid-home/
 
 1. 上传源码至站点目录（例如 `/opt/1panel/www/sites/your-site/liquid-home`）。
 2. 在面板「网站设置 → 运行目录」选择 **`liquid-home/public`**。
-3. 将 [deploy/nginx-openresty.conf](deploy/nginx-openresty.conf) 的安全规则（含 `location ^~ /uploads/` 禁 PHP 规则）复制到网站配置并重载 OpenResty。
+3. 将 [deploy/nginx-openresty.conf](deploy/nginx-openresty.conf) 的安全规则（含 `location ^~ /uploads/` 禁 PHP 与 CSP 沙盒规则）复制到网站配置并重载 OpenResty。
 4. 在面板终端运行权限初始化脚本（1Panel 默认运行用户常见为 `www-data` 或 `1000`）：
    ```bash
    sh deploy/init-permissions.sh www-data
    ```
-5. 访问 `https://你的域名/admin/install.php`，选择 MySQL（填面板创建的数据库账密）或 SQLite 3 一键完成安装。
+5. 访问 `https://你的域名/admin/install.php`，输入 `storage/.install_token` 中的一次性口令，选择 MySQL（填面板创建的数据库账密）或 SQLite 3 一键完成安装。
 
 ### 方式三：Docker Compose 一键部署（最省心）
 
-1. 复制 `.env.example` 为 `.env` 并按需修改端口：
+1. 复制 `.env.example` 为 `.env`，建议在 `.env` 中填入随机 `INSTALL_TOKEN`：
    ```bash
    cp .env.example .env
    ```
-2. （可选）如需同时拉起 MariaDB 容器，取消 `docker-compose.yml` 中 `mariadb` 段落注释。
+2. （可选）如需同时拉起 MariaDB 容器，取消 `docker-compose.yml` 中 `mariadb` 与底部 `volumes` 注释，并在 `.env` 中设置 `DB_ROOT_PASS` 与 `DB_PASS`。
 3. 一键构建并启动：
    ```bash
    docker compose up -d --build
    ```
-4. 打开 `http://服务器IP:8080/admin/install.php` 完成安装（单容器可直接选 **SQLite 3**，全栈编排可选 **MySQL / MariaDB**，主机填 `mariadb`）。
+4. 默认仅绑定宿主机回环 `127.0.0.1:8080`（推荐通过宿主机 Nginx / Caddy / 1Panel 配置 HTTPS 反向代理至 `http://127.0.0.1:8080` 后访问 `https://你的域名/admin/install.php`；若在内网环境需直接通过端口访问，可在 `.env` 中将 `APP_BIND` 改为 `0.0.0.0`）。单容器可直接选 **SQLite 3**，全栈编排可选 **MySQL / MariaDB**（主机填 `mariadb`）。
 
 ### 方式四：极简零数据库部署（本地体验或轻量主机）
 

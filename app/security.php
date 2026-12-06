@@ -182,6 +182,10 @@ function lh_rate_check(string $action, int $limit, int $windowSeconds, ?string $
                 unset($limits[$id]);
             }
         }
+        if (count($limits) >= 5000 && !isset($limits[$key])) {
+            uasort($limits, static fn($a, $b): int => ((int) ($a['until'] ?? 0)) <=> ((int) ($b['until'] ?? 0)));
+            $limits = array_slice($limits, -4500, null, true);
+        }
         $entry = $limits[$key] ?? ['until' => $now + $windowSeconds, 'count' => 0];
         $count = (int) ($entry['count'] ?? 0);
         $allowed = $count < $limit;
@@ -206,9 +210,9 @@ function lh_rate_limit(string $action, int $limit, int $windowSeconds, ?string $
 }
 
 /**
- * 校验并清洗 URL：只允许 http/https，或允许的站内静态资源路径（拦截路径穿越与 javascript/data:）
+ * 校验并清洗 URL：允许 http/https，或允许的站内静态资源/受控相对页面路径（拦截路径穿越与 javascript/data:）
  */
-function lh_safe_url(string $value, bool $allowLocalMedia = false): string
+function lh_safe_url(string $value, bool $allowLocalMedia = false, bool $allowRelativePage = false): string
 {
     $raw = trim(str_replace(["\0", "\r", "\n"], '', $value));
     if ($raw === '' || strlen($raw) > 2048) {
@@ -220,6 +224,14 @@ function lh_safe_url(string $value, bool $allowLocalMedia = false): string
             if (stripos($raw, 'uploads/') === 0 && preg_match('~\.svg$~i', $raw)) {
                 return '';
             }
+            return $raw;
+        }
+    }
+    if ($allowRelativePage && strpos($raw, '..') === false) {
+        if (
+            preg_match('~^(?:index|posts|photowall|favorability|community|contact)\.html(?:[?#][a-zA-Z0-9_=&%-]*)?$~', $raw) ||
+            preg_match('~^post\.php\?id=[a-zA-Z0-9_-]+(?:&[a-zA-Z0-9_=&%-]*)?$~', $raw)
+        ) {
             return $raw;
         }
     }
@@ -469,12 +481,9 @@ function lh_assert_safe_host(string $bareHost, bool $allowPrivate = true): array
 }
 
 /**
- * 远程服务端点 SSRF 防护（fail-closed）
- * - 默认禁止私网/回环，仅当 ALLOW_PRIVATE_NETEASE_ENDPOINT=true 时允许
- * - 永远封死云元数据、IPv4-mapped IPv6 绕过与非标准数字 IP
- * - 公网目标强制使用 HTTPS，防止 Cookie 明文传输
+ * 解析并锁定安全的远程服务端点（消除 DNS Rebinding 二次解析窗口）
  */
-function lh_assert_safe_remote_endpoint(string $url, bool $requireHttpsOnPublic = true): string
+function lh_resolve_safe_remote_endpoint(string $url, bool $requireHttpsOnPublic = true): array
 {
     $url = rtrim(trim($url), '/');
     $parts = @parse_url($url);
@@ -492,8 +501,14 @@ function lh_assert_safe_remote_endpoint(string $url, bool $requireHttpsOnPublic 
     }
 
     $host = strtolower((string) $parts['host']);
-    if (!preg_match('~^[a-z0-9.\-:\[\]]+$~D', $host) || !preg_match('~^(/[a-zA-Z0-9_\-]+)*$~D', (string) ($parts['path'] ?? ''))) {
+    $path = (string) ($parts['path'] ?? '');
+    if (!preg_match('~^[a-z0-9.\-:\[\]]+$~D', $host) || !preg_match('~^(/[a-zA-Z0-9_\-]+)*$~D', $path)) {
         throw new InvalidArgumentException('服务地址格式不正确。');
+    }
+
+    $port = isset($parts['port']) ? (int) $parts['port'] : ($scheme === 'https' ? 443 : 80);
+    if ($port < 1 || $port > 65535) {
+        throw new InvalidArgumentException('服务端口超出有效范围。');
     }
 
     $allowPrivate = strtolower((string) (getenv('ALLOW_PRIVATE_NETEASE_ENDPOINT') ?: 'false')) === 'true';
@@ -508,5 +523,29 @@ function lh_assert_safe_remote_endpoint(string $url, bool $requireHttpsOnPublic 
         }
     }
 
-    return $url;
+    $cleanHost = trim($host, '[]');
+    $ip = $ips[0];
+    $ipHost = strpos($ip, ':') !== false ? '[' . $ip . ']' : $ip;
+    $defaultPort = ($scheme === 'https' ? 443 : 80);
+    $hostBracketed = strpos($cleanHost, ':') !== false ? '[' . $cleanHost . ']' : $cleanHost;
+    $hostHeader = $hostBracketed . ($port !== $defaultPort ? ':' . $port : '');
+
+    return [
+        'url'         => $url,
+        'scheme'      => $scheme,
+        'host'        => $cleanHost,
+        'port'        => $port,
+        'path'        => $path,
+        'ip'          => $ip,
+        'connect_url' => $scheme . '://' . $ipHost . ':' . $port . $path,
+        'host_header' => $hostHeader,
+    ];
+}
+
+/**
+ * 远程服务端点 SSRF 防护（fail-closed）
+ */
+function lh_assert_safe_remote_endpoint(string $url, bool $requireHttpsOnPublic = true): string
+{
+    return lh_resolve_safe_remote_endpoint($url, $requireHttpsOnPublic)['url'];
 }

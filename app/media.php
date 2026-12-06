@@ -93,78 +93,220 @@ function lh_delete_local_upload(string $relPath, string $subDir): void
 }
 
 /**
- * 通过 GD 重绘去除图片中的 EXIF/GPS/拍摄设备等敏感元数据，并自动修正旋转方向
+ * 二进制兜底剥离 JPEG/PNG/WebP 中的 EXIF、GPS、XMP、文本注释等敏感元数据块
  */
-function lh_reencode_strip_exif(string $path, string $mime): void
+function lh_binary_strip_metadata(string $path, string $mime): bool
 {
-    if ($mime === 'image/gif' || !function_exists('imagecreatetruecolor')) {
+    $raw = @file_get_contents($path);
+    if ($raw === false || $raw === '') {
+        return false;
+    }
+    $clean = null;
+
+    if ($mime === 'image/jpeg') {
+        $len = strlen($raw);
+        if ($len < 4 || substr($raw, 0, 2) !== "\xFF\xD8") {
+            return false;
+        }
+        $out = "\xFF\xD8";
+        $pos = 2;
+        while ($pos < $len) {
+            if ($raw[$pos] !== "\xFF") {
+                return false;
+            }
+            while ($pos < $len && $raw[$pos] === "\xFF") {
+                $pos++;
+            }
+            if ($pos >= $len) {
+                break;
+            }
+            $marker = ord($raw[$pos]);
+            $pos++;
+            if ($marker === 0xD9) {
+                $out .= "\xFF\xD9";
+                break;
+            }
+            if ($marker === 0xDA) {
+                $out .= "\xFF\xDA" . substr($raw, $pos);
+                $clean = $out;
+                break;
+            }
+            if (($marker >= 0xD0 && $marker <= 0xD8) || $marker === 0x01) {
+                $out .= "\xFF" . chr($marker);
+                continue;
+            }
+            if ($pos + 2 > $len) {
+                return false;
+            }
+            $segLen = unpack('n', substr($raw, $pos, 2))[1];
+            if ($segLen < 2 || $pos + $segLen > $len) {
+                return false;
+            }
+            // 剥离 APP1..APP15 (0xE1..0xEF，含 EXIF/GPS/XMP/IPTC) 与 COM (0xFE)
+            if (!(($marker >= 0xE1 && $marker <= 0xEF) || $marker === 0xFE)) {
+                $out .= "\xFF" . chr($marker) . substr($raw, $pos, $segLen);
+            }
+            $pos += $segLen;
+        }
+    } elseif ($mime === 'image/png') {
+        $sig = "\x89PNG\r\n\x1a\n";
+        $len = strlen($raw);
+        if ($len < 8 || substr($raw, 0, 8) !== $sig) {
+            return false;
+        }
+        $out = $sig;
+        $pos = 8;
+        $dropTypes = ['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME'];
+        while ($pos + 12 <= $len) {
+            $chunkLen = unpack('N', substr($raw, $pos, 4))[1];
+            $type = substr($raw, $pos + 4, 4);
+            $totalChunk = 12 + $chunkLen;
+            if ($chunkLen < 0 || $pos + $totalChunk > $len) {
+                return false;
+            }
+            if (!in_array($type, $dropTypes, true)) {
+                $out .= substr($raw, $pos, $totalChunk);
+            }
+            $pos += $totalChunk;
+            if ($type === 'IEND') {
+                $clean = $out;
+                break;
+            }
+        }
+    } elseif ($mime === 'image/webp') {
+        $len = strlen($raw);
+        if ($len < 12 || substr($raw, 0, 4) !== 'RIFF' || substr($raw, 8, 4) !== 'WEBP') {
+            return false;
+        }
+        $body = '';
+        $pos = 12;
+        while ($pos + 8 <= $len) {
+            $fourcc = substr($raw, $pos, 4);
+            $cLen = unpack('V', substr($raw, $pos + 4, 4))[1];
+            $padded = $cLen + ($cLen % 2);
+            if ($pos + 8 + $padded > $len) {
+                break;
+            }
+            if ($fourcc === 'EXIF' || $fourcc === 'XMP ') {
+                $pos += 8 + $padded;
+                continue;
+            }
+            $chunkData = substr($raw, $pos + 8, $padded);
+            if ($fourcc === 'VP8X' && $cLen >= 10) {
+                $flags = ord($chunkData[0]) & ~(0x08 | 0x04);
+                $chunkData[0] = chr($flags);
+            }
+            $body .= $fourcc . pack('V', $cLen) . $chunkData;
+            $pos += 8 + $padded;
+        }
+        if ($body !== '') {
+            $clean = 'RIFF' . pack('V', 4 + strlen($body)) . 'WEBP' . $body;
+        }
+    } elseif ($mime === 'image/gif') {
+        return true;
+    }
+
+    if ($clean === null || $clean === '') {
+        return false;
+    }
+    $tmp = $path . '.bin.tmp';
+    if (@file_put_contents($tmp, $clean, LOCK_EX) !== false && filesize($tmp) > 0) {
+        if (@rename($tmp, $path)) {
+            @chmod($path, 0644);
+            return true;
+        }
+    }
+    if (is_file($tmp)) {
+        @unlink($tmp);
+    }
+    return false;
+}
+
+/**
+ * 去除图片中的 EXIF/GPS/拍摄设备等敏感元数据（优先 GD 等比缩图重绘，超大像素或无 GD 时启用二进制剥离兜底；失败则阻断发布）
+ */
+function lh_reencode_strip_exif(string $path, string $mime, int $maxEdge = 4096): void
+{
+    if ($mime === 'image/gif') {
         return;
     }
+    $reencoded = false;
     $info = @getimagesize($path);
-    if (!$info || ($info[0] * $info[1]) > 25000000) {
-        return;
-    }
     $readers = [
         'image/jpeg' => 'imagecreatefromjpeg',
         'image/png'  => 'imagecreatefrompng',
         'image/webp' => 'imagecreatefromwebp',
     ];
     $reader = $readers[$mime] ?? '';
-    if ($reader === '' || !function_exists($reader)) {
-        return;
-    }
-    $src = @$reader($path);
-    if (!$src) {
-        return;
-    }
-    try {
-        if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
-            $exif = @exif_read_data($path);
-            $orientation = (int) ($exif['Orientation'] ?? 1);
-            if (in_array($orientation, [2, 4, 5, 7], true)) {
-                imageflip($src, IMG_FLIP_HORIZONTAL);
-            }
-            $rotation = [3 => 180, 4 => 180, 5 => -90, 6 => -90, 7 => 90, 8 => 90][$orientation] ?? 0;
-            if ($rotation !== 0) {
-                $rotated = imagerotate($src, $rotation, 0);
-                if ($rotated) {
-                    imagedestroy($src);
-                    $src = $rotated;
+
+    if ($info && ($info[0] * $info[1]) <= 80000000 && function_exists('imagecreatetruecolor') && $reader !== '' && function_exists($reader)) {
+        $src = @$reader($path);
+        if ($src) {
+            try {
+                if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
+                    $exif = @exif_read_data($path);
+                    $orientation = (int) ($exif['Orientation'] ?? 1);
+                    if (in_array($orientation, [2, 4, 5, 7], true)) {
+                        imageflip($src, IMG_FLIP_HORIZONTAL);
+                    }
+                    $rotation = [3 => 180, 4 => 180, 5 => -90, 6 => -90, 7 => 90, 8 => 90][$orientation] ?? 0;
+                    if ($rotation !== 0) {
+                        $rotated = imagerotate($src, $rotation, 0);
+                        if ($rotated) {
+                            imagedestroy($src);
+                            $src = $rotated;
+                        }
+                    }
                 }
+                $srcW = imagesx($src);
+                $srcH = imagesy($src);
+                $dstW = $srcW;
+                $dstH = $srcH;
+                if ($maxEdge > 0 && ($srcW > $maxEdge || $srcH > $maxEdge)) {
+                    $ratio = min($maxEdge / $srcW, $maxEdge / $srcH);
+                    $dstW = max(1, (int) round($srcW * $ratio));
+                    $dstH = max(1, (int) round($srcH * $ratio));
+                }
+                $dst = imagecreatetruecolor($dstW, $dstH);
+                if ($dst) {
+                    try {
+                        imagealphablending($dst, false);
+                        imagesavealpha($dst, true);
+                        $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
+                        imagefill($dst, 0, 0, $transparent);
+                        if ($dstW === $srcW && $dstH === $srcH) {
+                            imagecopy($dst, $src, 0, 0, 0, 0, $srcW, $srcH);
+                        } else {
+                            imagecopyresampled($dst, $src, 0, 0, 0, 0, $dstW, $dstH, $srcW, $srcH);
+                        }
+                        $tmp = $path . '.clean.tmp';
+                        $ok = false;
+                        if ($mime === 'image/jpeg') {
+                            $ok = @imagejpeg($dst, $tmp, 90);
+                        } elseif ($mime === 'image/png') {
+                            $ok = @imagepng($dst, $tmp, 6);
+                        } elseif ($mime === 'image/webp' && function_exists('imagewebp')) {
+                            $ok = @imagewebp($dst, $tmp, 88);
+                        }
+                        if ($ok && is_file($tmp) && filesize($tmp) > 0 && @rename($tmp, $path)) {
+                            @chmod($path, 0644);
+                            $reencoded = true;
+                        } elseif (is_file($tmp)) {
+                            @unlink($tmp);
+                        }
+                    } finally {
+                        imagedestroy($dst);
+                    }
+                }
+            } finally {
+                imagedestroy($src);
             }
         }
-        $w = imagesx($src);
-        $h = imagesy($src);
-        $dst = imagecreatetruecolor($w, $h);
-        if (!$dst) {
-            return;
-        }
-        try {
-            imagealphablending($dst, false);
-            imagesavealpha($dst, true);
-            $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
-            imagefill($dst, 0, 0, $transparent);
-            imagecopy($dst, $src, 0, 0, 0, 0, $w, $h);
-            $tmp = $path . '.clean.tmp';
-            $ok = false;
-            if ($mime === 'image/jpeg') {
-                $ok = @imagejpeg($dst, $tmp, 90);
-            } elseif ($mime === 'image/png') {
-                $ok = @imagepng($dst, $tmp, 6);
-            } elseif ($mime === 'image/webp' && function_exists('imagewebp')) {
-                $ok = @imagewebp($dst, $tmp, 88);
-            }
-            if ($ok && is_file($tmp) && filesize($tmp) > 0) {
-                @rename($tmp, $path);
-                @chmod($path, 0644);
-            } elseif (is_file($tmp)) {
-                @unlink($tmp);
-            }
-        } finally {
-            imagedestroy($dst);
-        }
-    } finally {
-        imagedestroy($src);
+    }
+
+    if (!$reencoded && !lh_binary_strip_metadata($path, $mime)) {
+        @unlink($path);
+        throw new RuntimeException('无法安全剥离图片的隐私元数据（请启用 PHP GD 扩展或检查图片完整性），已拒绝保存。');
     }
 }
 
@@ -245,6 +387,7 @@ function lh_upload_photo_wall_batch(array $files, ?array $previews = null, ?arra
                 $tVal = lh_validate_image_upload($tSingle, 2097152, 1200);
                 $tDest = $baseDir . '/thumbs/' . $stem . '.' . $tVal['extension'];
                 if (@move_uploaded_file($tVal['tmp_name'], $tDest)) {
+                    lh_reencode_strip_exif($tDest, $tVal['mime'], 1200);
                     @chmod($tDest, 0644);
                     $thumbSaved = $tDest;
                 }
@@ -274,6 +417,7 @@ function lh_upload_photo_wall_batch(array $files, ?array $previews = null, ?arra
                     $pVal = lh_validate_image_upload($pSingle, 5242880, 2600);
                     $pDest = $baseDir . '/previews/' . $stem . '.' . $pVal['extension'];
                     if (@move_uploaded_file($pVal['tmp_name'], $pDest)) {
+                        lh_reencode_strip_exif($pDest, $pVal['mime'], 2600);
                         @chmod($pDest, 0644);
                         $prevSaved = $pDest;
                     }

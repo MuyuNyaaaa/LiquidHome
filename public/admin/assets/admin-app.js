@@ -238,6 +238,8 @@
         $('#cAnnounceLink').value = (c.announcement && c.announcement.link) || '';
         $('#cPostsEnabled').checked = c.posts_enabled !== false;
         $('#cLinkConfirm').checked = c.project_link_confirm !== false;
+        if ($('#cVrcPublic')) $('#cVrcPublic').checked = c.vrc_public !== false;
+        if ($('#cFavPublic')) $('#cFavPublic').checked = c.favorability_enabled !== false;
 
         $('#cAccentColor').value = /^#[0-9a-f]{6}$/i.test(c.accent_color || '') ? c.accent_color : '#d92b55';
         $('#bgMode').value = c.bg_mode === 'image' ? 'image' : 'default';
@@ -308,6 +310,8 @@
                         icp_url: $('#cIcpUrl').value.trim(),
                         posts_enabled: $('#cPostsEnabled').checked,
                         project_link_confirm: $('#cLinkConfirm').checked,
+                        vrc_public: $('#cVrcPublic') ? $('#cVrcPublic').checked : true,
+                        favorability_enabled: $('#cFavPublic') ? $('#cFavPublic').checked : true,
                         announcement: {
                             enabled: $('#cAnnounceEnabled').checked,
                             text: $('#cAnnounceText').value.trim(),
@@ -833,8 +837,8 @@
         const wrap = $('#messagesList');
         if (!state.messages.length) { wrap.innerHTML = '<div class="lh-empty">暂无联系页私信</div>'; return; }
         wrap.innerHTML = state.messages.map((m) => {
-            const msgImgUrl = m.image
-                ? (/^[a-zA-Z0-9._-]+$/.test(m.image) ? 'private-media.php?file=' + encodeURIComponent(m.image) : mediaPreviewUrl(m.image))
+            const msgImgUrl = (m.image && /^msg_[a-f0-9]+\.(?:jpe?g|png|gif|webp)$/i.test(m.image))
+                ? 'private-media.php?file=' + encodeURIComponent(m.image)
                 : '';
             return `
             <div class="lh-item" data-msg-id="${esc(m.id)}">

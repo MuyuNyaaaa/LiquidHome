@@ -93,7 +93,7 @@
         }
         return values[String(id)] || { ratio: 0 };
     }
-    function postUrl(id) { return new URL('post.php?id=' + encodeURIComponent(id), document.baseURI).href; }
+    function postUrl(id) { var entry = window.__lhDemoMockInstalled ? 'post.html' : 'post.php'; return new URL(entry + '?id=' + encodeURIComponent(id), document.baseURI).href; }
     function copy(value) {
         if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(value);
         var input = document.createElement('textarea');

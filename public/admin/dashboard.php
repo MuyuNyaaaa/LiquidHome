@@ -149,6 +149,8 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                         <label class="lh-switch"><input type="checkbox" id="cAnnounceEnabled"><span>开启顶部公告条</span></label>
                         <label class="lh-switch"><input type="checkbox" id="cPostsEnabled"><span>启用帖子栏目</span></label>
                         <label class="lh-switch"><input type="checkbox" id="cLinkConfirm"><span>外链跳转前二次确认</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="cVrcPublic"><span>公开展示 VRChat 状态</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="cFavPublic"><span>启用公开好感度查询</span></label>
                     </div>
                     <div class="lh-grid-2">
                         <div class="lh-field"><label>公告内容</label><input class="lh-input" id="cAnnounceText" maxlength="200"></div>

@@ -62,9 +62,14 @@
             if (!lightboxPhotos[index]) return;
             currentPhoto = index;
             var photo = lightboxPhotos[index];
-            lightboxImage.src = photo.preview_url || photo.url;
+            var safePrev = (window.SiteLibrary && window.SiteLibrary.safeUrl) ? window.SiteLibrary.safeUrl(photo.preview_url || photo.url, true) : '';
+            var safeOrig = (window.SiteLibrary && window.SiteLibrary.safeUrl) ? window.SiteLibrary.safeUrl(photo.url, true) : '';
+            lightboxImage.src = safePrev || safeOrig || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
             var original = document.getElementById('lightboxOriginal');
-            if (original) original.href = photo.url;
+            if (original) {
+                if (safeOrig) { original.href = safeOrig; original.hidden = false; }
+                else { original.removeAttribute('href'); original.hidden = true; }
+            }
             lightboxImage.alt = displayCaption(photo) || '第 ' + (index + 1) + ' 张相册照片';
             if (lightboxCaption) lightboxCaption.textContent = displayCaption(photo) || galleryName.textContent;
             if (lightboxCounter) lightboxCounter.textContent = (index + 1) + ' / ' + lightboxPhotos.length;

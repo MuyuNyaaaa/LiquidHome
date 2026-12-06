@@ -57,19 +57,25 @@ final class LiquidSmtpClient
         if ($this->host === '' || $this->port < 1 || $this->port > 65535) {
             throw new RuntimeException('SMTP 服务器地址或端口配置无效。');
         }
-        lh_assert_safe_host($this->host, true);
+        $allowPrivate = strtolower((string) (getenv('ALLOW_PRIVATE_SMTP_HOST') ?: 'false')) === 'true';
+        $ips = lh_assert_safe_host($this->host, $allowPrivate);
+        $targetIp = strpos($ips[0], ':') !== false ? '[' . $ips[0] . ']' : $ips[0];
+        $peerName = trim($this->host, '[]');
         $scheme = $this->encryption === 'ssl' ? 'ssl://' : 'tcp://';
         $ctx = stream_context_create([
             'ssl' => [
                 'verify_peer'      => true,
                 'verify_peer_name' => true,
+                'peer_name'        => $peerName,
+                'SNI_enabled'      => true,
             ],
         ]);
         $errno = 0;
         $errstr = '';
-        $socket = @stream_socket_client($scheme . $this->host . ':' . $this->port, $errno, $errstr, $this->timeout, STREAM_CLIENT_CONNECT, $ctx);
+        $socket = @stream_socket_client($scheme . $targetIp . ':' . $this->port, $errno, $errstr, $this->timeout, STREAM_CLIENT_CONNECT, $ctx);
         if (!$socket) {
-            throw new RuntimeException('无法连接 SMTP 服务器：' . ($errstr ?: '连接超时'));
+            @error_log('[LiquidHome SMTP Connect] ' . $this->host . ':' . $this->port . ' errno=' . $errno . ' err=' . $errstr);
+            throw new RuntimeException('无法连接 SMTP 服务器，请检查主机、端口及防火墙配置。');
         }
         stream_set_timeout($socket, $this->timeout);
         return $socket;
@@ -97,7 +103,8 @@ final class LiquidSmtpClient
     {
         [$code, $msg] = $this->readResponse($socket);
         if (!in_array($code, $acceptedCodes, true)) {
-            throw new RuntimeException('SMTP 服务返回异常（' . $code . '）：' . $msg);
+            @error_log('[LiquidHome SMTP Error] code=' . $code . ' msg=' . str_replace(["\r", "\n"], ' ', $msg));
+            throw new RuntimeException('SMTP 服务握手或响应失败（状态码 ' . ($code > 0 ? $code : '未知') . '），请核对加密方式与账号密码。');
         }
         return $msg;
     }

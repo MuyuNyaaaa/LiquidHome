@@ -574,6 +574,12 @@ function injectMockIntoRootHtmls() {
     }
 }
 
+const relOut = path.relative(ROOT, OUT_DIR);
+const topSegment = relOut.split(path.sep)[0];
+const protectedDirs = new Set(['app', 'public', 'storage', 'storage.example', 'deploy', 'docs', 'scripts', '.git', '.github']);
+if (!relOut || relOut.startsWith('..') || path.isAbsolute(relOut) || protectedDirs.has(topSegment)) {
+    throw new Error(`Refusing to overwrite non-build output directory: ${OUT_DIR}`);
+}
 rmrf(OUT_DIR);
 ensureDir(OUT_DIR);
 copyTree(PUBLIC_DIR, OUT_DIR);

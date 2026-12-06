@@ -31,9 +31,17 @@ $checks = [
 ];
 
 $remoteAddr = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
-$isLocalLoopback = in_array($remoteAddr, ['127.0.0.1', '::1'], true)
+$rawHost = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+$hostOnly = preg_replace('/:\d+$/', '', $rawHost);
+$allowTokenlessDev = strtolower((string) (getenv('ALLOW_TOKENLESS_LOCAL_INSTALL') ?: 'false')) === 'true';
+$isLocalLoopback = $allowTokenlessDev
+    && in_array($remoteAddr, ['127.0.0.1', '::1'], true)
+    && in_array($hostOnly, ['localhost', '127.0.0.1', '[::1]'], true)
     && empty($_SERVER['HTTP_X_FORWARDED_FOR'])
-    && empty($_SERVER['HTTP_X_REAL_IP']);
+    && empty($_SERVER['HTTP_X_REAL_IP'])
+    && empty($_SERVER['HTTP_CF_CONNECTING_IP'])
+    && empty($_SERVER['HTTP_FORWARDED'])
+    && empty($_SERVER['HTTP_X_FORWARDED_HOST']);
 
 function lh_install_token_expected(): string
 {
@@ -123,6 +131,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $mutex = null;
     try {
         lh_origin_check();
+        lh_rate_limit('install_submit', 10, 300);
         if (!lh_verify_csrf((string) ($_POST['csrf_token'] ?? ''))) {
             throw new InvalidArgumentException('页面安全令牌无效，请刷新后重试。');
         }

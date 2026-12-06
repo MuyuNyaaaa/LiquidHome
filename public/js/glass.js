@@ -1206,6 +1206,7 @@
         var s = settings || {};
         function txt(v) { return String(v == null ? '' : v).trim(); }
         return {
+            pixel: txt(s.pixel_text),
             kicker: txt(s.title_prefix),
             title: txt(s.title) || SITE_NAME,
             poem: [txt(s.subtitle_prefix), txt(s.subtitle_name)].filter(Boolean).join('，')
@@ -1216,7 +1217,8 @@
         if (!title || !settings) return;
         // Mid-build the pieces are out of place; swap the words in once the page is assembled.
         if (intro && !intro.done) { pendingHero = true; return; }
-        var t = heroTexts(), kicker = $('#gKicker'), poem = $('#gPoem');
+        var t = heroTexts(), badge = $('#gPixelBadge'), kicker = $('#gKicker'), poem = $('#gPoem');
+        if (badge) { badge.textContent = t.pixel; badge.hidden = !t.pixel; }
         if (kicker) { kicker.textContent = t.kicker; kicker.hidden = !t.kicker; }
         if (poem) { poem.textContent = t.poem; poem.hidden = !t.poem; }
         if (title.getAttribute('data-text') !== t.title) {

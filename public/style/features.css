@@ -42,6 +42,8 @@
 .post-reader-pager button:hover:not(:disabled) { background: rgba(239,189,255,.14); border-color: rgba(239,189,255,.45); }
 .post-reader-pager button:disabled { opacity: .45; cursor: not-allowed; }
 .post-reader-page-info { font-size: 13px; color: rgba(255,255,255,.78); }
+.g-pixel-badge { display: inline-flex; align-items: center; padding: 4px 14px; margin: 0 auto 10px; border-radius: 999px; font-size: 12px; letter-spacing: .08em; }
+.g-pixel-badge[hidden] { display: none; }
 .standalone-post { padding: 28px; margin-bottom: 80px; }
 .standalone-post h1 { font-size: clamp(24px,4vw,36px); margin-bottom: 12px; }
 .standalone-post-meta { color: rgba(255,255,255,.62); font-size: 13px; margin-bottom: 22px; }

@@ -233,6 +233,15 @@ function lh_snapshot(string $kind, array $data, string $label = '内容修改前
         'checksum'     => hash('sha256', lh_encode_json($data)),
         'data'         => $data,
     ], 0600);
+
+    // 每个分类最多保留最近 40 个快照，自动淘汰更早的历史文件
+    $existing = glob(lh_history_dir() . '/*_' . $kind . '_*.json') ?: [];
+    if (count($existing) > 40) {
+        rsort($existing, SORT_STRING);
+        foreach (array_slice($existing, 40) as $oldFile) {
+            @unlink($oldFile);
+        }
+    }
     return $id;
 }
 

@@ -117,7 +117,8 @@ try {
 
     if ($action === 'restore') {
         $version = lh_version((string) ($body['id'] ?? ''));
-        lh_update($version['kind'], static fn(): array => $version['data'], true, '恢复历史版本前自动备份');
+        $cleanData = lh_sanitize_restored_kind($version['kind'], $version['data']);
+        lh_update($version['kind'], static fn(): array => $cleanData, true, '恢复历史版本前自动备份');
         lh_append_log('restore_version', '恢复历史版本：' . $version['id']);
         lh_json_response(['success' => true, 'message' => '版本已恢复，恢复前的内容已自动保留为快照。']);
     }

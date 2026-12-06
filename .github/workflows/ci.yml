@@ -1,4 +1,4 @@
-name: CI Syntax & Demo Build Check
+name: CI Syntax, Demo Build & Runtime E2E
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  lint-and-build:
+  lint-build-e2e:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -38,3 +38,7 @@ jobs:
         run: |
           node scripts/build-demo.mjs dist-demo
           node --check dist-demo/demo-mock.js
+          rm -rf dist-demo
+
+      - name: Run runtime security & E2E integration suite (SQLite + File)
+        run: node scripts/ci-e2e.mjs

@@ -50,8 +50,11 @@ try {
             lh_require_admin();
             lh_json_response(['success' => true, 'data' => lh_fav_clean_records(lh_read('favorability'))]);
         }
-        // 公开查询限流，防止批量枚举
+        // 公开查询开关校验与限流，防止批量枚举
         lh_rate_limit('favorability_query', 30, 60);
+        if (empty(lh_public_content()['favorability_enabled'])) {
+            lh_json_response(['success' => false, 'message' => '好感度公开查询暂未开启。'], 403);
+        }
         $records = lh_fav_clean_records(lh_read('favorability'));
         $username = lh_limit_str(trim((string) ($_GET['username'] ?? '')), 100);
         $index = $username === '' ? -1 : lh_fav_find($records, $username);

@@ -26,9 +26,44 @@ function lh_pw_clean_photo($photo): ?array
     return $clean;
 }
 
+function lh_pw_collect_local_paths(array $albums): array
+{
+    $paths = [];
+    foreach ($albums as $album) {
+        if (!is_array($album)) {
+            continue;
+        }
+        foreach ((array) ($album['photos'] ?? []) as $ph) {
+            if (is_array($ph)) {
+                foreach (['url', 'thumbnail', 'preview_url'] as $k) {
+                    if (!empty($ph[$k]) && is_string($ph[$k]) && strpos($ph[$k], 'uploads/photo_wall/') === 0) {
+                        $paths[$ph[$k]] = true;
+                    }
+                }
+            }
+        }
+        foreach ((array) ($album['timeline'] ?? []) as $node) {
+            if (!is_array($node)) {
+                continue;
+            }
+            foreach ((array) ($node['photos'] ?? []) as $ph) {
+                if (is_array($ph)) {
+                    foreach (['url', 'thumbnail', 'preview_url'] as $k) {
+                        if (!empty($ph[$k]) && is_string($ph[$k]) && strpos($ph[$k], 'uploads/photo_wall/') === 0) {
+                            $paths[$ph[$k]] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return $paths;
+}
+
 try {
     $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
     if ($method === 'GET') {
+        lh_rate_limit('photo_wall_get', 120, 60);
         lh_json_response(['success' => true, 'data' => array_values(array_filter(lh_read('photos'), 'is_array'))]);
     }
     if ($method !== 'POST') {
@@ -119,7 +154,28 @@ try {
         ];
     }
 
+    $previousAlbums = lh_read('photos');
+    $oldPaths = lh_pw_collect_local_paths($previousAlbums);
+    $newPaths = lh_pw_collect_local_paths($clean);
+
     lh_update('photos', static fn(): array => $clean, true, '保存照片墙');
+
+    // 物理清理已从相册移除的图片及其缩略图/预览图，以及超过 2 小时未保存绑定的临时上传文件
+    foreach (array_keys($oldPaths) as $oldRel) {
+        if (!isset($newPaths[$oldRel])) {
+            lh_delete_local_upload($oldRel, 'photo_wall');
+        }
+    }
+    $cutoff = time() - 7200;
+    foreach (['', '/thumbs', '/previews'] as $sub) {
+        foreach (glob(LH_UPLOADS_DIR . '/photo_wall' . $sub . '/photo_*.*') ?: [] as $diskFile) {
+            $rel = 'uploads/photo_wall' . $sub . '/' . basename($diskFile);
+            if (!isset($newPaths[$rel]) && (int) @filemtime($diskFile) < $cutoff) {
+                @unlink($diskFile);
+            }
+        }
+    }
+
     lh_append_log('save_photo_wall', '更新照片墙（共 ' . count($clean) . ' 本相册）');
     lh_json_response(['success' => true, 'message' => '照片墙已保存。', 'data' => $clean]);
 } catch (InvalidArgumentException $e) {

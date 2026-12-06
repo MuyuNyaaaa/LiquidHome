@@ -267,25 +267,51 @@
         if (!form || form.dataset.messageReady === '1') return;
         form.dataset.messageReady = '1';
         var draftKey = 'contactMessageDraft';
+        var draftOptKey = 'contactDraftEnabled';
+        var draftOptIn = document.getElementById('draftOptIn');
         var draftStatus = document.getElementById('draftStatus');
         var draftClear = document.getElementById('draftClear');
         var draftTimer;
+        try {
+            if (draftOptIn) draftOptIn.checked = localStorage.getItem(draftOptKey) === '1';
+        } catch (error) {}
+        function isDraftEnabled() {
+            return !!(draftOptIn && draftOptIn.checked);
+        }
         function saveDraft() {
             clearTimeout(draftTimer);
-            var draft = { name: form.elements.name.value, email: form.elements.from.value, message: form.elements.message.value };
             try {
+                if (!isDraftEnabled()) {
+                    localStorage.removeItem(draftKey);
+                    if (draftStatus) draftStatus.textContent = '默认不保存本地草稿 · 可勾选暂存';
+                    return;
+                }
+                var draft = { name: form.elements.name.value, email: form.elements.from.value, message: form.elements.message.value };
                 if (draft.name || draft.email || draft.message) localStorage.setItem(draftKey, JSON.stringify(draft));
                 else localStorage.removeItem(draftKey);
-                if (draftStatus) draftStatus.textContent = draft.name || draft.email || draft.message ? '草稿已保存在此浏览器 · 发送成功后自动清除' : '草稿仅保存在此浏览器，不包含图片';
+                if (draftStatus) draftStatus.textContent = draft.name || draft.email || draft.message ? '草稿已暂存在此浏览器 · 发送后自动清除' : '已开启本地草稿暂存（不含图片）';
             } catch (error) { if (draftStatus) draftStatus.textContent = '此浏览器无法保存草稿'; }
         }
+        if (draftOptIn) {
+            draftOptIn.addEventListener('change', function () {
+                try {
+                    if (draftOptIn.checked) localStorage.setItem(draftOptKey, '1');
+                    else { localStorage.removeItem(draftOptKey); localStorage.removeItem(draftKey); }
+                } catch (e) {}
+                saveDraft();
+            });
+        }
         try {
-            var draft = JSON.parse(localStorage.getItem(draftKey) || 'null');
-            if (draft && typeof draft === 'object') {
-                [['name', 'name'], ['from', 'email'], ['message', 'message']].forEach(function (pair) {
-                    if (typeof draft[pair[1]] === 'string') form.elements[pair[0]].value = draft[pair[1]].slice(0, form.elements[pair[0]].maxLength);
-                });
-                if (draftStatus) draftStatus.textContent = '已恢复上次未发送的草稿 · 图片需要重新选择';
+            if (isDraftEnabled()) {
+                var draft = JSON.parse(localStorage.getItem(draftKey) || 'null');
+                if (draft && typeof draft === 'object') {
+                    [['name', 'name'], ['from', 'email'], ['message', 'message']].forEach(function (pair) {
+                        if (typeof draft[pair[1]] === 'string') form.elements[pair[0]].value = draft[pair[1]].slice(0, form.elements[pair[0]].maxLength);
+                    });
+                    if (draftStatus) draftStatus.textContent = '已恢复上次未发送的草稿 · 图片需重新选择';
+                }
+            } else {
+                localStorage.removeItem(draftKey);
             }
         } catch (error) {}
         form.addEventListener('input', function () { clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 300); });

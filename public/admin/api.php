@@ -76,7 +76,11 @@ try {
                 if (@file_put_contents($dest, $bin, LOCK_EX) === false) {
                     lh_json_response(['success' => false, 'message' => '附带图片保存失败，请检查存储目录权限。'], 500);
                 }
-                lh_reencode_strip_exif($dest, $mime);
+                try {
+                    lh_reencode_strip_exif($dest, $mime, 2400);
+                } catch (Throwable $e) {
+                    lh_json_response(['success' => false, 'message' => $e->getMessage()], 422);
+                }
                 @chmod($dest, 0600);
                 $imageName = $filename;
             }
@@ -345,6 +349,12 @@ try {
                 if (isset($body['project_link_confirm'])) {
                     $base['project_link_confirm'] = (bool) $body['project_link_confirm'];
                 }
+                if (isset($body['vrc_public'])) {
+                    $base['vrc_public'] = (bool) $body['vrc_public'];
+                }
+                if (isset($body['favorability_enabled'])) {
+                    $base['favorability_enabled'] = (bool) $body['favorability_enabled'];
+                }
                 if (isset($body['gradient_animate'])) {
                     $base['gradient_animate'] = (bool) $body['gradient_animate'];
                 }
@@ -363,7 +373,7 @@ try {
                     $base['announcement'] = [
                         'enabled' => !empty($body['announcement']['enabled']),
                         'text'    => lh_limit_str(trim((string) ($body['announcement']['text'] ?? '')), 200),
-                        'link'    => trim((string) ($body['announcement']['link'] ?? '')) === '' ? '' : lh_safe_url((string) $body['announcement']['link'], false),
+                        'link'    => trim((string) ($body['announcement']['link'] ?? '')) === '' ? '' : lh_safe_url((string) $body['announcement']['link'], false, true),
                     ];
                 }
                 if (isset($body['projects']) && is_array($body['projects'])) {
@@ -373,7 +383,7 @@ try {
                             continue;
                         }
                         $title = lh_limit_str(trim((string) ($p['title'] ?? '')), 80);
-                        $link = lh_safe_url((string) ($p['link'] ?? ''), false);
+                        $link = lh_safe_url((string) ($p['link'] ?? ''), false, true);
                         if ($title === '' || $link === '') {
                             continue;
                         }

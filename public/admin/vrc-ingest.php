@@ -12,6 +12,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
 }
 
+lh_rate_limit('vrc_ingest', 60, 60);
+
 $secret = lh_vrc_secret();
 if (strlen($secret) < 32) {
     lh_json_response(['success' => false, 'message' => 'VRChat bridge is not configured.'], 503);

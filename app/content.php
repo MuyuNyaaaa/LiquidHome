@@ -44,8 +44,10 @@ function lh_default_content(): array
         ],
         'gradient_colors'   => ['#aa9ef2', '#b3dbf3', '#a9b3df'],
         'gradient_animate'  => true,
-        'posts_enabled'     => true,
+        'posts_enabled'        => true,
         'project_link_confirm' => true,
+        'vrc_public'           => true,
+        'favorability_enabled' => true,
     ];
 }
 
@@ -70,7 +72,8 @@ function lh_public_posts(): array
             return true;
         }
         try {
-            $ts = (new DateTimeImmutable($schedule, new DateTimeZone('Asia/Shanghai')))->getTimestamp();
+            $tz = new DateTimeZone(date_default_timezone_get() ?: 'Asia/Shanghai');
+            $ts = (new DateTimeImmutable($schedule, $tz))->getTimestamp();
             return $ts <= time();
         } catch (Throwable $e) {
             return false;
@@ -222,6 +225,146 @@ function lh_list_backups(): array
     return $items;
 }
 
+function lh_sanitize_restored_kind(string $kind, array $payload): array
+{
+    if ($kind === 'posts') {
+        $cleanPosts = [];
+        foreach ($payload as $post) {
+            if (!is_array($post)) {
+                continue;
+            }
+            $post['title'] = lh_limit_str(trim((string) ($post['title'] ?? '')), 150);
+            $post['subtitle'] = lh_limit_str(trim((string) ($post['subtitle'] ?? '')), 250);
+            $post['content'] = lh_sanitize_html((string) ($post['content'] ?? ''));
+            $cov = trim((string) ($post['cover'] ?? ''));
+            $post['cover'] = $cov === '' ? '' : lh_safe_url($cov, true);
+            $cleanPosts[] = $post;
+        }
+        return $cleanPosts;
+    }
+
+    if ($kind === 'content') {
+        foreach (['avatar', 'bg_image'] as $imgKey) {
+            if (!empty($payload[$imgKey]) && is_string($payload[$imgKey])) {
+                $payload[$imgKey] = lh_safe_url($payload[$imgKey], true);
+            }
+        }
+        if (!empty($payload['icp_url']) && is_string($payload['icp_url'])) {
+            $payload['icp_url'] = lh_safe_url($payload['icp_url'], false);
+        }
+        if (isset($payload['announcement']['link']) && is_string($payload['announcement']['link'])) {
+            $payload['announcement']['link'] = lh_safe_url($payload['announcement']['link'], false, true);
+        }
+        if (isset($payload['projects']) && is_array($payload['projects'])) {
+            $cleanProj = [];
+            foreach ($payload['projects'] as $p) {
+                if (!is_array($p)) {
+                    continue;
+                }
+                $lnk = lh_safe_url((string) ($p['link'] ?? ''), false, true);
+                if ($lnk === '') {
+                    continue;
+                }
+                $p['link'] = $lnk;
+                $cleanProj[] = $p;
+            }
+            $payload['projects'] = $cleanProj;
+        }
+        if (isset($payload['music_player']['playlist']) && is_array($payload['music_player']['playlist'])) {
+            $cleanPl = [];
+            foreach ($payload['music_player']['playlist'] as $song) {
+                if (!is_array($song)) {
+                    continue;
+                }
+                $sUrl = lh_safe_url((string) ($song['url'] ?? ''), true);
+                if ($sUrl === '') {
+                    continue;
+                }
+                $song['url'] = $sUrl;
+                $sCov = trim((string) ($song['cover'] ?? ''));
+                $song['cover'] = $sCov === '' ? '' : lh_safe_url($sCov, true);
+                $cleanPl[] = $song;
+            }
+            $payload['music_player']['playlist'] = $cleanPl;
+        }
+        return $payload;
+    }
+
+    if ($kind === 'photos') {
+        $cleanPhotoItem = static function ($ph): ?array {
+            if (!is_array($ph)) {
+                return null;
+            }
+            $u = lh_safe_url((string) ($ph['url'] ?? ''), true);
+            if ($u === '') {
+                return null;
+            }
+            $out = [
+                'url'     => $u,
+                'caption' => lh_limit_str(trim((string) ($ph['caption'] ?? '')), 200),
+            ];
+            foreach (['thumbnail', 'preview_url'] as $f) {
+                $fu = trim((string) ($ph[$f] ?? ''));
+                if ($fu !== '') {
+                    $safeFu = lh_safe_url($fu, true);
+                    if ($safeFu !== '') {
+                        $out[$f] = $safeFu;
+                    }
+                }
+            }
+            return $out;
+        };
+        $cleanAlbums = [];
+        foreach ($payload as $album) {
+            if (!is_array($album)) {
+                continue;
+            }
+            $album['photos'] = array_values(array_filter(array_map($cleanPhotoItem, (array) ($album['photos'] ?? []))));
+            $cleanTimeline = [];
+            foreach ((array) ($album['timeline'] ?? []) as $node) {
+                if (!is_array($node)) {
+                    continue;
+                }
+                $node['photos'] = array_values(array_filter(array_map($cleanPhotoItem, (array) ($node['photos'] ?? []))));
+                $cleanTimeline[] = $node;
+            }
+            $album['timeline'] = $cleanTimeline;
+            $cleanAlbums[] = $album;
+        }
+        return $cleanAlbums;
+    }
+
+    if ($kind === 'music') {
+        $cleanNotes = [];
+        foreach ($payload as $songUrl => $note) {
+            if (!is_string($songUrl) || !is_array($note)) {
+                continue;
+            }
+            $safeSongUrl = lh_safe_url($songUrl, true);
+            if ($safeSongUrl === '') {
+                continue;
+            }
+            $cleanNotes[$safeSongUrl] = [
+                'lyrics'     => lh_limit_str((string) ($note['lyrics'] ?? ''), 30000),
+                'updated_at' => (string) ($note['updated_at'] ?? gmdate('c')),
+            ];
+        }
+        return $cleanNotes;
+    }
+
+    if ($kind === 'carousel') {
+        if (isset($payload['photo_keys']) && is_array($payload['photo_keys'])) {
+            $payload['photo_keys'] = array_values(array_filter(array_map(
+                static fn($k): string => is_string($k) ? lh_safe_url($k, true) : '',
+                $payload['photo_keys']
+            )));
+        }
+        return $payload;
+    }
+
+    return $payload;
+}
+
 function lh_restore_backup_array(array $bundle): void
 {
     if (($bundle['format'] ?? '') !== 'liquidhome-backup-v1' || !is_array($bundle['data'] ?? null)) {
@@ -232,56 +375,18 @@ function lh_restore_backup_array(array $bundle): void
     if ($expectedChecksum === '' || !hash_equals($expectedChecksum, $actualChecksum)) {
         throw new InvalidArgumentException('备份校验和验证失败，文件可能已损坏或被修改。');
     }
+
+    // 先在内存中完成全量数据校验与净化，全部通过后再统一落盘，防止半途异常导致状态撕裂
+    $staged = [];
     foreach (lh_backup_kinds() as $kind) {
         if (!isset($bundle['data'][$kind]) || !is_array($bundle['data'][$kind])) {
             continue;
         }
-        $payload = $bundle['data'][$kind];
+        $staged[$kind] = lh_sanitize_restored_kind($kind, $bundle['data'][$kind]);
+    }
 
-        // 恢复数据时重新执行 XSS 净化与 URL 白名单校验，防止通过篡改备份重算校验和绕过过滤
-        if ($kind === 'posts') {
-            $cleanPosts = [];
-            foreach ($payload as $post) {
-                if (!is_array($post)) {
-                    continue;
-                }
-                $post['title'] = lh_limit_str(trim((string) ($post['title'] ?? '')), 150);
-                $post['subtitle'] = lh_limit_str(trim((string) ($post['subtitle'] ?? '')), 250);
-                $post['content'] = lh_sanitize_html((string) ($post['content'] ?? ''));
-                $cov = trim((string) ($post['cover'] ?? ''));
-                $post['cover'] = $cov === '' ? '' : lh_safe_url($cov, true);
-                $cleanPosts[] = $post;
-            }
-            $payload = $cleanPosts;
-        } elseif ($kind === 'content') {
-            foreach (['avatar', 'bg_image'] as $imgKey) {
-                if (!empty($payload[$imgKey]) && is_string($payload[$imgKey])) {
-                    $payload[$imgKey] = lh_safe_url($payload[$imgKey], true);
-                }
-            }
-            if (!empty($payload['icp_url']) && is_string($payload['icp_url'])) {
-                $payload['icp_url'] = lh_safe_url($payload['icp_url'], false);
-            }
-            if (isset($payload['announcement']['link']) && is_string($payload['announcement']['link'])) {
-                $payload['announcement']['link'] = lh_safe_url($payload['announcement']['link'], false);
-            }
-            if (isset($payload['projects']) && is_array($payload['projects'])) {
-                $cleanProj = [];
-                foreach ($payload['projects'] as $p) {
-                    if (!is_array($p)) {
-                        continue;
-                    }
-                    $lnk = lh_safe_url((string) ($p['link'] ?? ''), false);
-                    if ($lnk === '') {
-                        continue;
-                    }
-                    $p['link'] = $lnk;
-                    $cleanProj[] = $p;
-                }
-                $payload['projects'] = $cleanProj;
-            }
-        }
-
-        lh_update($kind, static fn(): array => $payload, true, '恢复内容备份前自动快照');
+    foreach ($staged as $kind => $payload) {
+        $snap = !in_array($kind, ['limits', 'admin', 'stats', 'operation_logs'], true);
+        lh_update($kind, static fn(): array => $payload, $snap, '恢复内容备份前自动快照');
     }
 }
