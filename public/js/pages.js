@@ -145,6 +145,7 @@
             parent.appendChild(section);
         }
 
+        var timelineScrollHandler = null;
         function renderTimelineNav(album) {
             if (!timelineNav) return;
             timelineNav.innerHTML = '';
@@ -156,7 +157,7 @@
             timelineNav.hidden = false;
             var navTitle = document.createElement('div');
             navTitle.className = 'gallery-timeline-nav-title';
-            navTitle.textContent = '时间线';
+            navTitle.textContent = '时间线 · ' + nodes.length + ' 节点';
             timelineNav.appendChild(navTitle);
             var navList = document.createElement('div');
             navList.className = 'gallery-timeline-nav-list';
@@ -165,14 +166,21 @@
                 button.type = 'button';
                 button.className = 'gallery-timeline-nav-item';
                 button.setAttribute('data-timeline-index', String(index));
+                var textWrap = document.createElement('span');
+                textWrap.className = 'gallery-timeline-nav-text';
                 var date = document.createElement('span');
                 date.className = 'gallery-timeline-nav-date';
                 date.textContent = node.date || '未标注日期';
                 var title = document.createElement('span');
                 title.className = 'gallery-timeline-nav-label';
                 title.textContent = node.title || '未命名节点';
-                button.appendChild(date);
-                button.appendChild(title);
+                textWrap.appendChild(date);
+                textWrap.appendChild(title);
+                var count = document.createElement('span');
+                count.className = 'gallery-timeline-nav-count';
+                count.textContent = String((Array.isArray(node.photos) ? node.photos.length : 0));
+                button.appendChild(textWrap);
+                button.appendChild(count);
                 button.addEventListener('click', function () {
                     var target = photoGrid.querySelector('[data-timeline-index="' + index + '"]');
                     if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -182,20 +190,48 @@
             timelineNav.appendChild(navList);
         }
 
+        function setActiveTimelineIndex(buttons, index) {
+            buttons.forEach(function (button) {
+                var active = button.getAttribute('data-timeline-index') === index;
+                button.classList.toggle('is-active', active);
+                button.setAttribute('aria-current', active ? 'true' : 'false');
+                if (active && window.innerWidth <= 760 && button.scrollIntoView) {
+                    button.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+                }
+            });
+        }
+
         function observeTimeline() {
-            if (timelineObserver) timelineObserver.disconnect();
-            if (!timelineNav || !window.IntersectionObserver) return;
+            if (timelineObserver) { timelineObserver.disconnect(); timelineObserver = null; }
+            if (timelineScrollHandler) { window.removeEventListener('scroll', timelineScrollHandler); timelineScrollHandler = null; }
+            if (!timelineNav) return;
             var buttons = Array.prototype.slice.call(timelineNav.querySelectorAll('.gallery-timeline-nav-item'));
             var entries = Array.prototype.slice.call(photoGrid.querySelectorAll('.gallery-timeline-node'));
-            timelineObserver = new IntersectionObserver(function (observations) {
-                observations.forEach(function (observation) {
-                    if (!observation.isIntersecting) return;
-                    var index = observation.target.getAttribute('data-timeline-index');
-                    buttons.forEach(function (button) { button.classList.toggle('is-active', button.getAttribute('data-timeline-index') === index); });
+            if (!buttons.length || !entries.length) return;
+            var syncActive = function () {
+                if (!gallery.classList.contains('is-visible')) return;
+                var picked = entries[0];
+                var pivot = 160;
+                entries.forEach(function (entry) {
+                    if (entry.getBoundingClientRect().top <= pivot) picked = entry;
                 });
-            }, { rootMargin: '-18% 0px -68% 0px', threshold: 0 });
-            entries.forEach(function (entry) { timelineObserver.observe(entry); });
-            if (buttons[0]) buttons[0].classList.add('is-active');
+                if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24) {
+                    picked = entries[entries.length - 1];
+                }
+                setActiveTimelineIndex(buttons, picked.getAttribute('data-timeline-index'));
+            };
+            if (window.IntersectionObserver) {
+                timelineObserver = new IntersectionObserver(function () { syncActive(); }, { rootMargin: '-18% 0px -68% 0px', threshold: 0 });
+                entries.forEach(function (entry) { timelineObserver.observe(entry); });
+            }
+            var ticking = false;
+            timelineScrollHandler = function () {
+                if (ticking) return;
+                ticking = true;
+                requestAnimationFrame(function () { ticking = false; syncActive(); });
+            };
+            window.addEventListener('scroll', timelineScrollHandler, { passive: true });
+            syncActive();
         }
 
         function appendTimeline(parent, album) {
@@ -292,7 +328,8 @@
         }
 
         if (back) back.addEventListener('click', function () {
-            if (timelineObserver) timelineObserver.disconnect();
+            if (timelineObserver) { timelineObserver.disconnect(); timelineObserver = null; }
+            if (timelineScrollHandler) { window.removeEventListener('scroll', timelineScrollHandler); timelineScrollHandler = null; }
             gallery.classList.remove('is-visible');
             albumList.style.display = '';
             if (activeCard) activeCard.focus();
@@ -326,7 +363,10 @@
         if (search) search.addEventListener('input', filterAlbums);
         var clearSearch = document.getElementById('albumSearchClear');
         if (clearSearch) clearSearch.addEventListener('click', function () { search.value = ''; filterAlbums(); search.focus(); });
-        document.addEventListener('globalpagebeforechange', function () { if (timelineObserver) timelineObserver.disconnect(); });
+        document.addEventListener('globalpagebeforechange', function () {
+            if (timelineObserver) { timelineObserver.disconnect(); timelineObserver = null; }
+            if (timelineScrollHandler) { window.removeEventListener('scroll', timelineScrollHandler); timelineScrollHandler = null; }
+        });
         document.addEventListener('globalpagechange', function () { if (gallery.isConnected && gallery.classList.contains('is-visible')) observeTimeline(); });
         document.addEventListener('globalpagechange', function () { if (albumList.isConnected && albums.length) openFromUrl(); });
 

@@ -1152,8 +1152,8 @@
      * posts on/off and the confirm step before opening a link. The last copy is kept in
      * localStorage so a reload can build the page with it straight away. */
     var SETTINGS_KEY = 'gSiteSettings', SITE_NAME = 'LiquidHome';
-    var SETTING_KEYS = ['site_name', 'title_prefix', 'title', 'subtitle_prefix', 'subtitle_name',
-        'accent_color', 'icp_text', 'icp_url',
+    var SETTING_KEYS = ['site_name', 'title_prefix', 'title',
+        'accent_color', 'icp_text', 'icp_url', 'announcement',
         'bg_mode', 'bg_image', 'bg_blur', 'bg_opacity', 'bg_updated_at', 'posts_enabled', 'project_link_confirm'];
     var settings = (function () { try { var v = JSON.parse(store(SETTINGS_KEY) || 'null'); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } })();
     var pendingHero = false;
@@ -1207,21 +1207,27 @@
         var s = settings || {};
         function txt(v) { return String(v == null ? '' : v).trim(); }
         return {
-            pixel: txt(s.pixel_text),
             kicker: txt(s.title_prefix),
-            title: txt(s.title) || SITE_NAME,
-            poem: [txt(s.subtitle_prefix), txt(s.subtitle_name)].filter(Boolean).join('，')
+            title: txt(s.title) || SITE_NAME
         };
+    }
+    function applyRibbonSetting() {
+        var ribbon = $('#gRibbon'), ann = (settings && settings.announcement) || {};
+        if (!ribbon) return;
+        ribbon.hidden = !(ann.enabled && ann.text);
+        var txtEl = $('#gRibbonText');
+        if (txtEl) txtEl.textContent = ann.text || '';
+        var link = safeUrl(ann.link);
+        if (link) ribbon.href = link; else ribbon.removeAttribute('href');
     }
     function applyHeroSetting() {
         var title = $('#gTitle');
         if (!title || !settings) return;
         // Mid-build the pieces are out of place; swap the words in once the page is assembled.
         if (intro && !intro.done) { pendingHero = true; return; }
-        var t = heroTexts(), badge = $('#gPixelBadge'), kicker = $('#gKicker'), poem = $('#gPoem');
-        if (badge) { badge.textContent = t.pixel; badge.hidden = !t.pixel; }
+        applyRibbonSetting();
+        var t = heroTexts(), kicker = $('#gKicker');
         if (kicker) { kicker.textContent = t.kicker; kicker.hidden = !t.kicker; }
-        if (poem) { poem.textContent = t.poem; poem.hidden = !t.poem; }
         if (title.getAttribute('data-text') !== t.title) {
             title.setAttribute('data-text', t.title);
             delete title.dataset.gSplit;
@@ -1821,18 +1827,28 @@
     // Where a piece waits before it is dragged in: completely past one edge, its tilted outline
     // included. The grab point sits just outside the screen, where the cursor reaches out to it.
     function offscreenStart(s, seed) {
-        var vw = window.innerWidth, vh = window.innerHeight, spread = (rnd(seed) - 0.5) * Math.min(vw, vh) * 0.5;
+        var vw = window.innerWidth, vh = window.innerHeight, spread = (rnd(seed) - 0.5) * Math.min(vw, vh) * 0.45;
         var a = Math.abs(s.rot) * Math.PI / 180;
         var ex = (s.w * Math.cos(a) + s.h * Math.sin(a)) / 2, ey = (s.w * Math.sin(a) + s.h * Math.cos(a)) / 2;
-        var gap = 6, reach = 12, x, y;
+        var gap = Math.max(96, Math.round(Math.min(vw, vh) * 0.14)), reach = 18, x, y;
         if (s.edge === 'top' || s.edge === 'bottom') {
-            x = clamp(s.fx + spread, ex, vw - ex);
+            x = clamp(s.fx + spread, ex + 24, Math.max(ex + 24, vw - ex - 24));
             y = s.edge === 'top' ? -ey - gap : vh + ey + gap;
             return { x: x, y: y, gx: x, gy: s.edge === 'top' ? -reach : vh + reach };
         }
-        y = clamp(s.fy + spread, ey, vh - ey);
+        y = clamp(s.fy + spread, ey + 24, Math.max(ey + 24, vh - ey - 24));
         x = s.edge === 'left' ? -ex - gap : vw + ex + gap;
         return { x: x, y: y, gx: s.edge === 'left' ? -reach : vw + reach, gy: y };
+    }
+    function syncDragStart(s) {
+        var el = s.el;
+        el.style.transform = '';
+        var r = el.getBoundingClientRect();
+        s.w = r.width; s.h = r.height; s.left = r.left; s.top = r.top;
+        s.fx = r.left + r.width / 2; s.fy = r.top + r.height / 2;
+        var st = offscreenStart(s, s.seed || 3);
+        s.dx = st.x - s.fx; s.dy = st.y - s.fy; s.gx = st.gx; s.gy = st.gy;
+        el.style.transform = 'translate(' + s.dx.toFixed(1) + 'px,' + s.dy.toFixed(1) + 'px) rotate(' + s.rot.toFixed(1) + 'deg)';
     }
 
     // Pieces are measured where they will finally sit. A container still sliding in (the scroll
@@ -1858,9 +1874,11 @@
         s.fx = r.left + r.width / 2; s.fy = r.top + r.height / 2;
         s.fixed = !s.abs && inFixed(el);
         if (s.type === 'drag') {
+            s.seed = i + 3;
             s.rot = (rnd(i + 57) * 2 - 1) * (s.letter ? 22 : s.big ? 3 : 9);
-            var st = offscreenStart(s, i + 3);
+            var st = offscreenStart(s, s.seed);
             s.dx = st.x - s.fx; s.dy = st.y - s.fy; s.gx = st.gx; s.gy = st.gy;
+            el.classList.add('g-drag-wait');
             el.style.transform = 'translate(' + s.dx.toFixed(1) + 'px,' + s.dy.toFixed(1) + 'px) rotate(' + s.rot.toFixed(1) + 'deg)';
             return;
         }
@@ -1882,7 +1900,7 @@
         s.resolveDone();
         var el = s.el;
         if (s.frame) { var f = s.frame; f.classList.add('is-out'); setTimeout(function () { f.remove(); }, 420); }
-        el.classList.remove('g-grabbed');
+        el.classList.remove('g-grabbed', 'g-drag-wait');
         el.style.transform = '';
         el.style.removeProperty('clip-path');
         if (s.type === 'text') {
@@ -1918,11 +1936,14 @@
     function doStep(c, s, alive) {
         var k = s.k || 1;
         if (s.type === 'drag') {
+            // 按当前实时布局校准屏外起始位置，避免公告条展开或异步字体加载后元件漏入视口
+            syncDragStart(s);
             // The grab point, relative to the piece's centre; the cursor keeps hold of it.
             var ox = s.gx - (s.fx + s.dx), oy = s.gy - (s.fy + s.dy);
             var grip = function () { var b = liveBox(s, c); return [b.cx + ox, b.cy + oy]; };
             return glideTo(c, grip, alive, k).then(function () {
                 if (!alive()) return;
+                s.el.classList.remove('g-drag-wait');
                 c.el.classList.add('is-down');
                 s.el.style.setProperty('--grab', c.color);
                 s.el.classList.add('g-grabbed');
@@ -2005,7 +2026,6 @@
             add($('.g-me'), 'drag', { edge: 'left' });
             add($('#gKicker'), 'text');
             $$('#gTitle .g-ch').forEach(function (ch, i) { add(ch, 'drag', { edge: edges[i % edges.length], letter: true }); });
-            add($('#gPoem'), 'text');
             $$('.g-actions .g-btn').forEach(function (b, i) { add(b, 'drag', { edge: i ? 'right' : 'left' }); });
             $$('.g-grid > .g-card').forEach(function (card) { add(card, 'box'); });
         } else {

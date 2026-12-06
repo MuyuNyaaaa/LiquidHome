@@ -40,6 +40,24 @@
         if (lightbox) window.SiteUX.closeDialog(lightbox);
     }
 
+    function readingStats(html) {
+        var plain = window.SiteLibrary ? window.SiteLibrary.text(html) : '';
+        var chars = Array.from(plain.replace(/\s+/g, '')).length;
+        return { plain: plain, chars: chars, minutes: Math.max(1, Math.ceil(chars / 350)) };
+    }
+    function firstImageInHtml(html) {
+        if (!html) return '';
+        var doc = new DOMParser().parseFromString(String(html), 'text/html');
+        var img = doc.querySelector('img[src]');
+        if (!img) return '';
+        return window.SiteLibrary ? window.SiteLibrary.safeUrl(img.getAttribute('src'), true) : '';
+    }
+    function postTypeText(t) {
+        if (t === 'moment') return '轻动态';
+        if (t === 'note') return '笔记';
+        return '文章';
+    }
+
     function renderPosts(container, posts) {
         container.textContent = '';
         if (!posts.length) {
@@ -47,16 +65,20 @@
             return;
         }
         posts.forEach(function (post, index) {
+            var stats = readingStats(post.content);
+            var ptype = post.post_type === 'moment' || post.post_type === 'note' ? post.post_type : 'article';
             var item = document.createElement('article');
-            item.className = 'post-item social-post-card archive-post-card';
+            item.className = 'post-item social-post-card archive-post-card' + (ptype === 'moment' ? ' is-moment-card' : '');
             item.style.setProperty('--post-index', index);
-            item.setAttribute('data-search', ((post.title || '') + ' ' + (post.subtitle || '') + ' ' + ((post.tags || []).join(' ')) + ' ' + window.SiteLibrary.text(post.content)).toLowerCase());
+            item.setAttribute('data-search', ((post.title || '') + ' ' + (post.subtitle || '') + ' ' + (post.category || '') + ' ' + ((post.tags || []).join(' ')) + ' ' + stats.plain).toLowerCase());
             item.dataset.postId = String(post.id);
             item.dataset.postTags = JSON.stringify(Array.isArray(post.tags) ? post.tags : []);
+            item.dataset.postCategory = String(post.category || '');
+            item.dataset.postType = ptype;
             item.tabIndex = 0;
             item.setAttribute('role', 'button');
             item.setAttribute('aria-label', '查看帖子：' + (post.title || '无标题'));
-            var cover = coverUrl(post.cover);
+            var cover = coverUrl(post.cover) || (ptype === 'moment' ? firstImageInHtml(post.content) : '');
             var media = document.createElement('div');
             media.className = 'archive-post-media';
             if (cover) {
@@ -68,8 +90,6 @@
                 image.decoding = 'async';
                 media.appendChild(image);
             } else {
-                // No cover: draw one from the title (its first character on a gradient picked by the
-                // title, so a post always gets the same one) instead of a grey "missing image" icon.
                 var name = String(post.title || '帖').trim() || '帖';
                 var mark = (name.match(/^[A-Za-z0-9]{1,2}/) || [Array.from(name)[0]])[0];
                 var pairs = [['#a99cf2', '#8fc8f4'], ['#f59ab5', '#b79cf5'], ['#8ed0c0', '#8fb6f5'], ['#f5b58f', '#f08fb0'], ['#9aa9f5', '#c79cf0']];
@@ -99,31 +119,63 @@
             item.appendChild(media);
             var content = document.createElement('div');
             content.className = 'post-content social-post-content archive-post-content';
+            var metaBar = document.createElement('div');
+            metaBar.className = 'archive-post-meta';
+            if (post.category) {
+                var catSpan = document.createElement('span');
+                catSpan.className = 'archive-post-cat';
+                catSpan.textContent = post.category;
+                metaBar.appendChild(catSpan);
+            }
+            if (ptype !== 'article') {
+                var typeSpan = document.createElement('span');
+                typeSpan.className = 'archive-post-type is-' + ptype;
+                typeSpan.textContent = postTypeText(ptype);
+                metaBar.appendChild(typeSpan);
+            }
+            var readSpan = document.createElement('span');
+            readSpan.className = 'archive-post-read';
+            readSpan.textContent = (stats.chars > 0 ? stats.chars + ' 字 · ' : '') + '约 ' + stats.minutes + ' 分钟';
+            metaBar.appendChild(readSpan);
+            content.appendChild(metaBar);
+
             var title = document.createElement('h3');
             title.className = 'post-title';
             title.textContent = post.title || '无标题';
             content.appendChild(title);
-            if (post.subtitle) {
-                var subtitle = document.createElement('p');
-                subtitle.className = 'post-subtitle';
-                subtitle.textContent = post.subtitle;
-                content.appendChild(subtitle);
+            var excerptText = String(post.subtitle || '').trim();
+            if (!excerptText) {
+                var chars = Array.from(stats.plain);
+                var maxSlice = ptype === 'moment' ? 160 : 96;
+                excerptText = chars.slice(0, maxSlice).join('') + (chars.length > maxSlice ? '…' : '');
             }
-            if (!post.subtitle) {
-                var fallback = document.createElement('p');
-                fallback.className = 'post-subtitle';
-                fallback.textContent = '点击查看完整内容';
-                content.appendChild(fallback);
-            }
+            if (!excerptText) excerptText = '点击查看完整内容';
+            var subtitle = document.createElement('p');
+            subtitle.className = 'post-subtitle' + (ptype === 'moment' ? ' is-moment-excerpt' : '');
+            subtitle.textContent = excerptText;
+            content.appendChild(subtitle);
+
+            var foot = document.createElement('div');
+            foot.className = 'archive-post-foot';
             var tags = document.createElement('div');
             tags.className = 'archive-post-tags';
-            var tagValues = Array.isArray(post.tags) && post.tags.length ? post.tags : ['帖子'];
+            var tagValues = Array.isArray(post.tags) && post.tags.length ? post.tags : ['随记'];
             tagValues.slice(0, 4).forEach(function (tagValue) {
                 var tag = document.createElement('span');
                 tag.textContent = '#' + tagValue;
                 tags.appendChild(tag);
             });
-            content.appendChild(tags);
+            foot.appendChild(tags);
+            if (window.SiteLibrary && window.SiteLibrary.postUrl) {
+                var permalink = document.createElement('a');
+                permalink.className = 'archive-post-open';
+                permalink.href = window.SiteLibrary.postUrl(post.id);
+                permalink.textContent = '全文 ↗';
+                permalink.setAttribute('aria-label', '在独立页面阅读：' + (post.title || '帖子'));
+                permalink.addEventListener('click', function (ev) { ev.stopPropagation(); });
+                foot.appendChild(permalink);
+            }
+            content.appendChild(foot);
             item.appendChild(content);
             function activate() { openPost(post); }
             item.addEventListener('click', activate);
@@ -145,6 +197,7 @@
                 var bTime = Date.parse(String(b.created_at || '').replace(' ', 'T')) || 0;
                 return bTime - aTime;
             });
+            window.__lhPostsCache = posts;
             renderPosts(container, posts);
             container.dataset.postsLoaded = '1';
             initPostFilters(posts);
@@ -195,14 +248,21 @@
         if (!input || !container) return;
         var query = input.value.trim().toLowerCase();
         var tag = document.getElementById('postTagFilter');
+        var cat = document.getElementById('postCategoryFilter');
+        var typeBar = document.getElementById('postTypeFilter');
         var saved = document.getElementById('postBookmarkFilter');
         var tagValue = tag ? tag.value : '';
+        var catValue = cat ? cat.value : '';
+        var typeBtn = typeBar ? typeBar.querySelector('[aria-pressed="true"]') : null;
+        var typeValue = typeBtn ? typeBtn.getAttribute('data-post-type-filter') : '';
         var onlySaved = saved && saved.getAttribute('aria-pressed') === 'true';
         var cards = Array.prototype.slice.call(container.querySelectorAll('.archive-post-card'));
         var visible = 0;
         cards.forEach(function (card) {
             var matched = (!query || (card.getAttribute('data-search') || '').indexOf(query) !== -1) &&
                 (!tagValue || JSON.parse(card.dataset.postTags || '[]').includes(tagValue)) &&
+                (!catValue || (card.dataset.postCategory || '') === catValue) &&
+                (!typeValue || (card.dataset.postType || 'article') === typeValue) &&
                 (!onlySaved || window.SiteLibrary.bookmarked(card.dataset.postId));
             card.hidden = !matched;
             if (matched) visible += 1;
@@ -210,23 +270,47 @@
         if (count) count.textContent = visible;
         var empty = document.getElementById('postSearchEmpty');
         if (empty) {
-            empty.hidden = (!query && !tagValue && !onlySaved) || visible > 0 || container.dataset.postsLoaded !== '1';
+            empty.hidden = (!query && !tagValue && !catValue && !typeValue && !onlySaved) || visible > 0 || container.dataset.postsLoaded !== '1';
             var message = empty.querySelector('p');
-            if (message) message.textContent = onlySaved ? '当前条件下没有收藏的帖子，可以打开帖子后点击收藏。' : '没有找到匹配的帖子，试试其他关键词或标签。';
+            if (message) message.textContent = onlySaved ? '当前条件下没有收藏的帖子，可以打开帖子后点击收藏。' : '没有找到匹配的帖子，试试其他关键词、分类或标签。';
         }
     }
     function initPostFilters(posts) {
         var search = document.querySelector('.archive-search');
         if (!search || document.getElementById('postTagFilter')) return;
         var filters = document.createElement('div'); filters.className = 'post-extra-filters';
-        filters.innerHTML = '<select id="postTagFilter" aria-label="按帖子标签筛选"><option value="">所有标签</option></select><button id="postBookmarkFilter" type="button" aria-pressed="false">只看收藏</button><span class="feature-status">收藏保存在当前浏览器</span>';
+        var cats = Array.from(new Set(posts.map(function (p) { return String(p.category || '').trim(); }).filter(Boolean))).sort();
+        filters.innerHTML =
+            '<div class="post-type-pills" id="postTypeFilter" role="group" aria-label="按内容形态筛选">' +
+                '<button type="button" data-post-type-filter="" aria-pressed="true">全部</button>' +
+                '<button type="button" data-post-type-filter="article" aria-pressed="false">长文</button>' +
+                '<button type="button" data-post-type-filter="moment" aria-pressed="false">轻动态</button>' +
+                '<button type="button" data-post-type-filter="note" aria-pressed="false">笔记</button>' +
+            '</div>' +
+            (cats.length ? '<select id="postCategoryFilter" aria-label="按文章分类筛选"><option value="">全部分类</option></select>' : '') +
+            '<select id="postTagFilter" aria-label="按帖子标签筛选"><option value="">所有标签</option></select>' +
+            '<button id="postBookmarkFilter" type="button" aria-pressed="false">只看收藏</button>' +
+            '<span class="feature-status">收藏保存在当前浏览器</span>';
         search.after(filters);
-        var select = filters.querySelector('select');
+        var catSelect = filters.querySelector('#postCategoryFilter');
+        if (catSelect) {
+            cats.forEach(function (c) {
+                var opt = document.createElement('option'); opt.value = c; opt.textContent = c; catSelect.appendChild(opt);
+            });
+            catSelect.addEventListener('change', filterPosts);
+        }
+        var select = filters.querySelector('#postTagFilter');
         Array.from(new Set(posts.flatMap(function (post) { return Array.isArray(post.tags) ? post.tags : []; }))).sort().forEach(function (tag) {
             var option = document.createElement('option'); option.value = tag; option.textContent = '#' + tag; select.appendChild(option);
         });
         select.addEventListener('change', filterPosts);
-        filters.querySelector('button').addEventListener('click', function (event) {
+        filters.querySelectorAll('[data-post-type-filter]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                filters.querySelectorAll('[data-post-type-filter]').forEach(function (b) { b.setAttribute('aria-pressed', String(b === btn)); });
+                filterPosts();
+            });
+        });
+        filters.querySelector('#postBookmarkFilter').addEventListener('click', function (event) {
             var button = event.currentTarget; button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true')); filterPosts();
         });
     }
@@ -240,6 +324,9 @@
         if (clear) clear.addEventListener('click', function () {
             input.value = '';
             var tag = document.getElementById('postTagFilter'); if (tag) tag.value = '';
+            var cat = document.getElementById('postCategoryFilter'); if (cat) cat.value = '';
+            var typeBar = document.getElementById('postTypeFilter');
+            if (typeBar) typeBar.querySelectorAll('[data-post-type-filter]').forEach(function (b, idx) { b.setAttribute('aria-pressed', String(idx === 0)); });
             var saved = document.getElementById('postBookmarkFilter'); if (saved) saved.setAttribute('aria-pressed', 'false');
             filterPosts(); input.focus();
         });

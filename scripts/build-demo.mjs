@@ -112,7 +112,7 @@ function buildStaticAdminPages() {
     <script src="../demo-mock.js?v=1.0.0"></script>
     <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=1.0.0">
-    <link rel="stylesheet" href="../style/admin-glass.css?v=1.0.0">
+    <link rel="stylesheet" href="../style/admin-glass.css?v=1.1.0">
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -373,14 +373,41 @@ function buildDemoMockJs() {
 
         if (ep === 'favorability.php') {
             const list = await getStore('favorability');
+            const c = await getStore('content');
+            const rules = c.favorability_rules || { tiers: [], unknown_label: '未知', unknown_message: '暂未公开具体好感度数值', not_found_title: '没有找到记录', not_found_message: '这个名字暂时不在公开名单中，可能尚未录入或同步。' };
             if (method === 'GET') {
-                if (action === 'list') return jsonRes({ success: true, data: list });
+                if (action === 'list') return jsonRes({ success: true, data: list, rules });
+                if (action === 'rules') return jsonRes({ success: true, data: rules });
                 const q = (u.searchParams.get('username') || '').trim().toLowerCase();
                 const hit = list.find((r) => String(r.username || '').toLowerCase() === q);
-                return hit ? jsonRes({ success: true, found: true, data: hit }) : jsonRes({ success: true, found: false });
+                return hit ? jsonRes({ success: true, found: true, data: hit, rules }) : jsonRes({ success: true, found: false, rules });
+            }
+            if (action === 'save_rules') {
+                c.favorability_rules = body.rules || body;
+                setStore('content', c);
+                return jsonRes({ success: true, message: '好感度分段寄语已保存（本地演示）', data: c.favorability_rules });
+            }
+            if (action === 'batch_delete') {
+                const targets = new Set((body.usernames || []).map((x) => String(x).trim().toLowerCase()));
+                const next = list.filter((r) => !targets.has(String(r.username || '').toLowerCase()));
+                setStore('favorability', next);
+                return jsonRes({ success: true, deleted: list.length - next.length, data: next });
+            }
+            if (action === 'batch_update') {
+                const targets = new Set((body.usernames || []).map((x) => String(x).trim().toLowerCase()));
+                let updated = 0;
+                const next = list.map((r) => {
+                    if (targets.has(String(r.username || '').toLowerCase())) {
+                        updated++;
+                        return { username: r.username, score: Number(body.score), update_date: body.update_date || '2026-12-07' };
+                    }
+                    return r;
+                });
+                setStore('favorability', next);
+                return jsonRes({ success: true, updated, data: next });
             }
             if (action === 'save') {
-                const rec = { username: body.username, score: Number(body.score), update_date: body.update_date || '2026-12-06' };
+                const rec = { username: body.username, score: Number(body.score), update_date: body.update_date || '2026-12-07' };
                 const next = list.filter((r) => r.username !== (body.original_username || body.username));
                 next.push(rec);
                 setStore('favorability', next);
@@ -522,6 +549,9 @@ function buildDemoMockJs() {
                 return jsonRes({ success: true, message: '设置已保存到本地浏览器', data: c });
             }
             if (action === 'get_all_posts') return jsonRes({ success: true, data: await getStore('posts') });
+            if (action === 'upload_post_image' || action === 'upload_post_cover') {
+                return jsonRes({ success: true, message: '演示图片已模拟插入', data: { url: 'assets/demo-cover.svg' } });
+            }
             if (action === 'save_post') {
                 const posts = await getStore('posts');
                 const rec = Object.assign({ id: body.id || ('post_' + Date.now()), created_at: '2026-12-06 12:00:00' }, body, { content: sanitizeHtmlBasic(body.content || '') });

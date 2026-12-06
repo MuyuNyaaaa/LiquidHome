@@ -8,11 +8,15 @@
         content: null,
         posts: [],
         albums: [],
+        albumsDirty: false,
+        albumOpen: new Set([0]),
         carousel: null,
         wall: [],
         messages: [],
         guest: [],
         favorability: [],
+        favSelected: new Set(),
+        favRules: null,
         tracks: [],
         netease: null,
         history: [],
@@ -67,8 +71,10 @@
         return data;
     }
 
-    function openModal(title, htmlContent) {
+    function openModal(title, htmlContent, wide = false) {
         $('#lhModalTitle').textContent = title;
+        const modal = $('.lh-modal');
+        if (modal) modal.classList.toggle('lh-modal-wide', !!wide);
         const body = $('#lhModalBody');
         body.innerHTML = htmlContent;
         $('#lhModalBackdrop').hidden = false;
@@ -77,6 +83,8 @@
 
     function closeModal() {
         $('#lhModalBackdrop').hidden = true;
+        const modal = $('.lh-modal');
+        if (modal) modal.classList.remove('lh-modal-wide');
         $('#lhModalBody').innerHTML = '';
     }
 
@@ -227,9 +235,6 @@
         $('#cSiteName').value = c.site_name || '';
         $('#cTitlePrefix').value = c.title_prefix || '';
         $('#cTitle').value = c.title || '';
-        $('#cSubtitlePrefix').value = c.subtitle_prefix || '';
-        $('#cSubtitleName').value = c.subtitle_name || '';
-        $('#cPixelText').value = c.pixel_text || '';
         $('#cIntro').value = c.intro || '';
         $('#cIcpText').value = c.icp_text || '';
         $('#cIcpUrl').value = c.icp_url || '';
@@ -302,9 +307,6 @@
                         site_name: $('#cSiteName').value.trim(),
                         title_prefix: $('#cTitlePrefix').value.trim(),
                         title: $('#cTitle').value.trim(),
-                        subtitle_prefix: $('#cSubtitlePrefix').value.trim(),
-                        subtitle_name: $('#cSubtitleName').value.trim(),
-                        pixel_text: $('#cPixelText').value.trim(),
                         intro: $('#cIntro').value,
                         icp_text: $('#cIcpText').value.trim(),
                         icp_url: $('#cIcpUrl').value.trim(),
@@ -463,7 +465,9 @@
             wrap.innerHTML = '<div class="lh-empty">暂无匹配的帖子</div>';
             return;
         }
-        wrap.innerHTML = filtered.map((p) => `
+        wrap.innerHTML = filtered.map((p) => {
+            const typeName = p.post_type === 'moment' ? '轻动态' : p.post_type === 'note' ? '笔记' : '长文';
+            return `
             <div class="lh-item" data-post-id="${esc(p.id)}">
                 <label class="lh-row" style="align-items:flex-start;">
                     <input type="checkbox" class="post-cb" value="${esc(p.id)}" style="margin-top:4px;">
@@ -471,6 +475,8 @@
                         <div class="lh-item-title">
                             ${p.pinned ? '<span class="lh-badge lh-badge-accent">置顶</span> ' : ''}
                             ${p.published ? '<span class="lh-badge lh-badge-ok">已发布</span>' : '<span class="lh-badge lh-badge-warn">草稿</span>'}
+                            <span class="lh-badge">${typeName}</span>
+                            ${p.category ? `<span class="lh-badge">${esc(p.category)}</span>` : ''}
                             ${esc(p.title)}
                         </div>
                         <div class="lh-item-meta">
@@ -486,37 +492,325 @@
                     <button type="button" class="lh-btn lh-btn-sm lh-btn-danger post-del">删除</button>
                 </div>
             </div>
-        `).join('');
+        `;
+        }).join('');
+    }
+
+    function safeBlogUrl(u, allowImages = false) {
+        const s = String(u || '').trim();
+        if (/^(?:uploads|assets)\/[a-zA-Z0-9_./-]+\.(?:jpe?g|png|gif|webp|svg)$/i.test(s) && !s.includes('..')) {
+            if (s.toLowerCase().startsWith('uploads/') && /\.svg$/i.test(s)) return '';
+            return s;
+        }
+        if (allowImages && /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(s)) return s;
+        return /^https?:\/\/[^\s<>"']+$/i.test(s) ? s : '';
+    }
+
+    function inlineMd(text) {
+        let s = esc(text);
+        const codeTokens = [];
+        s = s.replace(/`([^`]+)`/g, (_, code) => {
+            const idx = codeTokens.length;
+            codeTokens.push(`<code>${code}</code>`);
+            return `@@CODE_${idx}@@`;
+        });
+        s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;([^&]*)&quot;)?\)/g, (_, alt, url) => {
+            const clean = safeBlogUrl(url, true);
+            return clean ? `<img src="${esc(clean)}" alt="${alt}">` : esc(url);
+        });
+        s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
+            const clean = safeBlogUrl(url, false);
+            return clean ? `<a href="${esc(clean)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
+        });
+        s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+        s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+        s = s.replace(/@@CODE_(\d+)@@/g, (_, idx) => codeTokens[Number(idx)] || '');
+        return s;
+    }
+
+    function markdownToHtml(md) {
+        const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+        const out = [];
+        let i = 0;
+        while (i < lines.length) {
+            const line = lines[i];
+            if (!line.trim()) { i++; continue; }
+            const fence = line.match(/^```([^\s`]*)\s*$/);
+            if (fence) {
+                const lang = fence[1] ? ` class="language-${esc(fence[1].replace(/[^a-z0-9_-]/gi, ''))}"` : '';
+                const buf = [];
+                i++;
+                while (i < lines.length && !/^```\s*$/.test(lines[i])) { buf.push(esc(lines[i])); i++; }
+                i++;
+                out.push(`<pre><code${lang}>${buf.join('\n')}</code></pre>`);
+                continue;
+            }
+            if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+            const heading = line.match(/^(#{1,4})\s+(.+)$/);
+            if (heading) {
+                const lvl = Math.min(4, heading[1].length);
+                out.push(`<h${lvl}>${inlineMd(heading[2].trim())}</h${lvl}>`);
+                i++; continue;
+            }
+            if (/^:::tip\b/i.test(line)) {
+                const buf = [];
+                i++;
+                while (i < lines.length && !/^:::\s*$/.test(lines[i])) {
+                    if (lines[i].trim()) buf.push(`<p>${inlineMd(lines[i])}</p>`);
+                    i++;
+                }
+                i++;
+                out.push(`<div class="lh-callout">${buf.join('') || '<p>提示</p>'}</div>`);
+                continue;
+            }
+            if (/^>\s?/.test(line)) {
+                const buf = [];
+                while (i < lines.length && /^>\s?/.test(lines[i])) {
+                    const txt = lines[i].replace(/^>\s?/, '');
+                    if (txt.trim()) buf.push(`<p>${inlineMd(txt)}</p>`);
+                    i++;
+                }
+                out.push(`<blockquote>${buf.join('')}</blockquote>`);
+                continue;
+            }
+            if (/^[-*+]\s+/.test(line)) {
+                const items = [];
+                while (i < lines.length && /^[-*+]\s+/.test(lines[i])) {
+                    let itemTxt = lines[i].replace(/^[-*+]\s+/, '');
+                    itemTxt = itemTxt.replace(/^\[x\]\s+/i, '☑ ').replace(/^\[\s\]\s+/, '☐ ');
+                    items.push(`<li>${inlineMd(itemTxt)}</li>`);
+                    i++;
+                }
+                out.push(`<ul>${items.join('')}</ul>`);
+                continue;
+            }
+            if (/^\d+\.\s+/.test(line)) {
+                const items = [];
+                while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
+                    items.push(`<li>${inlineMd(lines[i].replace(/^\d+\.\s+/, ''))}</li>`);
+                    i++;
+                }
+                out.push(`<ol>${items.join('')}</ol>`);
+                continue;
+            }
+            if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+                const splitRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+                const heads = splitRow(line);
+                i += 2;
+                const rows = [];
+                while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+                    rows.push(splitRow(lines[i]));
+                    i++;
+                }
+                out.push(
+                    `<table><thead><tr>${heads.map((h) => `<th>${inlineMd(h)}</th>`).join('')}</tr></thead>` +
+                    `<tbody>${rows.map((r) => `<tr>${heads.map((_, ci) => `<td>${inlineMd(r[ci] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+                );
+                continue;
+            }
+            const pBuf = [];
+            while (
+                i < lines.length && lines[i].trim() &&
+                !/^(#{1,4}\s+|```|>\s?|[-*+]\s+|\d+\.\s+|:::|(\*{3,}|-{3,}|_{3,})\s*$)/.test(lines[i])
+            ) {
+                pBuf.push(inlineMd(lines[i].trim()));
+                i++;
+            }
+            out.push(`<p>${pBuf.join('<br>')}</p>`);
+        }
+        return out.join('\n');
+    }
+
+    function previewHtmlForAdmin(html) {
+        return String(html || '').replace(/(<img\b[^>]*\bsrc=["'])(uploads\/[^"']+)/gi, '$1../$2');
     }
 
     function openPostEditor(post = null) {
-        const p = post || { id: '', title: '', subtitle: '', content: '', cover: '', tags: [], published: true, pinned: false, scheduled_at: '', novel_mode: false, chars_per_page: 1800 };
-        const body = openModal(p.id ? '编辑帖子' : '撰写新帖子', `
-            <div class="lh-field"><label>标题</label><input class="lh-input" id="epTitle" value="${esc(p.title)}"></div>
-            <div class="lh-field"><label>摘要 / 副标题</label><input class="lh-input" id="epSub" value="${esc(p.subtitle || '')}"></div>
+        const isEdit = !!(post && post.id);
+        const defaultFormat = isEdit ? (post.format === 'markdown' ? 'markdown' : 'html') : 'markdown';
+        const p = Object.assign({
+            id: '', title: '', subtitle: '', category: '', post_type: 'article',
+            format: defaultFormat, content_md: '', content: '', cover: '', tags: [],
+            published: true, pinned: false, scheduled_at: '', novel_mode: false, chars_per_page: 1800
+        }, post || {});
+        const categories = Array.from(new Set(state.posts.map((x) => x.category).filter(Boolean)));
+        const body = openModal(p.id ? '编辑文章 / 动态' : '撰写新文章', `
             <div class="lh-grid-2">
-                <div class="lh-field"><label>标签（英文逗号分隔）</label><input class="lh-input" id="epTags" value="${esc((p.tags || []).join(', '))}"></div>
-                <div class="lh-field"><label>定时发布时间（可选，如 2026-12-31 20:00）</label><input class="lh-input" id="epSched" value="${esc(p.scheduled_at || '')}"></div>
-            </div>
-            <div class="lh-field">
-                <label>封面图地址（可填链接或上传）</label>
-                <div class="lh-row">
-                    <input class="lh-input" id="epCover" value="${esc(p.cover || '')}" style="flex:1;">
-                    <input type="file" id="epCoverFile" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
-                    <button type="button" class="lh-btn lh-btn-sm" id="epUploadCoverBtn">上传封面</button>
+                <div class="lh-field"><label>标题</label><input class="lh-input" id="epTitle" value="${esc(p.title)}" placeholder="输入一个清晰的标题"></div>
+                <div class="lh-grid-2">
+                    <div class="lh-field">
+                        <label>内容形态</label>
+                        <select class="lh-select" id="epType">
+                            <option value="article" ${p.post_type === 'article' ? 'selected' : ''}>长文文章</option>
+                            <option value="moment" ${p.post_type === 'moment' ? 'selected' : ''}>轻动态（列表直出）</option>
+                            <option value="note" ${p.post_type === 'note' ? 'selected' : ''}>随手笔记</option>
+                        </select>
+                    </div>
+                    <div class="lh-field">
+                        <label>博客分类</label>
+                        <input class="lh-input" id="epCategory" list="epCatOptions" value="${esc(p.category || '')}" placeholder="如：技术、日常">
+                        <datalist id="epCatOptions">${categories.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+                    </div>
                 </div>
             </div>
-            <div class="lh-field"><label>正文内容（支持安全 HTML 排版标签）</label><textarea class="lh-textarea" id="epContent" rows="10">${esc(p.content || '')}</textarea></div>
-            <div class="lh-row" style="margin-bottom:14px;flex-wrap:wrap;gap:14px;">
-                <label class="lh-switch"><input type="checkbox" id="epPub" ${p.published ? 'checked' : ''}><span>公开发布</span></label>
-                <label class="lh-switch"><input type="checkbox" id="epPin" ${p.pinned ? 'checked' : ''}><span>置顶</span></label>
-                <label class="lh-switch"><input type="checkbox" id="epNovel" ${p.novel_mode ? 'checked' : ''}><span>小说分页模式</span></label>
-                <label class="lh-row" style="gap:6px;font-size:13px;"><span>每页字数</span><input class="lh-input" type="number" id="epChars" min="300" max="10000" step="100" value="${esc(p.chars_per_page || 1800)}" style="width:96px;"></label>
+            <div class="lh-field"><label>摘要 / 副标题（留空则自动截取正文前段）</label><input class="lh-input" id="epSub" value="${esc(p.subtitle || '')}"></div>
+            <div class="lh-grid-3">
+                <div class="lh-field"><label>标签（英文逗号分隔）</label><input class="lh-input" id="epTags" value="${esc((p.tags || []).join(', '))}"></div>
+                <div class="lh-field"><label>定时发布（可选，如 2026-12-31 20:00）</label><input class="lh-input" id="epSched" value="${esc(p.scheduled_at || '')}"></div>
+                <div class="lh-field">
+                    <label>封面图（可填链接或上传）</label>
+                    <div class="lh-row" style="flex-wrap:nowrap;">
+                        <input class="lh-input" id="epCover" value="${esc(p.cover || '')}" style="flex:1;min-width:0;">
+                        <input type="file" id="epCoverFile" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+                        <button type="button" class="lh-btn lh-btn-sm" id="epUploadCoverBtn">上传</button>
+                    </div>
+                </div>
+            </div>
+            <div class="lh-md-bar">
+                <div class="lh-md-tools" id="epMdTools">
+                    <button type="button" data-md="h2" title="二级标题">H2</button>
+                    <button type="button" data-md="h3" title="三级标题">H3</button>
+                    <button type="button" data-md="bold" title="加粗"><b>B</b></button>
+                    <button type="button" data-md="italic" title="斜体"><i>I</i></button>
+                    <button type="button" data-md="strike" title="删除线"><s>S</s></button>
+                    <button type="button" data-md="quote" title="引用">&gt; 引用</button>
+                    <button type="button" data-md="code" title="行内代码">` + "`代码`" + `</button>
+                    <button type="button" data-md="codeblock" title="代码块">代码块</button>
+                    <button type="button" data-md="ul" title="无序列表">• 列表</button>
+                    <button type="button" data-md="todo" title="任务清单">☑ 任务</button>
+                    <button type="button" data-md="callout" title="高亮提示框">💡 提示</button>
+                    <button type="button" data-md="hr" title="分割线">―</button>
+                    <button type="button" data-md="link" title="超链接">🔗 链接</button>
+                    <button type="button" id="epInsertImgBtn" title="上传图片并插入正文">🖼 插图</button>
+                    <input type="file" id="epBodyImgFile" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden>
+                </div>
+                <div class="lh-row" style="gap:6px;">
+                    <select class="lh-select" id="epFormat" style="width:auto;padding:5px 10px;font-size:12.5px;">
+                        <option value="markdown" ${p.format === 'markdown' ? 'selected' : ''}>Markdown 写作</option>
+                        <option value="html" ${p.format === 'html' ? 'selected' : ''}>HTML 源码</option>
+                    </select>
+                    <select class="lh-select" id="epViewMode" style="width:auto;padding:5px 10px;font-size:12.5px;">
+                        <option value="split">分屏预览</option>
+                        <option value="edit">仅编辑</option>
+                        <option value="preview">仅预览</option>
+                    </select>
+                </div>
+            </div>
+            <div class="lh-editor-split" id="epSplit">
+                <div class="lh-editor-pane">
+                    <textarea class="lh-textarea lh-editor-textarea" id="epContent" placeholder="支持 Markdown 语法，或直接拖拽 / 粘贴截图上传插图...">${esc(p.format === 'markdown' ? (p.content_md || '') : (p.content || ''))}</textarea>
+                </div>
+                <div class="lh-editor-preview" id="epPreview"></div>
+            </div>
+            <div class="lh-row" style="justify-content:space-between;margin:10px 0 14px;">
+                <span id="epStats" style="font-size:12.5px;color:var(--g-text-2);">0 字 · 约 1 分钟阅读</span>
+                <div class="lh-row" style="gap:14px;">
+                    <label class="lh-switch"><input type="checkbox" id="epPub" ${p.published ? 'checked' : ''}><span>公开发布</span></label>
+                    <label class="lh-switch"><input type="checkbox" id="epPin" ${p.pinned ? 'checked' : ''}><span>置顶</span></label>
+                    <label class="lh-switch"><input type="checkbox" id="epNovel" ${p.novel_mode ? 'checked' : ''}><span>小说分页</span></label>
+                    <label class="lh-row" style="gap:6px;font-size:13px;"><span>每页字数</span><input class="lh-input" type="number" id="epChars" min="300" max="10000" step="100" value="${esc(p.chars_per_page || 1800)}" style="width:86px;padding:6px 8px;"></label>
+                </div>
             </div>
             <div class="lh-row" style="justify-content:flex-end;">
                 <button type="button" class="lh-btn lh-btn-primary" id="epSaveBtn">保存帖子</button>
             </div>
-        `);
+        `, true);
+
+        const ta = $('#epContent', body);
+        const fmtSel = $('#epFormat', body);
+        const viewSel = $('#epViewMode', body);
+        const split = $('#epSplit', body);
+        const preview = $('#epPreview', body);
+        const statsEl = $('#epStats', body);
+
+        const renderPreview = () => {
+            const raw = ta.value;
+            const fmt = fmtSel.value;
+            const html = fmt === 'markdown' ? markdownToHtml(raw) : raw;
+            preview.innerHTML = previewHtmlForAdmin(html) || '<p style="color:var(--g-text-3);">预览区：在左侧输入内容后实时显示效果</p>';
+            const tmp = document.createElement('div');
+            tmp.innerHTML = html;
+            const chars = Array.from((tmp.textContent || '').replace(/\s+/g, '')).length;
+            statsEl.textContent = `${chars} 字 · 约 ${Math.max(1, Math.ceil(chars / 350))} 分钟阅读`;
+            $('#epMdTools', body).style.opacity = fmt === 'markdown' ? '1' : '.45';
+        };
+
+        const insertAtCursor = (before, after = '', placeholder = '') => {
+            const start = ta.selectionStart ?? ta.value.length;
+            const end = ta.selectionEnd ?? start;
+            const selected = ta.value.slice(start, end) || placeholder;
+            const insert = before + selected + after;
+            ta.value = ta.value.slice(0, start) + insert + ta.value.slice(end);
+            const curStart = start + before.length;
+            ta.focus();
+            ta.setSelectionRange(curStart, curStart + selected.length);
+            renderPreview();
+        };
+
+        const uploadInlineImages = async (files) => {
+            for (const file of Array.from(files || []).slice(0, 6)) {
+                if (!/^image\/(jpeg|png|gif|webp)$/i.test(file.type || '')) continue;
+                const fd = new FormData();
+                fd.append('image', file);
+                fd.append('csrf_token', csrfToken);
+                try {
+                    const res = await request('api.php?action=upload_post_image', { method: 'POST', body: fd });
+                    const url = res.data.url;
+                    if (fmtSel.value === 'markdown') {
+                        insertAtCursor(`\n![图片](${url})\n`, '');
+                    } else {
+                        insertAtCursor(`\n<p><img src="${url}" alt="图片"></p>\n`, '');
+                    }
+                    toast('正文插图已插入');
+                } catch (err) { toast(err.message, true); }
+            }
+        };
+
+        ta.addEventListener('input', renderPreview);
+        fmtSel.addEventListener('change', renderPreview);
+        viewSel.addEventListener('change', () => {
+            split.className = 'lh-editor-split' + (viewSel.value === 'edit' ? ' mode-edit' : viewSel.value === 'preview' ? ' mode-preview' : '');
+        });
+        ta.addEventListener('paste', (e) => {
+            const files = e.clipboardData && e.clipboardData.files;
+            if (files && files.length && Array.from(files).some((f) => f.type.startsWith('image/'))) {
+                e.preventDefault();
+                uploadInlineImages(files);
+            }
+        });
+        ta.addEventListener('dragover', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault(); });
+        ta.addEventListener('drop', (e) => {
+            const files = e.dataTransfer && e.dataTransfer.files;
+            if (files && files.length) { e.preventDefault(); uploadInlineImages(files); }
+        });
+
+        $('#epMdTools', body).addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-md]');
+            if (!btn) return;
+            const kind = btn.getAttribute('data-md');
+            if (kind === 'h2') insertAtCursor('\n## ', '\n', '小节标题');
+            else if (kind === 'h3') insertAtCursor('\n### ', '\n', '子标题');
+            else if (kind === 'bold') insertAtCursor('**', '**', '加粗文字');
+            else if (kind === 'italic') insertAtCursor('*', '*', '斜体文字');
+            else if (kind === 'strike') insertAtCursor('~~', '~~', '删除内容');
+            else if (kind === 'quote') insertAtCursor('\n> ', '\n', '引用内容');
+            else if (kind === 'code') insertAtCursor('`', '`', 'code');
+            else if (kind === 'codeblock') insertAtCursor('\n```\n', '\n```\n', '// 代码片段');
+            else if (kind === 'ul') insertAtCursor('\n- ', '\n', '列表项');
+            else if (kind === 'todo') insertAtCursor('\n- [ ] ', '\n', '待办事项');
+            else if (kind === 'callout') insertAtCursor('\n:::tip\n', '\n:::\n', '补充一段提醒说明');
+            else if (kind === 'hr') insertAtCursor('\n---\n', '');
+            else if (kind === 'link') insertAtCursor('[', '](https://example.com)', '链接文字');
+        });
+
+        $('#epInsertImgBtn', body).addEventListener('click', () => $('#epBodyImgFile', body).click());
+        $('#epBodyImgFile', body).addEventListener('change', (e) => {
+            uploadInlineImages(e.target.files);
+            e.target.value = '';
+        });
+
+        renderPreview();
 
         $('#epUploadCoverBtn', body).addEventListener('click', () => $('#epCoverFile', body).click());
         $('#epCoverFile', body).addEventListener('change', async () => {
@@ -533,6 +827,9 @@
         });
 
         $('#epSaveBtn', body).addEventListener('click', async () => {
+            const fmt = fmtSel.value;
+            const rawText = ta.value;
+            const compiledHtml = fmt === 'markdown' ? markdownToHtml(rawText) : rawText;
             try {
                 await request('api.php?action=save_post', {
                     method: 'POST',
@@ -540,8 +837,12 @@
                         id: p.id,
                         title: $('#epTitle', body).value.trim(),
                         subtitle: $('#epSub', body).value.trim(),
+                        category: $('#epCategory', body).value.trim(),
+                        post_type: $('#epType', body).value,
+                        format: fmt,
+                        content_md: fmt === 'markdown' ? rawText : '',
+                        content: compiledHtml,
                         cover: $('#epCover', body).value.trim(),
-                        content: $('#epContent', body).value,
                         tags: $('#epTags', body).value.split(',').map((s) => s.trim()).filter(Boolean),
                         scheduled_at: $('#epSched', body).value.trim(),
                         published: $('#epPub', body).checked,
@@ -612,10 +913,51 @@
     }
 
     // ---------- 4. 照片墙 ----------
+    function setAlbumsDirty(flag) {
+        state.albumsDirty = !!flag;
+        const badge = $('#albumsDirtyBadge');
+        const btn = $('#saveAlbumsBtn');
+        if (badge) badge.hidden = !state.albumsDirty;
+        if (btn) btn.classList.toggle('lh-btn-dirty', state.albumsDirty);
+    }
+
+    function isRawPhotoName(caption) {
+        return /^(photo_[a-f0-9]+|[a-f0-9]{24,}|\d{8,})$/i.test(String(caption || '').trim());
+    }
+
+    function albumAllPhotos(album) {
+        const direct = Array.isArray(album.photos) ? album.photos : [];
+        const tl = (Array.isArray(album.timeline) ? album.timeline : []).reduce((acc, n) => acc.concat(Array.isArray(n.photos) ? n.photos : []), []);
+        return direct.concat(tl);
+    }
+
     async function loadPhotos() {
         const res = await request('photo-wall.php');
         state.albums = Array.isArray(res.data) ? res.data : [];
+        if (state.albums.length && state.albumOpen.size === 0) state.albumOpen.add(0);
+        setAlbumsDirty(false);
         renderAlbums();
+    }
+
+    function renderPhotoTile(ph, pi, moveOptionsHtml, isNode = false) {
+        const rawHint = isRawPhotoName(ph.caption);
+        const delCls = isNode ? 'node-ph-del-btn' : 'ph-del-btn';
+        const capCls = isNode ? 'node-ph-caption' : 'ph-caption';
+        const idxAttr = isNode ? `data-node-photo-idx="${pi}"` : `data-photo-idx="${pi}"`;
+        return `
+            <div class="lh-photo-card" ${idxAttr}>
+                <div class="lh-photo-thumb-wrap">
+                    <img class="ph-zoom-img" data-full-url="${esc(ph.preview_url || ph.url)}" src="${esc(mediaPreviewUrl(ph.thumbnail || ph.url))}" alt="${esc(ph.caption || '')}">
+                    <div class="lh-photo-overlay">
+                        <button type="button" class="ph-move-left" title="左移">←</button>
+                        <button type="button" class="ph-move-right" title="右移">→</button>
+                        <button type="button" class="is-del ${delCls}" title="删除">×</button>
+                    </div>
+                </div>
+                <input class="lh-input ${capCls}" style="padding:6px 10px;font-size:12.5px;" placeholder="${rawHint ? '自动隐藏文件名 · 可改说明' : '照片说明（可留空）'}" value="${esc(ph.caption || '')}">
+                ${moveOptionsHtml ? `<select class="lh-select lh-photo-move" aria-label="移动到其他分组">${moveOptionsHtml}</select>` : ''}
+            </div>
+        `;
     }
 
     function renderAlbums() {
@@ -624,101 +966,246 @@
             wrap.innerHTML = '<div class="lh-empty">暂无相册，点击「+ 新建相册」开始创建</div>';
             return;
         }
-        wrap.innerHTML = state.albums.map((album, ai) => `
-            <div class="lh-card" data-album-idx="${ai}">
-                <div class="lh-row" style="justify-content:space-between;margin-bottom:12px;">
-                    <div class="lh-grid-3" style="flex:1;">
-                        <input class="lh-input alb-title" placeholder="相册标题" value="${esc(album.title)}">
-                        <input class="lh-input alb-date" placeholder="日期（如 2026.12）" value="${esc(album.date || '')}">
-                        <input class="lh-input alb-desc" placeholder="相册简介" value="${esc(album.description || '')}">
+        const toggleBtn = $('#toggleAlbumsBtn');
+        const allOpen = state.albums.every((_, i) => state.albumOpen.has(i));
+        if (toggleBtn) toggleBtn.textContent = allOpen ? '全部折叠' : '全部展开';
+
+        wrap.innerHTML = state.albums.map((album, ai) => {
+            const allPhotos = albumAllPhotos(album);
+            const coverPh = allPhotos[0];
+            const nodes = Array.isArray(album.timeline) ? album.timeline : [];
+            const directPhotos = Array.isArray(album.photos) ? album.photos : [];
+            const isOpen = state.albumOpen.has(ai);
+            const buildMoveSelect = (currentLoc) => {
+                const opts = [`<option value="">移动到...</option>`];
+                nodes.forEach((n, ti) => {
+                    if (currentLoc !== `node:${ti}`) opts.push(`<option value="node:${ti}">→ ${esc(n.title || '节点 ' + (ti + 1))}</option>`);
+                });
+                if (currentLoc !== 'direct') opts.push(`<option value="direct">→ 未归档照片</option>`);
+                return opts.length > 1 ? opts.join('') : '';
+            };
+
+            return `
+            <div class="lh-card lh-album-card ${isOpen ? '' : 'is-collapsed'}" data-album-idx="${ai}">
+                <div class="lh-album-head" data-toggle-album="${ai}">
+                    <div class="lh-album-summary">
+                        ${coverPh ? `<img class="lh-album-thumb" src="${esc(mediaPreviewUrl(coverPh.thumbnail || coverPh.url))}" alt="">` : '<div class="lh-album-thumb-empty">空</div>'}
+                        <div style="min-width:0;">
+                            <div class="lh-row" style="gap:8px;">
+                                <strong style="font-size:15px;">${esc(album.title || '未命名相册')}</strong>
+                                ${album.date ? `<span class="lh-badge">${esc(album.date)}</span>` : ''}
+                                <span class="lh-badge lh-badge-accent">${allPhotos.length} 张</span>
+                                <span class="lh-badge">${nodes.length} 节点</span>
+                            </div>
+                            ${album.description ? `<div style="font-size:12.5px;color:var(--g-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(album.description)}</div>` : ''}
+                        </div>
                     </div>
-                    <div class="lh-row">
-                        <input type="file" class="alb-upload-input" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden>
-                        <button type="button" class="lh-btn lh-btn-sm alb-upload-btn">+ 上传照片</button>
+                    <div class="lh-row" onclick="event.stopPropagation()">
+                        <button type="button" class="lh-btn lh-btn-sm alb-up-btn" ${ai === 0 ? 'disabled' : ''} title="上移相册">↑</button>
+                        <button type="button" class="lh-btn lh-btn-sm alb-down-btn" ${ai === state.albums.length - 1 ? 'disabled' : ''} title="下移相册">↓</button>
+                        <button type="button" class="lh-btn lh-btn-sm alb-clean-cap-btn" title="将相机编号/哈希文件名说明清空">清理杂乱图注</button>
+                        <button type="button" class="lh-btn lh-btn-sm alb-toggle-btn">${isOpen ? '收起' : '展开管理'}</button>
                         <button type="button" class="lh-btn lh-btn-sm lh-btn-danger alb-del-btn">删除相册</button>
                     </div>
                 </div>
-                <div class="lh-photo-grid">
-                    ${(album.photos || []).map((ph, pi) => `
-                        <div class="lh-photo-tile" data-photo-idx="${pi}">
-                            <img src="${esc(mediaPreviewUrl(ph.thumbnail || ph.url))}" alt="${esc(ph.caption || '')}">
-                            <input class="lh-input ph-caption" placeholder="照片说明" value="${esc(ph.caption || '')}">
-                            <button type="button" class="lh-btn lh-btn-sm lh-btn-danger ph-del-btn">移除</button>
-                        </div>
-                    `).join('')}
-                </div>
-                <div class="lh-timeline-list" style="margin-top:14px;border-top:1px solid var(--lh-border);padding-top:12px;">
-                    <div class="lh-row" style="justify-content:space-between;margin-bottom:8px;">
-                        <span class="lh-muted" style="font-size:12px;">时间线节点（${(album.timeline || []).length} 个）</span>
-                        <button type="button" class="lh-btn lh-btn-sm alb-add-node">+ 添加时间线节点</button>
+                <div class="lh-album-body">
+                    <div class="lh-grid-3">
+                        <div class="lh-field" style="margin:0;"><label>相册标题</label><input class="lh-input alb-title" placeholder="相册标题" value="${esc(album.title)}"></div>
+                        <div class="lh-field" style="margin:0;"><label>相册日期</label><input class="lh-input alb-date" placeholder="例如 2026.12" value="${esc(album.date || '')}"></div>
+                        <div class="lh-field" style="margin:0;"><label>相册简介</label><input class="lh-input alb-desc" placeholder="相册简介（可选）" value="${esc(album.description || '')}"></div>
                     </div>
-                    ${(album.timeline || []).map((node, ni) => `
-                        <div class="lh-card" style="padding:12px;margin-bottom:10px;background:rgba(255,255,255,.03);" data-node-idx="${ni}">
-                            <div class="lh-row" style="justify-content:space-between;margin-bottom:8px;">
+
+                    <div class="lh-row" style="justify-content:space-between;">
+                        <strong style="font-size:14px;">时间线节点（${nodes.length} 个）</strong>
+                        <button type="button" class="lh-btn lh-btn-sm lh-btn-primary alb-add-node">+ 添加时间线节点</button>
+                    </div>
+
+                    ${nodes.map((node, ni) => `
+                        <div class="lh-node-card" data-node-idx="${ni}">
+                            <div class="lh-row" style="justify-content:space-between;">
                                 <div class="lh-grid-3" style="flex:1;">
                                     <input class="lh-input node-title" placeholder="节点标题（如 Day 1）" value="${esc(node.title || '')}">
                                     <input class="lh-input node-date" placeholder="节点日期" value="${esc(node.date || '')}">
-                                    <input class="lh-input node-desc" placeholder="节点描述" value="${esc(node.description || '')}">
+                                    <input class="lh-input node-desc" placeholder="节点描述（可选）" value="${esc(node.description || '')}">
                                 </div>
                                 <div class="lh-row">
-                                    <input type="file" class="node-upload-input" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden>
-                                    <button type="button" class="lh-btn lh-btn-sm node-upload-btn">+ 传图到此节点</button>
+                                    <span class="lh-badge">${(node.photos || []).length} 张</span>
+                                    <button type="button" class="lh-btn lh-btn-sm node-up-btn" ${ni === 0 ? 'disabled' : ''} title="上移节点">↑</button>
+                                    <button type="button" class="lh-btn lh-btn-sm node-down-btn" ${ni === nodes.length - 1 ? 'disabled' : ''} title="下移节点">↓</button>
                                     <button type="button" class="lh-btn lh-btn-sm lh-btn-danger node-del-btn">删节点</button>
                                 </div>
                             </div>
-                            <div class="lh-photo-grid">
-                                ${(node.photos || []).map((ph, pi) => `
-                                    <div class="lh-photo-tile" data-node-photo-idx="${pi}">
-                                        <img src="${esc(mediaPreviewUrl(ph.thumbnail || ph.url))}" alt="${esc(ph.caption || '')}">
-                                        <input class="lh-input node-ph-caption" placeholder="照片说明" value="${esc(ph.caption || '')}">
-                                        <button type="button" class="lh-btn lh-btn-sm lh-btn-danger node-ph-del-btn">移除</button>
-                                    </div>
-                                `).join('')}
-                            </div>
+                            <label class="lh-dropzone node-dropzone">
+                                <span>拖拽多张图片到这里，或点击上传到此时间线节点（单次最多 8 张）</span>
+                                <span class="lh-btn lh-btn-sm">+ 选择照片</span>
+                                <input type="file" class="node-upload-input" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden>
+                            </label>
+                            ${(node.photos || []).length ? `
+                                <div class="lh-photo-grid">
+                                    ${(node.photos || []).map((ph, pi) => renderPhotoTile(ph, pi, buildMoveSelect(`node:${ni}`), true)).join('')}
+                                </div>
+                            ` : ''}
                         </div>
                     `).join('')}
+
+                    <div style="border-top:1px solid var(--g-hair);padding-top:12px;">
+                        <div class="lh-row" style="justify-content:space-between;margin-bottom:10px;">
+                            <span style="font-size:13px;color:var(--g-text-2);">未归档直属照片（${directPhotos.length} 张，前台排在时间线下方）</span>
+                            <div>
+                                <input type="file" class="alb-upload-input" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden>
+                                <button type="button" class="lh-btn lh-btn-sm alb-upload-btn">+ 上传到直属区</button>
+                            </div>
+                        </div>
+                        ${directPhotos.length ? `
+                            <div class="lh-photo-grid">
+                                ${directPhotos.map((ph, pi) => renderPhotoTile(ph, pi, buildMoveSelect('direct'), false)).join('')}
+                            </div>
+                        ` : ''}
+                    </div>
                 </div>
             </div>
-        `).join('');
+        `;
+        }).join('');
     }
 
     function bindPhotoEvents() {
         $('#newAlbumBtn').addEventListener('click', () => {
             state.albums.unshift({ id: '', title: '新相册', date: '', description: '', photos: [], timeline: [] });
+            const shifted = new Set([0]);
+            state.albumOpen.forEach((idx) => shifted.add(idx + 1));
+            state.albumOpen = shifted;
+            setAlbumsDirty(true);
             renderAlbums();
         });
 
+        $('#toggleAlbumsBtn').addEventListener('click', () => {
+            const allOpen = state.albums.length && state.albums.every((_, i) => state.albumOpen.has(i));
+            state.albumOpen = allOpen ? new Set() : new Set(state.albums.map((_, i) => i));
+            renderAlbums();
+        });
+
+        const uploadBatchToTarget = async (files, ai, ni = null) => {
+            const list = Array.from(files || []).filter((f) => /^image\/(jpeg|png|gif|webp)$/i.test(f.type || ''));
+            if (!list.length) return;
+            const fd = new FormData();
+            fd.append('action', 'upload');
+            fd.append('csrf_token', csrfToken);
+            list.slice(0, 8).forEach((f) => fd.append('images[]', f));
+            try {
+                const res = await request('photo-wall.php', { method: 'POST', body: fd });
+                if (ni !== null) {
+                    state.albums[ai].timeline[ni].photos = (state.albums[ai].timeline[ni].photos || []).concat(res.data || []);
+                } else {
+                    state.albums[ai].photos = (state.albums[ai].photos || []).concat(res.data || []);
+                }
+                setAlbumsDirty(true);
+                renderAlbums();
+                toast(`已上传 ${res.data.length} 张照片，请点击「保存全部相册更改」生效`);
+            } catch (err) { toast(err.message, true); }
+        };
+
         $('#albumsWrap').addEventListener('click', (e) => {
+            const zoomImg = e.target.closest('.ph-zoom-img');
+            if (zoomImg) {
+                const url = zoomImg.getAttribute('data-full-url') || zoomImg.src;
+                openModal('照片预览', `<div style="text-align:center;"><img src="${esc(mediaPreviewUrl(url))}" alt="照片预览" style="max-width:100%;max-height:72vh;border-radius:14px;"></div>`);
+                return;
+            }
             const albCard = e.target.closest('[data-album-idx]');
             if (!albCard) return;
             const ai = parseInt(albCard.getAttribute('data-album-idx'), 10);
-            if (e.target.classList.contains('alb-del-btn')) {
+
+            if (e.target.closest('[data-toggle-album]') && !e.target.closest('button')) {
+                if (state.albumOpen.has(ai)) state.albumOpen.delete(ai); else state.albumOpen.add(ai);
+                renderAlbums();
+                return;
+            }
+            if (e.target.classList.contains('alb-toggle-btn')) {
+                if (state.albumOpen.has(ai)) state.albumOpen.delete(ai); else state.albumOpen.add(ai);
+                renderAlbums();
+            } else if (e.target.classList.contains('alb-up-btn') && ai > 0) {
+                const tmp = state.albums[ai - 1]; state.albums[ai - 1] = state.albums[ai]; state.albums[ai] = tmp;
+                state.albumOpen = new Set([ai - 1]);
+                setAlbumsDirty(true);
+                renderAlbums();
+            } else if (e.target.classList.contains('alb-down-btn') && ai < state.albums.length - 1) {
+                const tmp = state.albums[ai + 1]; state.albums[ai + 1] = state.albums[ai]; state.albums[ai] = tmp;
+                state.albumOpen = new Set([ai + 1]);
+                setAlbumsDirty(true);
+                renderAlbums();
+            } else if (e.target.classList.contains('alb-clean-cap-btn')) {
+                let cleared = 0;
+                const cleanList = (arr) => (arr || []).forEach((ph) => { if (isRawPhotoName(ph.caption)) { ph.caption = ''; cleared++; } });
+                cleanList(state.albums[ai].photos);
+                (state.albums[ai].timeline || []).forEach((n) => cleanList(n.photos));
+                if (cleared) setAlbumsDirty(true);
+                renderAlbums();
+                toast(cleared ? `已清理 ${cleared} 条默认文件名图注` : '当前相册没有杂乱文件名图注');
+            } else if (e.target.classList.contains('alb-del-btn')) {
                 if (!confirm('确定删除整个相册？')) return;
                 state.albums.splice(ai, 1);
+                state.albumOpen.delete(ai);
+                setAlbumsDirty(true);
                 renderAlbums();
             } else if (e.target.classList.contains('alb-upload-btn')) {
                 $('.alb-upload-input', albCard).click();
             } else if (e.target.classList.contains('ph-del-btn')) {
                 const pi = parseInt(e.target.closest('[data-photo-idx]').getAttribute('data-photo-idx'), 10);
                 state.albums[ai].photos.splice(pi, 1);
+                setAlbumsDirty(true);
                 renderAlbums();
             } else if (e.target.classList.contains('alb-add-node')) {
                 state.albums[ai].timeline = state.albums[ai].timeline || [];
                 state.albums[ai].timeline.push({ id: '', title: '新节点', date: '', description: '', photos: [] });
+                setAlbumsDirty(true);
                 renderAlbums();
+            } else if (e.target.classList.contains('node-up-btn')) {
+                const ni = parseInt(e.target.closest('[data-node-idx]').getAttribute('data-node-idx'), 10);
+                if (ni > 0) {
+                    const tl = state.albums[ai].timeline;
+                    const tmp = tl[ni - 1]; tl[ni - 1] = tl[ni]; tl[ni] = tmp;
+                    setAlbumsDirty(true);
+                    renderAlbums();
+                }
+            } else if (e.target.classList.contains('node-down-btn')) {
+                const ni = parseInt(e.target.closest('[data-node-idx]').getAttribute('data-node-idx'), 10);
+                const tl = state.albums[ai].timeline;
+                if (ni < tl.length - 1) {
+                    const tmp = tl[ni + 1]; tl[ni + 1] = tl[ni]; tl[ni] = tmp;
+                    setAlbumsDirty(true);
+                    renderAlbums();
+                }
             } else if (e.target.classList.contains('node-del-btn')) {
                 const ni = parseInt(e.target.closest('[data-node-idx]').getAttribute('data-node-idx'), 10);
+                if (!confirm('确定删除该时间线节点及其照片记录？')) return;
                 state.albums[ai].timeline.splice(ni, 1);
+                setAlbumsDirty(true);
                 renderAlbums();
-            } else if (e.target.classList.contains('node-upload-btn')) {
-                const nodeCard = e.target.closest('[data-node-idx]');
-                $('.node-upload-input', nodeCard).click();
             } else if (e.target.classList.contains('node-ph-del-btn')) {
                 const nodeCard = e.target.closest('[data-node-idx]');
                 const ni = parseInt(nodeCard.getAttribute('data-node-idx'), 10);
                 const pi = parseInt(e.target.closest('[data-node-photo-idx]').getAttribute('data-node-photo-idx'), 10);
                 state.albums[ai].timeline[ni].photos.splice(pi, 1);
+                setAlbumsDirty(true);
                 renderAlbums();
+            } else if (e.target.classList.contains('ph-move-left') || e.target.classList.contains('ph-move-right')) {
+                const dir = e.target.classList.contains('ph-move-left') ? -1 : 1;
+                const nodeCard = e.target.closest('[data-node-idx]');
+                let arr, pi;
+                if (nodeCard) {
+                    const ni = parseInt(nodeCard.getAttribute('data-node-idx'), 10);
+                    arr = state.albums[ai].timeline[ni].photos;
+                    pi = parseInt(e.target.closest('[data-node-photo-idx]').getAttribute('data-node-photo-idx'), 10);
+                } else {
+                    arr = state.albums[ai].photos;
+                    pi = parseInt(e.target.closest('[data-photo-idx]').getAttribute('data-photo-idx'), 10);
+                }
+                const target = pi + dir;
+                if (arr && target >= 0 && target < arr.length) {
+                    const tmp = arr[target]; arr[target] = arr[pi]; arr[pi] = tmp;
+                    setAlbumsDirty(true);
+                    renderAlbums();
+                }
             }
         });
 
@@ -745,32 +1232,65 @@
                     node.photos[pi].caption = e.target.value;
                 }
             }
+            setAlbumsDirty(true);
+        });
+
+        $('#albumsWrap').addEventListener('dragover', (e) => {
+            const dz = e.target.closest('.node-dropzone');
+            if (!dz) return;
+            e.preventDefault();
+            dz.classList.add('is-over');
+        });
+        $('#albumsWrap').addEventListener('dragleave', (e) => {
+            const dz = e.target.closest('.node-dropzone');
+            if (dz) dz.classList.remove('is-over');
+        });
+        $('#albumsWrap').addEventListener('drop', (e) => {
+            const dz = e.target.closest('.node-dropzone');
+            if (!dz) return;
+            e.preventDefault();
+            dz.classList.remove('is-over');
+            const ai = parseInt(dz.closest('[data-album-idx]').getAttribute('data-album-idx'), 10);
+            const ni = parseInt(dz.closest('[data-node-idx]').getAttribute('data-node-idx'), 10);
+            uploadBatchToTarget(e.dataTransfer && e.dataTransfer.files, ai, ni);
         });
 
         $('#albumsWrap').addEventListener('change', async (e) => {
+            const albCard = e.target.closest('[data-album-idx]');
+            if (!albCard) return;
+            const ai = parseInt(albCard.getAttribute('data-album-idx'), 10);
+
+            if (e.target.classList.contains('lh-photo-move')) {
+                const dest = e.target.value;
+                if (!dest) return;
+                const nodeCard = e.target.closest('[data-node-idx]');
+                let photoObj;
+                if (nodeCard) {
+                    const ni = parseInt(nodeCard.getAttribute('data-node-idx'), 10);
+                    const pi = parseInt(e.target.closest('[data-node-photo-idx]').getAttribute('data-node-photo-idx'), 10);
+                    photoObj = state.albums[ai].timeline[ni].photos.splice(pi, 1)[0];
+                } else {
+                    const pi = parseInt(e.target.closest('[data-photo-idx]').getAttribute('data-photo-idx'), 10);
+                    photoObj = state.albums[ai].photos.splice(pi, 1)[0];
+                }
+                if (photoObj) {
+                    if (dest === 'direct') {
+                        state.albums[ai].photos = (state.albums[ai].photos || []).concat([photoObj]);
+                    } else if (dest.startsWith('node:')) {
+                        const targetNi = parseInt(dest.slice(5), 10);
+                        state.albums[ai].timeline[targetNi].photos = (state.albums[ai].timeline[targetNi].photos || []).concat([photoObj]);
+                    }
+                    setAlbumsDirty(true);
+                    renderAlbums();
+                }
+                return;
+            }
+
             const isAlb = e.target.classList.contains('alb-upload-input');
             const isNode = e.target.classList.contains('node-upload-input');
             if (!isAlb && !isNode) return;
-            const albCard = e.target.closest('[data-album-idx]');
-            const ai = parseInt(albCard.getAttribute('data-album-idx'), 10);
-            const files = Array.from(e.target.files || []);
-            if (!files.length) return;
-            const fd = new FormData();
-            fd.append('action', 'upload');
-            fd.append('csrf_token', csrfToken);
-            files.slice(0, 8).forEach((f) => fd.append('images[]', f));
-            try {
-                const res = await request('photo-wall.php', { method: 'POST', body: fd });
-                if (isNode) {
-                    const nodeCard = e.target.closest('[data-node-idx]');
-                    const ni = parseInt(nodeCard.getAttribute('data-node-idx'), 10);
-                    state.albums[ai].timeline[ni].photos = (state.albums[ai].timeline[ni].photos || []).concat(res.data || []);
-                } else {
-                    state.albums[ai].photos = (state.albums[ai].photos || []).concat(res.data || []);
-                }
-                renderAlbums();
-                toast(`已上传 ${res.data.length} 张照片，请点击「保存全部相册更改」生效`);
-            } catch (err) { toast(err.message, true); }
+            const ni = isNode ? parseInt(e.target.closest('[data-node-idx]').getAttribute('data-node-idx'), 10) : null;
+            await uploadBatchToTarget(e.target.files, ai, ni);
             e.target.value = '';
         });
 
@@ -778,6 +1298,7 @@
             try {
                 const res = await request('photo-wall.php', { method: 'POST', json: { albums: state.albums } });
                 state.albums = res.data;
+                setAlbumsDirty(false);
                 renderAlbums();
                 toast('照片墙已保存');
             } catch (err) { toast(err.message, true); }
@@ -796,11 +1317,75 @@
         state.messages = mRes.data || [];
         state.guest = gRes.data || [];
         state.favorability = fRes.data || [];
+        state.favRules = fRes.rules || defaultFavRules();
+        const existingUsers = new Set(state.favorability.map((f) => f.username));
+        state.favSelected.forEach((u) => { if (!existingUsers.has(u)) state.favSelected.delete(u); });
 
         renderWall();
         renderMessages();
         renderGuest();
         renderFavorability();
+        renderFavRules();
+    }
+
+    function defaultFavRules() {
+        return {
+            tiers: [
+                { min: 90, label: '特别在意', message: '特别珍视的挚友！' },
+                { min: 80, label: '关系很好', message: '关系很好的朋友，相处时留下了许多开心回忆' },
+                { min: 70, label: '相处愉快', message: '会认真记住名字的好朋友' },
+                { min: 60, label: '颇有好感', message: '熟悉感正在一点点累积' },
+                { min: 40, label: '普通朋友', message: '认识的普通朋友' },
+                { min: 0, label: '慢慢了解', message: '还在慢慢了解与熟悉中' },
+            ],
+            unknown_label: '未知',
+            unknown_message: '暂未公开具体好感度数值',
+            not_found_title: '没有找到记录',
+            not_found_message: '这个名字暂时不在公开名单中，可能尚未录入或同步。',
+        };
+    }
+
+    function filteredFavorability() {
+        const q = ($('#favSearchInput') ? $('#favSearchInput').value : '').trim().toLowerCase();
+        const range = $('#favRangeFilter') ? $('#favRangeFilter').value : 'all';
+        return state.favorability.filter((f) => {
+            if (q && !(f.username || '').toLowerCase().includes(q)) return false;
+            const s = Number(f.score);
+            if (range === 'unknown') return s < 0;
+            if (range === 'high') return s >= 80;
+            if (range === 'mid') return s >= 60 && s < 80;
+            if (range === 'low') return s >= 0 && s < 60;
+            return true;
+        });
+    }
+
+    function updateFavSelectionUi(filtered) {
+        const badge = $('#favSelectedCount');
+        if (badge) badge.textContent = `已选 ${state.favSelected.size} 项`;
+        const selAll = $('#favSelectAll');
+        if (selAll) {
+            selAll.checked = filtered.length > 0 && filtered.every((f) => state.favSelected.has(f.username));
+        }
+    }
+
+    function renderFavRules() {
+        const rules = state.favRules || defaultFavRules();
+        const wrap = $('#favRulesTiers');
+        if (!wrap) return;
+        const tiers = Array.isArray(rules.tiers) ? rules.tiers : [];
+        wrap.innerHTML = tiers.length ? tiers.map((t, i) => `
+            <div class="lh-rule-row" data-rule-idx="${i}">
+                <input class="lh-input rule-min" type="number" min="0" max="100" value="${esc(t.min)}" title="最低分数阈值 (0-100)">
+                <input class="lh-input rule-label" maxlength="30" placeholder="状态标签（如 特别在意）" value="${esc(t.label || '')}">
+                <input class="lh-input rule-msg" maxlength="200" placeholder="查询到该分数段时展示的寄语" value="${esc(t.message || '')}">
+                <button type="button" class="lh-btn lh-btn-sm lh-btn-danger rule-del">删除</button>
+            </div>
+        `).join('') : '<div class="lh-empty">暂无分数段规则，点击「+ 添加分数段」创建</div>';
+
+        if ($('#favRuleUnkLabel')) $('#favRuleUnkLabel').value = rules.unknown_label || '';
+        if ($('#favRuleUnkMsg')) $('#favRuleUnkMsg').value = rules.unknown_message || '';
+        if ($('#favRuleNfTitle')) $('#favRuleNfTitle').value = rules.not_found_title || '';
+        if ($('#favRuleNfMsg')) $('#favRuleNfMsg').value = rules.not_found_message || '';
     }
 
     function renderWall() {
@@ -880,13 +1465,18 @@
 
     function renderFavorability() {
         const wrap = $('#favList');
-        if (!state.favorability.length) { wrap.innerHTML = '<div class="lh-empty">暂无好感度记录</div>'; return; }
-        wrap.innerHTML = state.favorability.map((f) => `
+        const filtered = filteredFavorability();
+        updateFavSelectionUi(filtered);
+        if (!filtered.length) { wrap.innerHTML = '<div class="lh-empty">暂无匹配的好感度记录</div>'; return; }
+        wrap.innerHTML = filtered.map((f) => `
             <div class="lh-item" data-fav-user="${esc(f.username)}">
-                <div class="lh-item-body">
-                    <div class="lh-item-title">${esc(f.username)} · <span class="lh-badge lh-badge-accent">${f.score < 0 ? '未知' : f.score + ' 分'}</span></div>
-                    <div class="lh-item-meta"><span>更新时间：${esc(f.update_date || '')}</span></div>
-                </div>
+                <label class="lh-row" style="align-items:center;gap:12px;flex:1;min-width:0;cursor:pointer;">
+                    <input type="checkbox" class="fav-cb" value="${esc(f.username)}" ${state.favSelected.has(f.username) ? 'checked' : ''}>
+                    <div class="lh-item-body">
+                        <div class="lh-item-title">${esc(f.username)} · <span class="lh-badge lh-badge-accent">${f.score < 0 ? '未知' : f.score + ' 分'}</span></div>
+                        <div class="lh-item-meta"><span>更新时间：${esc(f.update_date || '')}</span></div>
+                    </div>
+                </label>
                 <div class="lh-item-actions">
                     <button type="button" class="lh-btn lh-btn-sm fav-edit">编辑</button>
                     <button type="button" class="lh-btn lh-btn-sm lh-btn-danger fav-del">删除</button>
@@ -1004,6 +1594,59 @@
         };
 
         $('#addFavBtn').addEventListener('click', () => openFavModal());
+        $('#favSearchInput').addEventListener('input', renderFavorability);
+        $('#favRangeFilter').addEventListener('change', renderFavorability);
+        $('#favSelectAll').addEventListener('change', (e) => {
+            const filtered = filteredFavorability();
+            if (e.target.checked) filtered.forEach((f) => state.favSelected.add(f.username));
+            else filtered.forEach((f) => state.favSelected.delete(f.username));
+            renderFavorability();
+        });
+        $('#favBatchDelBtn').addEventListener('click', async () => {
+            const usernames = Array.from(state.favSelected);
+            if (!usernames.length) return toast('请先勾选要删除的好感度记录', true);
+            if (!confirm(`确定批量删除选中的 ${usernames.length} 条记录？此操作会自动留存快照。`)) return;
+            try {
+                const res = await request('favorability.php?action=batch_delete', { method: 'POST', json: { usernames } });
+                state.favSelected.clear();
+                toast(`已批量删除 ${res.deleted ?? usernames.length} 条记录`);
+                await loadInteractions();
+            } catch (err) { toast(err.message, true); }
+        });
+        $('#favBatchScoreBtn').addEventListener('click', () => {
+            const usernames = Array.from(state.favSelected);
+            if (!usernames.length) return toast('请先勾选要修改的好感度记录', true);
+            const body = openModal(`批量修改 ${usernames.length} 条记录的分数`, `
+                <div class="lh-grid-2">
+                    <div class="lh-field"><label>目标好感度（0–100，-1 表示未知）</label><input class="lh-input" id="favBatchScore" type="number" min="-1" max="100" value="80"></div>
+                    <div class="lh-field"><label>更新日期</label><input class="lh-input" id="favBatchDate" value="${esc(new Date().toISOString().slice(0, 10))}"></div>
+                </div>
+                <button type="button" class="lh-btn lh-btn-primary" id="favBatchSaveBtn">确认批量修改</button>
+            `);
+            $('#favBatchSaveBtn', body).addEventListener('click', async () => {
+                try {
+                    const res = await request('favorability.php?action=batch_update', {
+                        method: 'POST',
+                        json: {
+                            usernames,
+                            score: parseInt($('#favBatchScore', body).value, 10),
+                            update_date: $('#favBatchDate', body).value.trim(),
+                        },
+                    });
+                    closeModal();
+                    toast(`已更新 ${res.updated ?? usernames.length} 条记录`);
+                    await loadInteractions();
+                } catch (err) { toast(err.message, true); }
+            });
+        });
+
+        $('#favList').addEventListener('change', (e) => {
+            if (!e.target.classList.contains('fav-cb')) return;
+            const u = e.target.value;
+            if (e.target.checked) state.favSelected.add(u); else state.favSelected.delete(u);
+            updateFavSelectionUi(filteredFavorability());
+        });
+
         $('#favList').addEventListener('click', async (e) => {
             const row = e.target.closest('[data-fav-user]');
             if (!row) return;
@@ -1014,9 +1657,51 @@
                 else if (e.target.classList.contains('fav-del')) {
                     if (!confirm(`确定删除 ${username} 的记录？`)) return;
                     await request('favorability.php?action=delete', { method: 'POST', json: { username } });
+                    state.favSelected.delete(username);
                     toast('记录已删除');
                     await loadInteractions();
                 }
+            } catch (err) { toast(err.message, true); }
+        });
+
+        $('#addFavTierBtn').addEventListener('click', () => {
+            state.favRules = state.favRules || defaultFavRules();
+            state.favRules.tiers.push({ min: 50, label: '新分段', message: '' });
+            renderFavRules();
+        });
+        $('#resetFavRulesBtn').addEventListener('click', () => {
+            if (!confirm('确认恢复为默认分段文案？（点击「保存寄语规则」后生效）')) return;
+            state.favRules = defaultFavRules();
+            renderFavRules();
+        });
+        $('#favRulesTiers').addEventListener('input', (e) => {
+            const row = e.target.closest('[data-rule-idx]');
+            if (!row || !state.favRules) return;
+            const idx = parseInt(row.getAttribute('data-rule-idx'), 10);
+            const t = state.favRules.tiers[idx];
+            if (!t) return;
+            if (e.target.classList.contains('rule-min')) t.min = parseInt(e.target.value, 10) || 0;
+            if (e.target.classList.contains('rule-label')) t.label = e.target.value;
+            if (e.target.classList.contains('rule-msg')) t.message = e.target.value;
+        });
+        $('#favRulesTiers').addEventListener('click', (e) => {
+            if (!e.target.classList.contains('rule-del') || !state.favRules) return;
+            const idx = parseInt(e.target.closest('[data-rule-idx]').getAttribute('data-rule-idx'), 10);
+            state.favRules.tiers.splice(idx, 1);
+            renderFavRules();
+        });
+        $('#saveFavRulesBtn').addEventListener('click', async () => {
+            const rules = Object.assign({}, state.favRules || defaultFavRules(), {
+                unknown_label: $('#favRuleUnkLabel').value.trim(),
+                unknown_message: $('#favRuleUnkMsg').value.trim(),
+                not_found_title: $('#favRuleNfTitle').value.trim(),
+                not_found_message: $('#favRuleNfMsg').value.trim(),
+            });
+            try {
+                const res = await request('favorability.php?action=save_rules', { method: 'POST', json: { rules } });
+                state.favRules = res.data;
+                renderFavRules();
+                toast('好感度自定义寄语已保存');
             } catch (err) { toast(err.message, true); }
         });
     }

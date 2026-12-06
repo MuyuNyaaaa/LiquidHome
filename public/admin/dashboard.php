@@ -25,8 +25,8 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
     <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=1.0.0">
-    <link rel="stylesheet" href="../style/admin-glass.css?v=1.0.0">
-    <script src="assets/admin-app.js?v=1.0.0" defer></script>
+    <link rel="stylesheet" href="../style/admin-glass.css?v=1.1.0">
+    <script src="assets/admin-app.js?v=1.1.0" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -131,13 +131,10 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                 <div class="lh-card" data-subpane="site-base">
                     <h2 class="lh-card-title">站点基础信息</h2>
                     <p class="lh-card-desc">控制网页标题、Hero 欢迎语、公告条、页脚备案文案与个人简介。</p>
-                    <div class="lh-grid-2">
+                    <div class="lh-grid-3">
                         <div class="lh-field"><label>站点名称（导航与标题）</label><input class="lh-input" id="cSiteName" maxlength="60"></div>
                         <div class="lh-field"><label>主标题前缀</label><input class="lh-input" id="cTitlePrefix" maxlength="60"></div>
                         <div class="lh-field"><label>主标题</label><input class="lh-input" id="cTitle" maxlength="100"></div>
-                        <div class="lh-field"><label>副标题前缀</label><input class="lh-input" id="cSubtitlePrefix" maxlength="80"></div>
-                        <div class="lh-field"><label>副标题高亮词</label><input class="lh-input" id="cSubtitleName" maxlength="80"></div>
-                        <div class="lh-field"><label>像素徽标文字</label><input class="lh-input" id="cPixelText" maxlength="80"></div>
                     </div>
                     <div class="lh-field"><label>个人简介（支持换行）</label><textarea class="lh-textarea" id="cIntro" rows="5"></textarea></div>
                     <div class="lh-grid-2">
@@ -250,10 +247,14 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                 <div class="lh-card">
                     <div class="lh-row" style="justify-content:space-between;margin-bottom:16px;">
                         <div>
-                            <h2 class="lh-card-title">照片墙相册与时间线</h2>
-                            <p class="lh-card-desc" style="margin-bottom:0;">上传照片时服务端自动生成 WebP 缩略图与预览图并自动修正 EXIF 旋转。</p>
+                            <div class="lh-row" style="gap:10px;">
+                                <h2 class="lh-card-title" style="margin:0;">照片墙相册与时间线</h2>
+                                <span class="lh-badge lh-badge-warn" id="albumsDirtyBadge" hidden>有未保存更改</span>
+                            </div>
+                            <p class="lh-card-desc" style="margin:4px 0 0;">支持拖拽多图上传、相册/节点排序、照片跨节点移动；保存后同步更新。</p>
                         </div>
                         <div class="lh-row">
+                            <button type="button" class="lh-btn lh-btn-sm" id="toggleAlbumsBtn">全部折叠</button>
                             <button type="button" class="lh-btn" id="newAlbumBtn">+ 新建相册</button>
                             <button type="button" class="lh-btn lh-btn-primary" id="saveAlbumsBtn">保存全部相册更改</button>
                         </div>
@@ -297,12 +298,55 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                     <div class="lh-list" id="guestList"></div>
                 </div>
 
-                <div class="lh-card" data-subpane="int-fav" hidden>
-                    <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;">
-                        <h2 class="lh-card-title" style="margin:0;">好感度查询记录</h2>
-                        <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="addFavBtn">+ 新增记录</button>
+                <div data-subpane="int-fav" hidden style="display:grid;gap:18px;">
+                    <div class="lh-card">
+                        <div class="lh-row" style="justify-content:space-between;margin-bottom:12px;">
+                            <h2 class="lh-card-title" style="margin:0;">好感度查询记录</h2>
+                            <div class="lh-row">
+                                <input class="lh-input" id="favSearchInput" placeholder="搜索用户名..." style="width:180px;">
+                                <select class="lh-select" id="favRangeFilter" style="width:150px;">
+                                    <option value="all">全部分数段</option>
+                                    <option value="unknown">未知 (-1)</option>
+                                    <option value="high">80 – 100 分</option>
+                                    <option value="mid">60 – 79 分</option>
+                                    <option value="low">0 – 59 分</option>
+                                </select>
+                                <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="addFavBtn">+ 新增记录</button>
+                            </div>
+                        </div>
+                        <div class="lh-fav-toolbar">
+                            <label class="lh-row" style="gap:8px;cursor:pointer;font-size:13.5px;font-weight:600;">
+                                <input type="checkbox" id="favSelectAll">
+                                <span>全选当前列表</span>
+                            </label>
+                            <span class="lh-badge" id="favSelectedCount">已选 0 项</span>
+                            <button type="button" class="lh-btn lh-btn-sm" id="favBatchScoreBtn">批量改分</button>
+                            <button type="button" class="lh-btn lh-btn-sm lh-btn-danger" id="favBatchDelBtn">批量删除</button>
+                        </div>
+                        <div class="lh-list" id="favList"></div>
                     </div>
-                    <div class="lh-list" id="favList"></div>
+
+                    <div class="lh-card">
+                        <div class="lh-row" style="justify-content:space-between;margin-bottom:12px;">
+                            <div>
+                                <h2 class="lh-card-title" style="margin:0;">不同分数段自定义寄语</h2>
+                                <p class="lh-card-desc" style="margin:4px 0 0;">查询好感度时，前台按分数从高到低匹配第一条符合 <code>分数 &ge; 阈值</code> 的状态与寄语。</p>
+                            </div>
+                            <div class="lh-row">
+                                <button type="button" class="lh-btn lh-btn-sm" id="addFavTierBtn">+ 添加分数段</button>
+                                <button type="button" class="lh-btn lh-btn-sm" id="resetFavRulesBtn">恢复默认</button>
+                                <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="saveFavRulesBtn">保存寄语规则</button>
+                            </div>
+                        </div>
+                        <div class="lh-list" id="favRulesTiers" style="margin-bottom:16px;"></div>
+                        <hr class="lh-divider">
+                        <div class="lh-grid-2">
+                            <div class="lh-field"><label>未知分数 (-1) 状态标签</label><input class="lh-input" id="favRuleUnkLabel" maxlength="30" placeholder="例如：未知"></div>
+                            <div class="lh-field"><label>未知分数 (-1) 展示寄语</label><input class="lh-input" id="favRuleUnkMsg" maxlength="200" placeholder="例如：暂未公开具体好感度数值"></div>
+                            <div class="lh-field"><label>未查到记录标题</label><input class="lh-input" id="favRuleNfTitle" maxlength="40" placeholder="例如：没有找到记录"></div>
+                            <div class="lh-field"><label>未查到记录提示语</label><input class="lh-input" id="favRuleNfMsg" maxlength="200" placeholder="例如：这个名字暂时不在公开名单中"></div>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -337,10 +381,11 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                 <div class="lh-card" data-subpane="med-netease" hidden>
                     <h2 class="lh-card-title">网易云音乐接口集成（可选）</h2>
                     <p class="lh-card-desc">连接自建 NeteaseCloudMusicApi 服务并扫码绑定，账号凭据安全保存在 Web 根外。</p>
-                    <div class="lh-row" style="margin-bottom:14px;">
+                    <div class="lh-row" style="margin-bottom:10px;">
                         <input class="lh-input" id="ncEndpoint" placeholder="例如：http://netease-api:3000" style="flex:1;">
                         <button type="button" class="lh-btn lh-btn-primary" id="ncSaveEndpointBtn">连接测试</button>
                     </div>
+                    <p class="lh-card-desc" style="margin:0 0 14px;font-size:12.5px;">提示：若 API 部署在同一台服务器容器内，可填 <code>http://127.0.0.1:3000</code> 或容器名 <code>http://netease-api:3000</code>（需在站点 <code>.env</code> 设置 <code>ALLOW_PRIVATE_NETEASE_ENDPOINT=true</code>）；若使用域名反代，填写完整 <code>https://域名</code>。</p>
                     <div id="ncStatusBox" class="lh-alert">正在读取状态...</div>
                     <div class="lh-row" style="margin-bottom:14px;">
                         <button type="button" class="lh-btn" id="ncQrBtn">生成扫码二维码</button>

@@ -197,7 +197,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $c = array_replace_recursive(lh_default_content(), $c);
             if ($siteName !== '') {
                 $c['site_name'] = $siteName;
-                $c['subtitle_name'] = $siteName;
                 $c['title'] = $siteName . ' 的主页';
             }
             return $c;

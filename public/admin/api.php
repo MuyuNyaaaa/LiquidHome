@@ -328,7 +328,7 @@ try {
     }
 
     // 文件上传类型直接从 $_POST 鉴权，其余读 JSON Body
-    $isUpload = in_array($action, ['upload_avatar', 'upload_post_cover', 'restore_backup'], true);
+    $isUpload = in_array($action, ['upload_avatar', 'upload_post_cover', 'upload_post_image', 'restore_backup'], true);
     $body = $isUpload ? [] : lh_read_json_body(2 * 1024 * 1024);
     lh_require_admin_write($body);
 
@@ -337,16 +337,14 @@ try {
             $oldBgToClean = '';
             $updated = lh_update('content', static function (array $current) use ($body, &$oldBgToClean): array {
                 $base = array_replace_recursive(lh_default_content(), $current);
-                foreach (['site_name' => 60, 'title_prefix' => 60, 'title' => 100, 'subtitle_prefix' => 80, 'subtitle_name' => 80, 'pixel_text' => 80, 'icp_text' => 120] as $k => $lim) {
+                foreach (['site_name' => 60, 'title_prefix' => 60, 'title' => 100, 'icp_text' => 120] as $k => $lim) {
                     if (isset($body[$k])) {
                         $base[$k] = lh_limit_str(trim((string) $body[$k]), $lim);
                     }
                 }
+                unset($base['subtitle_prefix'], $base['subtitle_name'], $base['pixel_text'], $base['pixel_mode']);
                 if (isset($body['intro'])) {
                     $base['intro'] = lh_limit_str((string) $body['intro'], 4000);
-                }
-                if (isset($body['pixel_mode'])) {
-                    $base['pixel_mode'] = in_array($body['pixel_mode'], ['marquee', 'static'], true) ? $body['pixel_mode'] : 'marquee';
                 }
                 if (isset($body['accent_color'])) {
                     $color = trim((string) $body['accent_color']);
@@ -511,6 +509,12 @@ try {
             lh_json_response(['success' => true, 'message' => '封面图上传成功。', 'data' => ['url' => $relPath]]);
         }
 
+        case 'upload_post_image': {
+            $relPath = lh_save_single_upload($_FILES['image'] ?? [], 'post_images', 'pimg', 8 * 1024 * 1024);
+            lh_append_log('upload_post_image', '上传帖子正文插图');
+            lh_json_response(['success' => true, 'message' => '插图上传成功。', 'data' => ['url' => $relPath]]);
+        }
+
         case 'save_post': {
             $id = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($body['id'] ?? '')) ?: '';
             $title = lh_limit_str(trim((string) ($body['title'] ?? '')), 150);
@@ -518,6 +522,12 @@ try {
                 lh_json_response(['success' => false, 'message' => '帖子标题不能为空。'], 422);
             }
             $subtitle = lh_limit_str(trim((string) ($body['subtitle'] ?? '')), 250);
+            $category = lh_limit_str(trim((string) ($body['category'] ?? '')), 40);
+            $rawType = (string) ($body['post_type'] ?? 'article');
+            $postType = in_array($rawType, ['article', 'moment', 'note'], true) ? $rawType : 'article';
+            $rawFmt = (string) ($body['format'] ?? 'html');
+            $format = in_array($rawFmt, ['markdown', 'html'], true) ? $rawFmt : 'html';
+            $contentMd = $format === 'markdown' ? lh_limit_str((string) ($body['content_md'] ?? ''), 200000) : '';
             $rawContent = (string) ($body['content'] ?? '');
             $cleanContent = lh_sanitize_html($rawContent);
             $cover = trim((string) ($body['cover'] ?? '')) === '' ? '' : lh_safe_url((string) $body['cover'], true);
@@ -537,7 +547,7 @@ try {
             $savedPost = null;
             $prevCover = '';
             $updatedPosts = lh_update('posts', static function (array $posts) use (
-                $id, $title, $subtitle, $cleanContent, $cover, $tags, $published,
+                $id, $title, $subtitle, $category, $postType, $format, $contentMd, $cleanContent, $cover, $tags, $published,
                 $pinned, $novelMode, $charsPerPage, $scheduledAt, &$savedPost, &$prevCover
             ): array {
                 $now = date('Y-m-d H:i:s');
@@ -555,6 +565,10 @@ try {
                     'id'             => $foundIdx >= 0 ? $id : ('post_' . bin2hex(random_bytes(6))),
                     'title'          => $title,
                     'subtitle'       => $subtitle,
+                    'category'       => $category,
+                    'post_type'      => $postType,
+                    'format'         => $format,
+                    'content_md'     => $contentMd,
                     'content'        => $cleanContent,
                     'cover'          => $cover,
                     'tags'           => $tags,

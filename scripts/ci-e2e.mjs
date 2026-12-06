@@ -252,10 +252,76 @@ async function runDriverSuite(driver) {
     const pubContent = (await anon.request('GET', '/admin/api.php?action=get_content')).json().data;
     assert.equal(pubContent.announcement.text, '', 'Disabled announcement text must not be exposed publicly');
     assert.equal(pubContent.music_player.playlist.length, 0, 'Disabled music playlist URLs must not be exposed publicly');
+    assert.ok(!('subtitle_prefix' in pubContent) && !('subtitle_name' in pubContent) && !('pixel_text' in pubContent), 'Deprecated hero fields must be removed');
     const admContent = (await admin.request('GET', '/admin/api.php?action=get_admin_content')).json().data;
     assert.equal(admContent.announcement.text, 'HiddenDraftAnnounce');
     assert.equal(admContent.announcement.link, 'posts.html');
     assert.equal(admContent.music_player.playlist.length, 1);
+
+    // 3b. Blog post image upload + Markdown/blog metadata persistence + XSS neutralization
+    const pImgFd = new FormData();
+    pImgFd.append('image', new Blob([Buffer.from(PNG_1X1_B64, 'base64')], { type: 'image/png' }), 'inline.png');
+    pImgFd.append('csrf_token', csrf);
+    const pImgRes = await fetch(BASE + '/admin/api.php?action=upload_post_image', {
+        method: 'POST',
+        headers: { Origin: BASE, Cookie: admin.cookieHeader(), 'X-CSRF-Token': csrf },
+        body: pImgFd,
+    });
+    assert.equal(pImgRes.status, 200);
+    const pImgUrl = (await pImgRes.json()).data.url;
+    assert.match(pImgUrl, /^uploads\/post_images\/pimg_/);
+    assert.equal((await anon.request('GET', '/' + pImgUrl)).status, 200);
+
+    const blogSaved = (await admin.request('POST', '/admin/api.php?action=save_post', {
+        json: {
+            title: 'BlogProTest',
+            category: '技术随笔',
+            post_type: 'moment',
+            format: 'markdown',
+            content_md: '## 小节\n正文',
+            content: '<h2>小节</h2><p>正文</p><script>alert(9)</script><img src="' + pImgUrl + '" alt="inline">',
+            published: true,
+        },
+        headers: { 'X-CSRF-Token': csrf },
+    })).json().data;
+    assert.equal(blogSaved.category, '技术随笔');
+    assert.equal(blogSaved.post_type, 'moment');
+    assert.equal(blogSaved.format, 'markdown');
+    const pubPosts = (await anon.request('GET', '/admin/public-content.php?action=posts')).json().data;
+    const pubBlog = pubPosts.find((p) => p.id === blogSaved.id);
+    assert.ok(pubBlog && pubBlog.category === '技术随笔' && pubBlog.post_type === 'moment');
+    assert.ok(!pubBlog.content.toLowerCase().includes('<script') && !('content_md' in pubBlog));
+
+    // 3c. Favorability custom rules + batch update + batch delete
+    await admin.request('POST', '/admin/api.php?action=save_content', { json: { favorability_enabled: true }, headers: { 'X-CSRF-Token': csrf } });
+    await admin.request('POST', '/admin/favorability.php?action=save', { json: { username: 'BatchA', score: 20, update_date: '2026-12-07' }, headers: { 'X-CSRF-Token': csrf } });
+    await admin.request('POST', '/admin/favorability.php?action=save', { json: { username: 'BatchB', score: 30, update_date: '2026-12-07' }, headers: { 'X-CSRF-Token': csrf } });
+    const ruleRes = await admin.request('POST', '/admin/favorability.php?action=save_rules', {
+        json: {
+            rules: {
+                tiers: [{ min: 85, label: '挚友', message: 'Custom85Msg' }, { min: 0, label: '初识', message: 'Custom0Msg' }],
+                unknown_label: '秘密', unknown_message: 'UnknownCustom',
+                not_found_title: '无记录', not_found_message: 'NotFoundCustom',
+            },
+        },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+    assert.equal(ruleRes.status, 200);
+    await admin.request('POST', '/admin/favorability.php?action=batch_update', {
+        json: { usernames: ['BatchA', 'BatchB'], score: 92, update_date: '2026-12-07' },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+    const favQ = (await anon.request('GET', '/admin/favorability.php?action=query&username=BatchA')).json();
+    assert.equal(favQ.found, true);
+    assert.equal(favQ.data.score, 92);
+    assert.equal(favQ.rules.tiers[0].message, 'Custom85Msg');
+    await admin.request('POST', '/admin/favorability.php?action=batch_delete', {
+        json: { usernames: ['BatchA', 'BatchB'] },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+    const favQAfter = (await anon.request('GET', '/admin/favorability.php?action=query&username=BatchA')).json();
+    assert.equal(favQAfter.found, false);
+    assert.equal(favQAfter.rules.not_found_message, 'NotFoundCustom');
 
     // 4. Fail-closed Origin/Referer check on anonymous POST + private message attachment isolation
     const rMissingOrigin = await anon.request('POST', '/admin/api.php?action=save_message', {

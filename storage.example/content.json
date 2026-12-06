@@ -2,10 +2,6 @@
   "site_name": "LiquidHome",
   "title_prefix": "欢迎来到",
   "title": "LiquidHome 示例主页",
-  "subtitle_prefix": "Liquid Glass",
-  "subtitle_name": "开源个人主页",
-  "pixel_text": "Open Source",
-  "pixel_mode": "marquee",
   "intro": "这是一个基于 Liquid Glass 设计的开源个人主页演示。\n支持帖子、时间线照片墙、好感度查询、公开留言墙、音乐播放与后台同步主题。\n请前往 /admin/ 登录后台修改为你自己的简介与社交链接。",
   "avatar": "assets/avatar-default.svg",
   "accent_color": "#d92b55",
@@ -51,5 +47,19 @@
   "posts_enabled": true,
   "project_link_confirm": true,
   "vrc_public": true,
-  "favorability_enabled": true
+  "favorability_enabled": true,
+  "favorability_rules": {
+    "tiers": [
+      { "min": 90, "label": "特别在意", "message": "特别珍视的挚友！" },
+      { "min": 80, "label": "关系很好", "message": "关系很好的朋友，相处时留下了许多开心回忆" },
+      { "min": 70, "label": "相处愉快", "message": "会认真记住名字的好朋友" },
+      { "min": 60, "label": "颇有好感", "message": "熟悉感正在一点点累积" },
+      { "min": 40, "label": "普通朋友", "message": "认识的普通朋友" },
+      { "min": 0, "label": "慢慢了解", "message": "还在慢慢了解与熟悉中" }
+    ],
+    "unknown_label": "未知",
+    "unknown_message": "暂未公开具体好感度数值",
+    "not_found_title": "没有找到记录",
+    "not_found_message": "这个名字暂时不在公开名单中，可能尚未录入或同步。"
+  }
 }

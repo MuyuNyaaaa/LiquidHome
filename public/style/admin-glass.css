@@ -744,3 +744,260 @@ a { color: inherit; text-decoration: none; }
     .lh-grid-2, .lh-grid-3, .lh-grid-4 { grid-template-columns: 1fr; }
     .lh-item { flex-direction: column; }
 }
+
+/* ---------- 博客宽屏写作台、照片墙优化与好感度批量工具 ---------- */
+.lh-modal.lh-modal-wide {
+    width: min(1140px, 100%);
+}
+.lh-btn-dirty {
+    box-shadow: 0 0 0 3px rgba(217, 119, 6, .34), 0 8px 22px rgba(var(--g-accent-rgb), .32);
+}
+.lh-md-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--g-r-sm);
+    border: 1px solid var(--g-edge);
+    background: var(--g-fill);
+    margin-bottom: 10px;
+}
+.lh-md-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.lh-md-tools button {
+    min-height: 30px;
+    padding: 3px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--g-hair);
+    background: var(--g-fill-2);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.lh-md-tools button:hover {
+    border-color: rgba(var(--g-accent-rgb), .45);
+    color: var(--g-accent);
+}
+.lh-editor-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 14px;
+    align-items: stretch;
+}
+.lh-editor-split.mode-edit { grid-template-columns: 1fr; }
+.lh-editor-split.mode-edit .lh-editor-preview { display: none; }
+.lh-editor-split.mode-preview { grid-template-columns: 1fr; }
+.lh-editor-split.mode-preview .lh-editor-pane { display: none; }
+.lh-editor-textarea {
+    min-height: 380px;
+    height: 100%;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13.5px;
+    line-height: 1.65;
+}
+.lh-editor-preview {
+    min-height: 380px;
+    max-height: 520px;
+    overflow-y: auto;
+    padding: 16px 18px;
+    border-radius: var(--g-r-sm);
+    border: 1px solid var(--g-hair);
+    background: var(--g-fill);
+    line-height: 1.75;
+    overflow-wrap: anywhere;
+}
+.lh-editor-preview img { max-width: 100%; height: auto; border-radius: 10px; }
+.lh-editor-preview pre {
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: rgba(15, 16, 32, .88);
+    color: #eef2ff;
+    overflow-x: auto;
+}
+.lh-editor-preview blockquote {
+    margin: 12px 0;
+    padding: 8px 14px;
+    border-left: 3px solid var(--g-accent-solid);
+    background: var(--g-fill-2);
+    border-radius: 0 8px 8px 0;
+}
+.lh-editor-preview .lh-callout {
+    margin: 12px 0;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(var(--g-accent-rgb), .35);
+    background: rgba(var(--g-accent-rgb), .1);
+}
+@media (max-width: 860px) {
+    .lh-editor-split { grid-template-columns: 1fr; }
+}
+
+/* 照片墙手风琴与悬浮操作卡片 */
+.lh-album-card {
+    padding: 0;
+    overflow: hidden;
+}
+.lh-album-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    background: var(--g-fill);
+    border-bottom: 1px solid var(--g-hair);
+    cursor: pointer;
+}
+.lh-album-card.is-collapsed .lh-album-head {
+    border-bottom: none;
+}
+.lh-album-summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    flex: 1;
+}
+.lh-album-thumb {
+    width: 52px;
+    height: 40px;
+    border-radius: 10px;
+    object-fit: cover;
+    border: 1px solid var(--g-edge);
+    background: var(--g-fill-2);
+    flex-shrink: 0;
+}
+.lh-album-thumb-empty {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 40px;
+    border-radius: 10px;
+    background: var(--g-fill-2);
+    border: 1px dashed var(--g-hair);
+    color: var(--g-text-3);
+    font-size: 11px;
+    flex-shrink: 0;
+}
+.lh-album-body {
+    padding: 18px;
+    display: grid;
+    gap: 16px;
+}
+.lh-album-card.is-collapsed .lh-album-body {
+    display: none;
+}
+.lh-node-card {
+    padding: 14px;
+    border-radius: var(--g-r-sm);
+    border: 1px solid var(--g-edge);
+    border-left: 3px solid var(--g-accent-solid);
+    background: var(--g-fill);
+    display: grid;
+    gap: 12px;
+}
+.lh-dropzone {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    border-radius: var(--g-r-sm);
+    border: 1.5px dashed var(--g-hair);
+    background: rgba(var(--g-accent-rgb), .04);
+    font-size: 13px;
+    color: var(--g-text-2);
+    cursor: pointer;
+    transition: border-color .2s var(--g-ease), background .2s var(--g-ease);
+}
+.lh-dropzone:hover, .lh-dropzone.is-over {
+    border-color: var(--g-accent-solid);
+    background: rgba(var(--g-accent-rgb), .12);
+    color: var(--g-text);
+}
+.lh-photo-card {
+    position: relative;
+    padding: 8px;
+    border-radius: var(--g-r-sm);
+    background: var(--g-glass);
+    border: 1px solid var(--g-edge);
+    display: grid;
+    gap: 7px;
+}
+.lh-photo-thumb-wrap {
+    position: relative;
+    border-radius: 9px;
+    overflow: hidden;
+}
+.lh-photo-thumb-wrap img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    cursor: zoom-in;
+}
+.lh-photo-overlay {
+    position: absolute;
+    inset: 6px 6px auto 6px;
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity .18s var(--g-ease);
+}
+.lh-photo-card:hover .lh-photo-overlay,
+.lh-photo-card:focus-within .lh-photo-overlay {
+    opacity: 1;
+}
+.lh-photo-overlay button {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, .28);
+    background: rgba(18, 16, 32, .72);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+}
+.lh-photo-overlay button:hover { background: var(--g-accent-solid); }
+.lh-photo-overlay button.is-del:hover { background: var(--g-danger); }
+.lh-photo-move {
+    padding: 4px 8px;
+    font-size: 12px;
+}
+
+/* 好感度批量栏与自定义寄语规则 */
+.lh-fav-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    border-radius: var(--g-r-sm);
+    background: var(--g-fill);
+    border: 1px solid var(--g-edge);
+}
+.lh-rule-row {
+    display: grid;
+    grid-template-columns: 110px 160px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    padding: 10px 12px;
+    border-radius: var(--g-r-sm);
+    background: var(--g-fill);
+    border: 1px solid var(--g-edge);
+}
+@media (max-width: 780px) {
+    .lh-rule-row { grid-template-columns: 1fr 1fr; }
+    .lh-rule-row .rule-msg { grid-column: 1 / -1; }
+}

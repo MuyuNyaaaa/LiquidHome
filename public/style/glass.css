@@ -92,7 +92,8 @@ html body, html body.inner-page {
     letter-spacing: -.005em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    overflow-x: clip;
+    overflow-x: clip !important;
+    overflow-y: visible !important;
 }
 html body :where(button, input, textarea, select) { font-family: inherit; letter-spacing: inherit; }
 html body :where(a, button) { -webkit-tap-highlight-color: transparent; }
@@ -598,8 +599,43 @@ html body .favorability-system-state { color: var(--g-green) !important; }
 
 /* Gallery */
 html body .gallery-timeline-marker { background: var(--g-accent-solid) !important; box-shadow: 0 0 0 4px rgba(var(--g-accent-rgb), .18) !important; }
-html body .gallery-timeline-nav-item { border-radius: 999px !important; background: var(--g-fill) !important; border: 1px solid var(--g-edge) !important; color: var(--g-text) !important; }
-html body :is(.gallery-timeline-nav-item.is-active, .gallery-timeline-nav-item[aria-current="true"]) { background: var(--g-accent-solid) !important; color: #fff !important; }
+html body .gallery-timeline-nav {
+    position: sticky !important; top: 96px !important; align-self: start; max-height: calc(100vh - 124px); overflow-y: auto;
+    padding: 14px !important; border-radius: var(--g-r) !important;
+    background: linear-gradient(180deg, var(--g-sheen), transparent 45%), var(--g-glass) !important;
+    border: 1px solid var(--g-edge) !important; box-shadow: var(--g-lq-shadow) !important;
+    scrollbar-width: thin;
+}
+html body .gallery-timeline-nav-title { margin: 0 0 10px 4px !important; color: var(--g-text-2) !important; font-size: 12px !important; font-weight: 700 !important; letter-spacing: .04em !important; }
+html body .gallery-timeline-nav-list { gap: 6px !important; }
+html body .gallery-timeline-nav-list::before, html body .gallery-timeline-nav-item::before { display: none !important; content: none !important; }
+html body .gallery-timeline-nav-item {
+    display: flex !important; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 12px !important; border-radius: 14px !important;
+    background: var(--g-fill) !important; border: 1px solid var(--g-edge) !important; color: var(--g-text) !important;
+    transition: background .2s var(--g-ease), color .2s var(--g-ease), transform .25s var(--g-spring), border-color .2s var(--g-ease) !important;
+}
+html body .gallery-timeline-nav-text { display: grid; gap: 2px; min-width: 0; text-align: left; }
+html body .gallery-timeline-nav-date { color: var(--g-accent) !important; font-size: 11px !important; font-weight: 600; }
+html body .gallery-timeline-nav-label { color: var(--g-text) !important; font-size: 13px !important; font-weight: 600; }
+html body .gallery-timeline-nav-count {
+    flex: 0 0 auto; min-width: 24px; padding: 2px 7px; border-radius: 999px;
+    background: var(--g-fill-2); color: var(--g-text-2) !important; font-size: 11px; font-weight: 700; text-align: center;
+}
+html body .gallery-timeline-nav-item:hover { background: var(--g-fill-2) !important; transform: translateX(2px); }
+html body :is(.gallery-timeline-nav-item.is-active, .gallery-timeline-nav-item[aria-current="true"]) {
+    background: var(--g-accent-solid) !important; border-color: transparent !important; color: #fff !important;
+    box-shadow: 0 6px 18px rgba(var(--g-accent-rgb), .28);
+}
+html body :is(.gallery-timeline-nav-item.is-active, .gallery-timeline-nav-item[aria-current="true"]) :is(.gallery-timeline-nav-date, .gallery-timeline-nav-label) { color: #fff !important; }
+html body :is(.gallery-timeline-nav-item.is-active, .gallery-timeline-nav-item[aria-current="true"]) .gallery-timeline-nav-count {
+    background: rgba(255, 255, 255, .24) !important; color: #fff !important;
+}
+@media (max-width: 760px) {
+    html body .gallery-timeline-nav { top: calc(var(--g-top) + 64px) !important; max-height: none; overflow-y: visible; overflow-x: auto; padding: 10px !important; }
+    html body .gallery-timeline-nav-item { flex: 0 0 auto; width: auto !important; }
+    html body .gallery-timeline-nav-item:hover { transform: none; }
+}
 html body .gallery-name { color: var(--g-text) !important; font-family: var(--g-font-display) !important; }
 html body :is(.lightbox, .page-post-lightbox, .post-lightbox, .project-confirm-overlay) { background: rgba(10, 10, 24, .82) !important; -webkit-backdrop-filter: blur(24px) !important; backdrop-filter: blur(24px) !important; }
 html body :is(.lightbox, .page-post-lightbox) :is(p, span, small, strong) { color: rgba(255, 255, 255, .86) !important; }
@@ -866,6 +902,7 @@ html.g-intro:not(.g-intro-ready) :is(.g-me, .g-kicker, .g-title, .g-poem, .g-act
     .posts-grid, .album-grid, .wall-feed, .replies-list) { opacity: 0 !important; }
 html.g-intro:not(.g-intro-ready):not(.g-intro-quick) :is(.xh-top-nav-inner, .g-bar) { opacity: 0 !important; }
 .g-unbuilt { visibility: hidden !important; }
+.g-drag-wait { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
 .g-item { animation: none !important; }
 
 .g-cursor { position: fixed; left: 0; top: 0; z-index: 2400; pointer-events: none; color: var(--c); will-change: transform; transition: opacity .45s var(--g-ease); }
@@ -948,10 +985,49 @@ html body .archive-post-media::after { background: linear-gradient(180deg, trans
 html body .archive-post-date { left: 12px !important; top: 12px; bottom: auto !important; padding: 5px 10px !important; border-radius: 999px !important; background: rgba(255, 255, 255, .82) !important; color: #1b1a2e !important; font-size: 12px !important; font-weight: 600 !important; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 html body .post-pinned { position: absolute; right: 12px; top: 12px; z-index: 2; padding: 5px 10px !important; background: var(--g-accent-solid) !important; color: #fff !important; font-size: 12px; font-weight: 600; }
 html body .archive-post-content { padding: 18px 20px 20px !important; }
+html body .archive-post-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 8px; font-size: 12px; color: var(--g-text-2) !important; }
+html body .archive-post-cat { padding: 2px 9px; border-radius: 999px; background: rgba(var(--g-accent-rgb), .14); color: var(--g-accent) !important; font-weight: 600; }
+html body .archive-post-type { padding: 2px 9px; border-radius: 999px; background: var(--g-fill-2); color: var(--g-text) !important; font-weight: 600; }
+html body .archive-post-read { color: var(--g-text-3) !important; }
 html body .archive-post-content .post-title { margin: 0 !important; font-size: 19px !important; line-height: 1.35 !important; }
 html body .archive-post-content .post-subtitle { margin: 8px 0 0 !important; font-size: 14px !important; line-height: 1.6 !important; color: var(--g-text-2) !important; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-html body .archive-post-tags { margin-top: 14px !important; }
+html body .archive-post-content .post-subtitle.is-moment-excerpt { -webkit-line-clamp: 4; }
+html body .archive-post-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: 14px; }
+html body .archive-post-tags { margin-top: 0 !important; }
 html body .archive-post-tags span { padding: 4px 10px !important; font-size: 12px !important; }
+html body .archive-post-open { flex: 0 0 auto; font-size: 12.5px; font-weight: 600; color: var(--g-accent) !important; text-decoration: none; padding: 4px 10px; border-radius: 999px; background: var(--g-fill); border: 1px solid var(--g-edge); }
+html body .archive-post-open:hover { background: var(--g-fill-2); }
+html body .g-posts-bar .post-type-pills { background: var(--g-fill) !important; border: 1px solid var(--g-edge) !important; border-radius: 14px !important; padding: 3px; }
+html body .g-posts-bar .post-type-pills button { min-height: 34px !important; border-radius: 10px !important; background: transparent !important; border: 0 !important; box-shadow: none !important; color: var(--g-text-2) !important; }
+html body .g-posts-bar .post-type-pills button[aria-pressed="true"] { background: var(--g-accent-solid) !important; color: #fff !important; }
+/* Blog reader upgrades: meta, cover, TOC, code copy, callout, prev/next */
+html body :is(.post-reader-meta) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 13px; color: var(--g-text-2); }
+html body .post-meta-pill { padding: 3px 10px; border-radius: 999px; background: var(--g-fill); border: 1px solid var(--g-edge); font-size: 12px; font-weight: 600; }
+html body .post-meta-pill.is-cat { background: rgba(var(--g-accent-rgb), .16); border-color: rgba(var(--g-accent-rgb), .3); color: var(--g-accent); }
+html body .post-reader-cover { display: block; width: 100%; max-height: 320px; object-fit: cover; border-radius: 16px; margin: 0 0 18px; }
+html body .post-tool-link { display: inline-flex; align-items: center; min-height: 38px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--g-edge); background: var(--g-fill); color: var(--g-accent) !important; text-decoration: none; font-size: 13px; font-weight: 600; }
+html body .post-tool-link:hover { background: var(--g-fill-2); }
+html body .post-toc { margin: 0 0 20px; padding: 14px 18px; border-radius: 16px; background: var(--g-fill); border: 1px solid var(--g-edge); }
+html body .post-toc summary { cursor: pointer; font-weight: 700; font-size: 14px; color: var(--g-text); }
+html body .post-toc ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; }
+html body .post-toc li.is-sub { padding-left: 16px; font-size: 13px; opacity: .88; }
+html body .post-toc li button { border: 0; background: none; padding: 3px 0; text-align: left; color: var(--g-accent); font: inherit; font-size: 13.5px; cursor: pointer; }
+html body .post-toc li button:hover { text-decoration: underline; }
+html body .post-code-wrap { position: relative; margin: 16px 0; }
+html body .post-reader-content pre { padding: 16px 18px; border-radius: 14px; background: rgba(15, 16, 32, .88); color: #eef2ff; border: 1px solid rgba(255, 255, 255, .14); font-size: 13.5px; line-height: 1.65; overflow-x: auto; }
+html body .post-code-copy { position: absolute; top: 10px; right: 10px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .12); color: #fff !important; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+html body .post-code-copy:hover { background: rgba(255, 255, 255, .24); }
+html body .post-reader-content blockquote { margin: 16px 0; padding: 12px 16px; border-left: 4px solid var(--g-accent-solid); border-radius: 0 12px 12px 0; background: var(--g-fill); }
+html body .post-reader-content .lh-callout { margin: 16px 0; padding: 12px 16px; border-radius: 14px; border: 1px solid rgba(var(--g-accent-rgb), .32); background: rgba(var(--g-accent-rgb), .1); }
+html body .post-reader-content table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px; }
+html body .post-reader-content :is(th, td) { padding: 8px 12px; border: 1px solid var(--g-hair); text-align: left; }
+html body .post-reader-content th { background: var(--g-fill); font-weight: 700; }
+html body .post-adj-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--g-hair); }
+html body .post-adj-nav button { display: grid; gap: 4px; padding: 12px 16px; border-radius: 16px; border: 1px solid var(--g-edge); background: var(--g-fill); text-align: left; cursor: pointer; }
+html body .post-adj-nav button.is-next { text-align: right; }
+html body .post-adj-nav button:hover { background: var(--g-fill-2); }
+html body .post-adj-nav small { font-size: 11.5px; color: var(--g-text-2); }
+html body .post-adj-nav strong { font-size: 14px; color: var(--g-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* List view: cover on the left, words on the right */
 html body .social-posts .posts-grid[data-view="timeline"] { display: grid !important; grid-template-columns: 1fr; gap: 16px !important; }
 html body .posts-grid[data-view="timeline"] .archive-post-card { display: grid !important; grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); min-height: 180px; }

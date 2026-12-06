@@ -5,16 +5,81 @@ declare(strict_types=1);
  * 站点内容、帖子、访客统计、操作日志与安全备份模块
  */
 
+function lh_default_favorability_rules(): array
+{
+    return [
+        'tiers' => [
+            ['min' => 90, 'label' => '特别在意', 'message' => '特别珍视的挚友！'],
+            ['min' => 80, 'label' => '关系很好', 'message' => '关系很好的朋友，相处时留下了许多开心回忆'],
+            ['min' => 70, 'label' => '相处愉快', 'message' => '会认真记住名字的好朋友'],
+            ['min' => 60, 'label' => '颇有好感', 'message' => '熟悉感正在一点点累积'],
+            ['min' => 40, 'label' => '普通朋友', 'message' => '认识的普通朋友'],
+            ['min' => 0,  'label' => '慢慢了解', 'message' => '还在慢慢了解与熟悉中'],
+        ],
+        'unknown_label'     => '未知',
+        'unknown_message'   => '暂未公开具体好感度数值',
+        'not_found_title'   => '没有找到记录',
+        'not_found_message' => '这个名字暂时不在公开名单中，可能尚未录入或同步。',
+    ];
+}
+
+function lh_sanitize_favorability_rules(array $raw): array
+{
+    $defaults = lh_default_favorability_rules();
+    $tiersMap = [];
+    if (isset($raw['tiers']) && is_array($raw['tiers'])) {
+        foreach (array_slice($raw['tiers'], 0, 12) as $tier) {
+            if (!is_array($tier)) {
+                continue;
+            }
+            $minRaw = $tier['min'] ?? null;
+            if (is_int($minRaw)) {
+                $min = $minRaw;
+            } elseif (is_string($minRaw) && preg_match('/^\d+$/', trim($minRaw))) {
+                $min = (int) trim($minRaw);
+            } else {
+                continue;
+            }
+            if ($min < 0 || $min > 100) {
+                continue;
+            }
+            $label = lh_limit_str(trim((string) ($tier['label'] ?? '')), 30);
+            $message = lh_limit_str(trim((string) ($tier['message'] ?? '')), 200);
+            if ($label === '' && $message === '') {
+                continue;
+            }
+            $tiersMap[$min] = [
+                'min'     => $min,
+                'label'   => $label !== '' ? $label : ($min . '分以上'),
+                'message' => $message,
+            ];
+        }
+    }
+    if (empty($tiersMap)) {
+        $tiers = $defaults['tiers'];
+    } else {
+        krsort($tiersMap, SORT_NUMERIC);
+        $tiers = array_values($tiersMap);
+    }
+    $unkLabel = lh_limit_str(trim((string) ($raw['unknown_label'] ?? '')), 30);
+    $unkMsg = lh_limit_str(trim((string) ($raw['unknown_message'] ?? '')), 200);
+    $nfTitle = lh_limit_str(trim((string) ($raw['not_found_title'] ?? '')), 40);
+    $nfMsg = lh_limit_str(trim((string) ($raw['not_found_message'] ?? '')), 200);
+    return [
+        'tiers'             => $tiers,
+        'unknown_label'     => $unkLabel !== '' ? $unkLabel : $defaults['unknown_label'],
+        'unknown_message'   => $unkMsg !== '' ? $unkMsg : $defaults['unknown_message'],
+        'not_found_title'   => $nfTitle !== '' ? $nfTitle : $defaults['not_found_title'],
+        'not_found_message' => $nfMsg !== '' ? $nfMsg : $defaults['not_found_message'],
+    ];
+}
+
 function lh_default_content(): array
 {
     return [
         'site_name'         => 'LiquidHome',
         'title_prefix'      => '欢迎来到',
         'title'             => '我的个人主页',
-        'subtitle_prefix'   => 'Welcome to',
-        'subtitle_name'     => 'LiquidHome',
-        'pixel_text'        => 'Hello World',
-        'pixel_mode'        => 'marquee',
         'intro'             => "你好，这里是我的个人主页。\n可以在这里记录日常、分享摄影作品、播放喜欢的音乐，或与访客留言互动。",
         'avatar'            => 'assets/avatar-default.svg',
         'accent_color'      => '#d92b55',
@@ -48,6 +113,7 @@ function lh_default_content(): array
         'project_link_confirm' => true,
         'vrc_public'           => false,
         'favorability_enabled' => false,
+        'favorability_rules'   => lh_default_favorability_rules(),
     ];
 }
 
@@ -55,9 +121,14 @@ function lh_admin_content(): array
 {
     $stored = lh_read('content');
     $content = array_replace_recursive(lh_default_content(), $stored);
-    // 确保数组字段结构稳定
+    // 移除已废弃的副标题/像素徽标字段
+    unset($content['subtitle_prefix'], $content['subtitle_name'], $content['pixel_text'], $content['pixel_mode']);
+    // 确保数组字段结构稳定，避免 array_replace_recursive 混入旧索引项
     $content['projects'] = array_values(array_filter((array) ($content['projects'] ?? []), 'is_array'));
     $content['music_player']['playlist'] = array_values(array_filter((array) ($content['music_player']['playlist'] ?? []), 'is_array'));
+    $content['favorability_rules'] = lh_sanitize_favorability_rules(
+        is_array($stored['favorability_rules'] ?? null) ? $stored['favorability_rules'] : []
+    );
     return $content;
 }
 
@@ -101,7 +172,7 @@ function lh_public_posts(): array
             ?: strcmp((string) ($b['created_at'] ?? ''), (string) ($a['created_at'] ?? ''));
     });
 
-    $fields = ['id', 'title', 'subtitle', 'content', 'cover', 'created_at', 'pinned', 'tags', 'novel_mode', 'chars_per_page'];
+    $fields = ['id', 'title', 'subtitle', 'category', 'post_type', 'content', 'cover', 'created_at', 'updated_at', 'pinned', 'tags', 'novel_mode', 'chars_per_page'];
     return array_map(static function (array $post) use ($fields): array {
         $out = [];
         foreach ($fields as $field) {
@@ -261,6 +332,12 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
             }
             $post['title'] = lh_limit_str(trim((string) ($post['title'] ?? '')), 150);
             $post['subtitle'] = lh_limit_str(trim((string) ($post['subtitle'] ?? '')), 250);
+            $post['category'] = lh_limit_str(trim((string) ($post['category'] ?? '')), 40);
+            $ptype = (string) ($post['post_type'] ?? 'article');
+            $post['post_type'] = in_array($ptype, ['article', 'moment', 'note'], true) ? $ptype : 'article';
+            $pfmt = (string) ($post['format'] ?? 'html');
+            $post['format'] = in_array($pfmt, ['markdown', 'html'], true) ? $pfmt : 'html';
+            $post['content_md'] = $post['format'] === 'markdown' ? lh_limit_str((string) ($post['content_md'] ?? ''), 200000) : '';
             $post['content'] = lh_sanitize_html((string) ($post['content'] ?? ''));
             $cov = trim((string) ($post['cover'] ?? ''));
             $post['cover'] = $cov === '' ? '' : lh_safe_url($cov, true);
@@ -312,6 +389,9 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
                 $cleanPl[] = $song;
             }
             $payload['music_player']['playlist'] = $cleanPl;
+        }
+        if (isset($payload['favorability_rules']) && is_array($payload['favorability_rules'])) {
+            $payload['favorability_rules'] = lh_sanitize_favorability_rules($payload['favorability_rules']);
         }
         return $payload;
     }

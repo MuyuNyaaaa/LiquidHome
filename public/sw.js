@@ -1,21 +1,21 @@
 'use strict';
-var CACHE = 'liquidhome-public-v1.2.1';
+var CACHE = 'liquidhome-public-v1.3.0';
 var PREFIX = 'liquidhome-public-';
 var BASE = self.registration.scope;
 var SHELL = [
     'index.html', 'posts.html', 'photowall.html', 'contact.html', 'favorability.html', 'community.html', 'offline.html',
     'manifest.webmanifest', 'assets/app-icon.svg', 'assets/avatar-default.svg', 
     'style/favorability.css?v=3',
-    'style/word.css?v=4', 'style/new.css?v=2', 'style/pages.css?v=20261008',
-    'style/netease-player.css?v=20261012-4', 'style/music-player.css?v=6', 'style/experience.css?v=20261006-3', 'style/features.css?v=20261008-3',
+    'style/word.css?v=4', 'style/new.css?v=2', 'style/pages.css?v=20261207-1',
+    'style/netease-player.css?v=20261012-4', 'style/music-player.css?v=6', 'style/experience.css?v=20261006-3', 'style/features.css?v=20261207-1',
     'js/site-experience.js?v=20261006-2', 'js/site-library.js?v=20261011-2', 'js/site-search.js?v=20261008',
-    'js/post-tools.js?v=20261008', 'js/community.js?v=20261008', 'js/pwa.js?v=20261013-3',
-    'style/glass-tokens.css?v=1.0.0', 'style/glass.css?v=20261116-2', 'js/glass.js?v=20261116-2',
+    'js/post-tools.js?v=20261207-1', 'js/community.js?v=20261008', 'js/pwa.js?v=20261013-3',
+    'style/glass-tokens.css?v=1.0.0', 'style/glass.css?v=20261207-1', 'js/glass.js?v=20261207-1',
 
     'js/global-shell.js?v=20261108-2', 'js/global-nav.js?v=20261107-2',
-    'js/music-player.js?v=20261108-2', 'js/music-tools.js?v=20261012-4', 'js/pages.js?v=20261008',
-    'js/page-content.js?v=20261116-2', 'js/top-nav.js?v=20261006', 
-    'js/favorability.js?v=20261006'
+    'js/music-player.js?v=20261108-2', 'js/music-tools.js?v=20261012-4', 'js/pages.js?v=20261207-1',
+    'js/page-content.js?v=20261207-1', 'js/top-nav.js?v=20261006', 
+    'js/favorability.js?v=20261207-1'
 ];
 function relative(url) { return url.pathname.slice(new URL(BASE).pathname.length); }
 function allowed(url) {

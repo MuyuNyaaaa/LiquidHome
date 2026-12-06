@@ -46,8 +46,102 @@
             });
         }).then(function (blob) { window.SiteLibrary.download(blob, '帖子分享卡-' + String(post.id).replace(/[^a-z0-9_-]/gi, '') + '.png'); });
     }
+    function safeMediaUrl(value) {
+        if (!value) return '';
+        return window.SiteLibrary && window.SiteLibrary.safeUrl ? window.SiteLibrary.safeUrl(value, true) : '';
+    }
+    function enhanceReaderContent(content, scrollElement) {
+        // 代码块复制按钮
+        content.querySelectorAll('pre').forEach(function (pre) {
+            if (pre.parentElement && pre.parentElement.classList.contains('post-code-wrap')) return;
+            var wrap = document.createElement('div');
+            wrap.className = 'post-code-wrap';
+            pre.parentNode.insertBefore(wrap, pre);
+            wrap.appendChild(pre);
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'post-code-copy';
+            btn.textContent = '复制代码';
+            btn.addEventListener('click', function () {
+                window.SiteLibrary.copy(pre.textContent || '').then(function () {
+                    btn.textContent = '已复制 ✓';
+                    setTimeout(function () { btn.textContent = '复制代码'; }, 1800);
+                }).catch(function () { btn.textContent = '复制失败'; });
+            });
+            wrap.appendChild(btn);
+        });
+        // 返回 H2/H3 列表以供构建目录
+        var headings = Array.prototype.slice.call(content.querySelectorAll('h2, h3'));
+        var tocItems = [];
+        headings.forEach(function (h, i) {
+            var text = (h.textContent || '').trim();
+            if (!text) return;
+            var hid = 'lh-sec-' + i;
+            h.id = hid;
+            tocItems.push({ el: h, level: h.tagName === 'H3' ? 3 : 2, text: text });
+        });
+        return tocItems;
+    }
+    function buildTocBlock(tocItems, scrollElement) {
+        if (tocItems.length < 2) return null;
+        var details = document.createElement('details');
+        details.className = 'post-toc';
+        details.open = tocItems.length <= 8;
+        var summary = document.createElement('summary');
+        summary.textContent = '文章目录（' + tocItems.length + ' 节）';
+        details.appendChild(summary);
+        var list = document.createElement('ul');
+        tocItems.forEach(function (item) {
+            var li = document.createElement('li');
+            li.className = item.level === 3 ? 'is-sub' : '';
+            var a = document.createElement('button');
+            a.type = 'button';
+            a.textContent = item.text;
+            a.addEventListener('click', function () {
+                if (scrollElement) {
+                    var offset = item.el.getBoundingClientRect().top - scrollElement.getBoundingClientRect().top + scrollElement.scrollTop - 86;
+                    scrollElement.scrollTo({ top: Math.max(0, offset), behavior: 'smooth' });
+                } else {
+                    item.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            });
+            li.appendChild(a);
+            list.appendChild(li);
+        });
+        details.appendChild(list);
+        return details;
+    }
     function render(post, parent, scrollElement) {
         parent.textContent = '';
+        var plain = window.SiteLibrary ? window.SiteLibrary.text(post.content || '') : '';
+        var chars = Array.from(plain.replace(/\s+/g, '')).length;
+        var mins = Math.max(1, Math.ceil(chars / 350));
+        var meta = document.createElement('div');
+        meta.className = 'post-reader-meta';
+        if (post.category) {
+            var cat = document.createElement('span'); cat.className = 'post-meta-pill is-cat'; cat.textContent = post.category; meta.appendChild(cat);
+        }
+        if (post.post_type === 'moment' || post.post_type === 'note') {
+            var pt = document.createElement('span'); pt.className = 'post-meta-pill'; pt.textContent = post.post_type === 'moment' ? '轻动态' : '笔记'; meta.appendChild(pt);
+        }
+        if (post.created_at) {
+            var dt = document.createElement('span'); dt.textContent = '发布于 ' + String(post.created_at).slice(0, 16); meta.appendChild(dt);
+        }
+        var stat = document.createElement('span'); stat.textContent = chars + ' 字 · 约 ' + mins + ' 分钟阅读'; meta.appendChild(stat);
+        if (Array.isArray(post.tags) && post.tags.length) {
+            post.tags.slice(0, 5).forEach(function (t) {
+                var tg = document.createElement('span'); tg.className = 'post-meta-pill'; tg.textContent = '#' + t; meta.appendChild(tg);
+            });
+        }
+        var cov = safeMediaUrl(post.cover);
+        var banner = null;
+        if (cov) {
+            banner = document.createElement('img');
+            banner.className = 'post-reader-cover';
+            banner.src = cov;
+            banner.alt = post.title || '文章封面';
+            banner.loading = 'lazy';
+        }
         var tools = document.createElement('div'); tools.className = 'post-tools';
         var bookmark = document.createElement('button'); bookmark.type = 'button';
         function syncBookmark() {
@@ -58,12 +152,18 @@
         syncBookmark();
         var copy = document.createElement('button'); copy.type = 'button'; copy.textContent = '复制链接';
         var image = document.createElement('button'); image.type = 'button'; image.textContent = '生成分享卡';
+        var openStandalone = document.createElement('a');
+        openStandalone.className = 'post-tool-link';
+        openStandalone.href = window.SiteLibrary.postUrl(post.id);
+        openStandalone.textContent = '独立页阅读 ↗';
         var resume = document.createElement('button'); resume.type = 'button';
         var saved = window.SiteLibrary.progress(post.id);
         resume.textContent = saved.ratio >= .98 ? '已读完 · 从头阅读' : '继续上次阅读';
         resume.hidden = saved.ratio < .01;
         var status = document.createElement('p'); status.className = 'post-tool-status'; status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
-        tools.append(bookmark, copy, image, resume, status);
+        tools.append(bookmark, copy, image, resume);
+        if (scrollElement) tools.append(openStandalone);
+        tools.append(status);
         var line = document.createElement('div'); line.className = 'post-reading-line';
         var label = document.createElement('span'); label.textContent = '阅读位置自动保存在此浏览器';
         var meter = document.createElement('progress'); meter.max = 1; meter.value = 0; meter.setAttribute('aria-label', '帖子阅读进度');
@@ -103,6 +203,7 @@
                     pageIndex = Math.max(0, Math.min(pages.length - 1, idx));
                     content.textContent = '';
                     pages[pageIndex].forEach(function (n) { content.appendChild(n.cloneNode(true)); });
+                    enhanceReaderContent(content, scrollElement);
                     pageInfo.textContent = '第 ' + (pageIndex + 1) + ' / ' + pages.length + ' 页';
                     prevPage.disabled = pageIndex <= 0;
                     nextPage.disabled = pageIndex >= pages.length - 1;
@@ -120,8 +221,39 @@
         } else {
             content.innerHTML = sanitizedHtml;
         }
-        parent.append(tools, line, content);
+        var tocItems = !pager ? enhanceReaderContent(content, scrollElement) : [];
+        var tocBlock = !pager ? buildTocBlock(tocItems, scrollElement) : null;
+        parent.append(meta);
+        if (banner) parent.append(banner);
+        parent.append(tools, line);
+        if (tocBlock) parent.append(tocBlock);
+        parent.append(content);
         if (pager) parent.append(pager);
+        if (scrollElement && Array.isArray(window.__lhPostsCache) && window.__lhPostsCache.length > 1) {
+            var idx = window.__lhPostsCache.findIndex(function (x) { return String(x.id) === String(post.id); });
+            if (idx >= 0) {
+                var nav = document.createElement('div');
+                nav.className = 'post-adj-nav';
+                var prevPost = idx > 0 ? window.__lhPostsCache[idx - 1] : null;
+                var nextPost = idx < window.__lhPostsCache.length - 1 ? window.__lhPostsCache[idx + 1] : null;
+                if (prevPost) {
+                    var bPrev = document.createElement('button');
+                    bPrev.type = 'button';
+                    bPrev.innerHTML = '<small>上一篇</small><strong>' + String(prevPost.title || '无标题').replace(/[&<>]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }) + '</strong>';
+                    bPrev.addEventListener('click', function () { open(prevPost); });
+                    nav.appendChild(bPrev);
+                }
+                if (nextPost) {
+                    var bNext = document.createElement('button');
+                    bNext.type = 'button';
+                    bNext.className = 'is-next';
+                    bNext.innerHTML = '<small>下一篇</small><strong>' + String(nextPost.title || '无标题').replace(/[&<>]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }) + '</strong>';
+                    bNext.addEventListener('click', function () { open(nextPost); });
+                    nav.appendChild(bNext);
+                }
+                if (nav.childNodes.length) parent.appendChild(nav);
+            }
+        }
         copy.addEventListener('click', function () {
             window.SiteLibrary.copy(window.SiteLibrary.postUrl(post.id)).then(function () { status.textContent = '帖子链接已复制'; })
                 .catch(function (error) { status.textContent = error.message + ' ' + window.SiteLibrary.postUrl(post.id); });
