@@ -14,7 +14,11 @@
         (function (r) {
             r.classList.add('g-js');
             window.__globalEffectsLoaded = true;
-            if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            var introOff = false;
+            try { introOff = localStorage.getItem('gIntroOff') === '1'; } catch (e) {}
+            if (introOff) {
+                r.classList.add('g-built', 'g-intro-off');
+            } else if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 r.classList.add('g-intro');
                 // The full build plays on the first load of the day; later loads get the quick one.
                 try { if (localStorage.getItem('gBuildDay') === new Date().toDateString()) r.classList.add('g-intro-quick'); } catch (e) {}
@@ -35,8 +39,8 @@
         })(document.documentElement);
     </script>
     <link rel="stylesheet" href="style/features.css?v=20261207-4">
-    <link rel="stylesheet" href="style/glass-tokens.css?v=20261207-5">
-    <link rel="stylesheet" href="style/glass.css?v=20261207-5">
+    <link rel="stylesheet" href="style/glass-tokens.css?v=20261208-1">
+    <link rel="stylesheet" href="style/glass.css?v=20261208-1">
     <link rel="icon" href="assets/avatar-default.svg" type="image/svg+xml">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="assets/app-icon.svg">
@@ -46,7 +50,7 @@
     <script src="js/post-tools.js?v=20261207-4" defer></script>
     <script src="js/community.js?v=20261008" defer></script>
     <script src="js/pwa.js?v=20261013-3" defer></script>
-    <script src="js/glass.js?v=20261207-5" defer></script>
+    <script src="js/glass.js?v=20261208-1" defer></script>
 </head>
 <body class="g-home-page">
     <a class="skip-link" id="skipLink" href="#pageContent">跳到主要内容</a>

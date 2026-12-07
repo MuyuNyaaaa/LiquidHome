@@ -255,7 +255,7 @@ async function runDriverSuite(driver) {
                 { id: 'posts', enabled: true, span: 2, title: '最新文章' },
                 { id: 'about', enabled: true, span: 3, title: '简介' },
             ],
-            module_switches: { photowall: true, community: false, contact: true, quick_note: false },
+            module_switches: { photowall: true, community: false, contact: true, quick_note: false, intro_animation: false },
         },
         headers: { 'X-CSRF-Token': csrf },
     });
@@ -272,6 +272,7 @@ async function runDriverSuite(driver) {
     assert.equal(pubContent.home_layout[0].span, 2);
     assert.equal(pubContent.module_switches.quick_note, false);
     assert.equal(pubContent.module_switches.community, false);
+    assert.equal(pubContent.module_switches.intro_animation, false);
     const admContent = (await admin.request('GET', '/admin/api.php?action=get_admin_content')).json().data;
     assert.equal(admContent.announcement.text, 'HiddenDraftAnnounce');
     assert.equal(admContent.announcement.link, 'posts.html');

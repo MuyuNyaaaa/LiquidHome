@@ -263,6 +263,7 @@
         $('#mContactEnabled').checked = ms.contact !== false;
         if ($('#cVrcPublic')) $('#cVrcPublic').checked = c.vrc_public !== false;
         $('#mQuickNoteEnabled').checked = ms.quick_note !== false;
+        if ($('#mIntroAnimationEnabled')) $('#mIntroAnimationEnabled').checked = ms.intro_animation !== false;
         $('#cLinkConfirm').checked = c.project_link_confirm !== false;
 
         state.themePreset = THEME_PRESETS.some((t) => t.id === c.theme_preset) ? c.theme_preset : 'liquid-glass';
@@ -682,6 +683,7 @@
                             community: $('#mCommunityEnabled').checked,
                             contact: $('#mContactEnabled').checked,
                             quick_note: $('#mQuickNoteEnabled').checked,
+                            intro_animation: $('#mIntroAnimationEnabled') ? $('#mIntroAnimationEnabled').checked : true,
                         },
                     },
                 });

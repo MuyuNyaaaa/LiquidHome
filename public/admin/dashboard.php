@@ -24,9 +24,9 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
     <title>管理控制台 - <?= lh_escape($siteName) ?></title>
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
     <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');var th=localStorage.getItem('gSiteTheme');if(th&&th!=='liquid-glass')r.setAttribute('data-g-theme',th);}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
-    <link rel="stylesheet" href="../style/glass-tokens.css?v=20261207-5">
-    <link rel="stylesheet" href="../style/admin-glass.css?v=20261207-5">
-    <script src="assets/admin-app.js?v=20261207-5" defer></script>
+    <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
+    <link rel="stylesheet" href="../style/admin-glass.css?v=20261208-1">
+    <script src="assets/admin-app.js?v=20261208-1" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -200,6 +200,7 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                         <label class="lh-switch"><input type="checkbox" id="mContactEnabled"><span>启用联系我栏目</span></label>
                         <label class="lh-switch"><input type="checkbox" id="cVrcPublic"><span>公开展示 VRChat 状态</span></label>
                         <label class="lh-switch"><input type="checkbox" id="mQuickNoteEnabled"><span>显示右下角快速留言悬浮球</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="mIntroAnimationEnabled"><span>启用前台加载开场动画</span></label>
                         <label class="lh-switch"><input type="checkbox" id="cLinkConfirm"><span>外链跳转前二次确认</span></label>
                     </div>
                     <button type="button" class="lh-btn lh-btn-primary" id="saveSiteLayoutBtn">保存布局与栏目开关</button>

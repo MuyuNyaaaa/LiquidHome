@@ -184,10 +184,11 @@ function lh_sanitize_home_layout($raw): array
 function lh_default_module_switches(): array
 {
     return [
-        'photowall'  => true,
-        'community'  => true,
-        'contact'    => true,
-        'quick_note' => true,
+        'photowall'       => true,
+        'community'       => true,
+        'contact'         => true,
+        'quick_note'      => true,
+        'intro_animation' => true,
     ];
 }
 

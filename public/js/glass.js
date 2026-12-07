@@ -1304,9 +1304,21 @@
             }
         });
     }
+    function introAnimationEnabled() {
+        return !(settings && settings.module_switches && settings.module_switches.intro_animation === false);
+    }
     function applyModuleSwitches() {
         var s = settings || {};
         var ms = (s.module_switches && typeof s.module_switches === 'object') ? s.module_switches : {};
+        var introOn = introAnimationEnabled();
+        store('gIntroOff', introOn ? null : '1');
+        root.classList.toggle('g-intro-off', !introOn);
+        if (!introOn) {
+            if (typeof skipBuild === 'function') skipBuild();
+            else endIntro();
+            if (buildIO) { buildIO.disconnect(); buildIO = null; }
+            $$('.g-unbuilt').forEach(function (el) { el.classList.remove('g-unbuilt'); el.style.removeProperty('clip-path'); });
+        }
         var flags = {
             'posts.html': s.posts_enabled !== false,
             'photowall.html': ms.photowall !== false,
@@ -2515,8 +2527,8 @@
     function runIntro() {
         clearTimeout(introGuard);
         if (!root.classList.contains('g-intro')) return;
-        // Reduced motion, or a tab opened in the background: just show the page.
-        if (reduced() || document.hidden) { endIntro(); return; }
+        // Reduced motion, disabled by admin, or a tab opened in the background: just show the page.
+        if (reduced() || document.hidden || !introAnimationEnabled()) { endIntro(); return; }
         var quick = root.classList.contains('g-intro-quick');
         // The full build plays on the first page load of the day. After that the page's own early
         // script asks for the quick one (it reads this same key before anything is drawn).
@@ -2596,7 +2608,7 @@
     }
     // A page swapped in by global-nav.js: hide its pieces until globalpagechange runs the quick build.
     function queueBuild() {
-        if (reduced()) return false;
+        if (reduced() || !introAnimationEnabled()) return false;
         if (intro && !intro.done) finishIntro();
         root.classList.add('g-intro', 'g-intro-quick');
         clearTimeout(introGuard);
@@ -2610,7 +2622,7 @@
     var LISTS = '.posts-grid, .album-grid, .wall-feed, .replies-list';
     var drawing = [], drawEpoch = 0;
     function buildOnScroll() {
-        if (!('IntersectionObserver' in window)) return;
+        if (!introAnimationEnabled() || !('IntersectionObserver' in window)) return;
         if (buildIO) { buildIO.disconnect(); buildIO = null; }
         var marked = [], mo = null, io;
         function take(el) {
@@ -2727,7 +2739,7 @@
         // With no saved copy of the settings yet (first visit), give the real ones a moment to
         // arrive, so the page isn't built with the default title and then changed under you.
         var go = function () { if (!go.done) { go.done = true; runIntro(); } };
-        var waitFirst = !settings && isHome();
+        var waitFirst = !settings;
         contentPromise().then(takeSettings).catch(function () {}).then(function () { if (waitFirst) go(); });
         if (waitFirst) setTimeout(go, 800); else go();
     }

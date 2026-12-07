@@ -123,7 +123,8 @@
     "photowall": true,
     "community": true,
     "contact": true,
-    "quick_note": true
+    "quick_note": true,
+    "intro_animation": true
   },
   "home_layout": [
     { "id": "about", "enabled": true, "span": 2, "title": "关于我" },

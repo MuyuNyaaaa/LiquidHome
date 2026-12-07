@@ -3,9 +3,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/../app/bootstrap.php';
 $post = null;
 $siteName = 'XiGua_Ohh';
+$introAnimEnabled = true;
 try {
     $siteContent = lh_public_content();
     $siteName = (string) ($siteContent['site_name'] ?? 'XiGua_Ohh');
+    $introAnimEnabled = ($siteContent['module_switches']['intro_animation'] ?? true) !== false;
     if (!empty($siteContent['posts_enabled'])) {
         foreach (lh_public_posts() as $candidate) {
             if (($candidate['id'] ?? '') === ($_GET['id'] ?? '')) { $post = $candidate; break; }
@@ -29,7 +31,7 @@ header('Cache-Control: no-cache');
     <meta property="og:type" content="article">
     <meta name="color-scheme" content="light">
     <meta name="theme-color" content="#ddd8f4">
-    <script>(function(r){r.classList.add("g-js");window.__globalEffectsLoaded=true;if(!matchMedia("(prefers-reduced-motion: reduce)").matches){r.classList.add("g-intro");try{if(localStorage.getItem("gBuildDay")===new Date().toDateString())r.classList.add("g-intro-quick")}catch(e){}var g=function(){if(!r.classList.contains("g-intro-ready")&&!r.classList.contains("g-built"))r.classList.remove("g-intro","g-js")};addEventListener("load",function(){setTimeout(g,2500)});setTimeout(g,15000);}try{var d=localStorage.getItem("gScheme")==="dark";r.setAttribute("data-g-scheme",d?"dark":"light");var th=localStorage.getItem("gSiteTheme");if(th&&th!=="liquid-glass")r.setAttribute("data-g-theme",th);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=d?"#0d0c22":"#ddd8f4"}catch(e){r.setAttribute("data-g-scheme","light")}})(document.documentElement);</script>
+    <script>(function(r){r.classList.add("g-js");window.__globalEffectsLoaded=true;var io=<?= $introAnimEnabled ? 'false' : 'true' ?>;try{if(localStorage.getItem("gIntroOff")==="1")io=true;}catch(e){}if(io){r.classList.add("g-built","g-intro-off");}else if(!matchMedia("(prefers-reduced-motion: reduce)").matches){r.classList.add("g-intro");try{if(localStorage.getItem("gBuildDay")===new Date().toDateString())r.classList.add("g-intro-quick")}catch(e){}var g=function(){if(!r.classList.contains("g-intro-ready")&&!r.classList.contains("g-built"))r.classList.remove("g-intro","g-js")};addEventListener("load",function(){setTimeout(g,2500)});setTimeout(g,15000);}try{var d=localStorage.getItem("gScheme")==="dark";r.setAttribute("data-g-scheme",d?"dark":"light");var th=localStorage.getItem("gSiteTheme");if(th&&th!=="liquid-glass")r.setAttribute("data-g-theme",th);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=d?"#0d0c22":"#ddd8f4"}catch(e){r.setAttribute("data-g-scheme","light")}})(document.documentElement);</script>
     <title><?= $escape($title) ?> - <?= $escape($siteName) ?></title>
     <link rel="icon" href="assets/avatar-default.svg" type="image/svg+xml">
     <link rel="manifest" href="manifest.webmanifest">
@@ -48,9 +50,9 @@ header('Cache-Control: no-cache');
     <script src="js/community.js?v=20261008" defer></script>
     <script src="js/pwa.js?v=20261013-3" defer></script>
 
-    <link rel="stylesheet" href="style/glass-tokens.css?v=20261207-5">
-    <link rel="stylesheet" href="style/glass.css?v=20261207-5">
-    <script src="js/glass.js?v=20261207-5" defer></script>
+    <link rel="stylesheet" href="style/glass-tokens.css?v=20261208-1">
+    <link rel="stylesheet" href="style/glass.css?v=20261208-1">
+    <script src="js/glass.js?v=20261208-1" defer></script>
 </head>
 <body class="inner-page">
     <a class="skip-link" id="skipLink" href="#pageContent">跳到主要内容</a>

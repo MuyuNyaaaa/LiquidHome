@@ -1077,6 +1077,8 @@ html body .g-lib-album select { flex: 1; height: 34px !important; padding: 0 10p
    Build-up intro: cursors drag pieces in, draw frames and type text
    ===================================================================== */
 html:is(.g-intro, .g-built) :is(.xh-top-nav-inner, .g-me, .g-kicker, .g-ch, .g-poem, .g-actions, .favorability-console) { animation: none !important; }
+html.g-intro-off :is(.xh-top-nav-inner, .g-bar, .g-me, .g-kicker, .g-ch, .g-poem, .g-actions, .favorability-console) { animation: none !important; }
+html.g-intro-off [data-g-reveal] { opacity: 1 !important; transform: none !important; transition: none !important; }
 html.g-intro:not(.g-intro-quick) .g-bar { animation: none !important; }
 html.g-intro:not(.g-intro-ready) :is(.g-me, .g-kicker, .g-title, .g-poem, .g-actions, .g-grid > .g-card, .page-eyebrow, .page-title, .page-lead,
     .g-posts-bar, .page-search, .wall-compose, .feature-dialog-head, .comms-card, .migrated-section-heading, .favorability-console, .standalone-post,
