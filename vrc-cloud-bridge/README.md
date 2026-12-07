@@ -13,11 +13,12 @@
 ## 1Panel 保姆级部署步骤
 
 1. 在 LiquidHome 网站后台 **「音乐与状态联动 → VRChat 状态 Bridge」** 点击 **「随机生成」** 并 **「保存密钥」**。
-2. 将 `vrc-cloud-bridge/` 目录上传到服务器（例如 `/opt/1panel/apps/vrc-cloud-bridge/`），在同级目录复制配置：
+2. 将 `vrc-cloud-bridge/` 目录上传到服务器（例如 `/opt/1panel/apps/vrc-cloud-bridge/`），在同级目录复制配置并确认 `data/` 目录权限（容器以非 root 用户 `UID 10001` 运行）：
    ```bash
    cp .env.example .env
+   mkdir -p data && chown -R 10001:10001 data && chmod 700 data
    ```
-   编辑 `.env`，填写你的网站接收地址 `LH_ENDPOINT`（如 `https://你的域名/admin/vrc-ingest.php`）和刚才保存的 `LH_SECRET`。
+   编辑 `.env`，填写你的网站接收地址 `LH_ENDPOINT`（如 `https://你的域名/admin/vrc-ingest.php`）和刚才保存的 `LH_SECRET`。（如果在 1Panel 文件管理中不便执行 `chown`，可将 `data` 文件夹权限设为 `0777`。）
 3. 打开 **1Panel → 容器 → 编排 → 创建编排**：
    - 将 `docker-compose.yml` 粘贴进去（或选择目录中的 `docker-compose.yml`），点击确认自动构建并启动容器。
 4. 进入该容器的 **终端**，执行一次交互登录（按提示输入 VRChat 账号、密码与 2FA 邮件/动态验证码）：
@@ -28,4 +29,5 @@
 
 > **补充指令**：
 > - 单次手动测试推送：`python bridge.py once`
+> - 脱敏诊断原始状态与解析结果：`python bridge.py debug`
 > - 若服务器已有代理出口：在 `.env` 中取消 `HTTPS_PROXY` 注释并填入代理地址后重建容器。

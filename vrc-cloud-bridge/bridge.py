@@ -107,19 +107,25 @@ def save_vrc_cookies(s: requests.Session) -> None:
     atomic_write_json(session_path(), {"cookies": saved, "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, 0o600)
 
 
-def parse_location(location: str, user_state: str = "") -> tuple[str, str, str]:
+def parse_location(location: str, user_state: str = "", instance_type: str = "") -> tuple[str, str, str]:
     """
     解析 VRChat location 为 (instance_privacy, world_id, state_hint)
     privacy: offline | private | invite | invite_plus | friends | friends_plus | group_public | public
+    注意：/auth/user 顶层 state 在游戏内可能仍返回 offline，因此不再用 user_state 强制判离线。
     """
     loc = (location or "").strip()
-    if not loc or loc == "offline" or (user_state or "").strip().lower() == "offline":
+    low_loc = loc.lower()
+    if not loc or low_loc == "offline":
         return ("offline", "", "")
-    if loc == "private":
-        return ("private", "", "")
+    if low_loc == "private":
+        return ("private", "", "private")
+    if low_loc == "traveling":
+        return ("private", "", "traveling")
+
     world_id = loc.split(":", 1)[0]
     if not re.match(r"^wrld_[a-zA-Z0-9_-]+$", world_id):
         world_id = ""
+
     if "~private(" in loc:
         privacy = "invite_plus" if "~canRequestInvite" in loc else "invite"
     elif "~friends(" in loc:
@@ -129,18 +135,72 @@ def parse_location(location: str, user_state: str = "") -> tuple[str, str, str]:
     elif "~group(" in loc:
         privacy = "group_public" if "~groupAccessType(public)" in loc else "private"
     else:
-        privacy = "public"
+        itype = (instance_type or "").strip().lower()
+        itype_map = {
+            "invite+": "invite_plus",
+            "invite_plus": "invite_plus",
+            "invite": "invite",
+            "private": "private",
+            "friends": "friends",
+            "friends+": "friends_plus",
+            "friends_plus": "friends_plus",
+            "hidden": "friends_plus",
+            "group": "private",
+            "public": "public",
+        }
+        privacy = itype_map.get(itype, "public")
     return (privacy, world_id, loc)
 
 
 def normalize_status(raw_status: str, user_state: str, location: str) -> str:
     st = (raw_status or "").strip().lower()
-    ust = (user_state or "").strip().lower()
-    if ust == "offline" or not (location or "").strip() or location.strip() == "offline":
+    loc = (location or "").strip().lower()
+    if not loc or loc == "offline":
         return "offline"
-    if st in ("active", "join me", "ask me", "busy", "offline"):
+    if st in ("active", "join me", "ask me", "busy"):
         return st
     return "active"
+
+
+def resolve_user_presence(user: dict[str, Any]) -> tuple[str, str, str, str]:
+    """
+    从 VRChat /auth/user 返回体中解析实时在线状态、房间隐私与世界 ID。
+    优先读取 presence.{world, instance, instanceType, travelingToWorld, travelingToInstance, status}。
+    返回: (status, privacy, world_id, state_hint)
+    """
+    presence = user.get("presence") if isinstance(user.get("presence"), dict) else {}
+    p_world = str(presence.get("world") or "").strip()
+    p_inst = str(presence.get("instance") or "").strip()
+    p_itype = str(presence.get("instanceType") or "").strip()
+    t_world = str(presence.get("travelingToWorld") or "").strip()
+    t_inst = str(presence.get("travelingToInstance") or "").strip()
+    top_loc = str(user.get("location") or "").strip()
+
+    def _combine(w: str, inst: str) -> str:
+        if inst and inst.lower() != "offline" and ":" not in w:
+            return f"{w}:{inst}"
+        return w
+
+    location = ""
+    if p_world and p_world.lower() not in ("offline", "traveling"):
+        location = _combine(p_world, p_inst)
+    elif t_world and t_world.lower() not in ("offline", "traveling"):
+        location = _combine(t_world, t_inst)
+    elif p_world.lower() == "traveling":
+        location = "traveling"
+    elif top_loc and top_loc.lower() != "offline":
+        location = top_loc
+
+    if not location:
+        return ("offline", "offline", "", "")
+
+    privacy, world_id, state_hint = parse_location(location, "", p_itype)
+    if privacy == "offline":
+        return ("offline", "offline", "", "")
+
+    raw_status = str(presence.get("status") or user.get("status") or "").strip().lower()
+    status = raw_status if raw_status in ("active", "join me", "ask me", "busy") else "active"
+    return (status, privacy, world_id, state_hint)
 
 
 def sign_and_post(endpoint: str, secret: str, payload: dict[str, Any], action: str = "") -> tuple[int, dict[str, Any]]:
@@ -356,16 +416,14 @@ class VrcMonitor:
         except Exception:
             pass
 
-        presence = user.get("presence") if isinstance(user.get("presence"), dict) else {}
-        location = str(user.get("location") or presence.get("world") or "").strip()
-        user_state = str(user.get("state") or "").strip()
-        status = normalize_status(str(user.get("status") or ""), user_state, location)
+        status, privacy, world_id, state_hint = resolve_user_presence(user)
         is_online = status != "offline"
 
-        privacy, world_id, _ = parse_location(location, user_state)
         world_name = ""
         if is_online:
-            if privacy == "private" and not world_id:
+            if state_hint == "traveling" and not world_id:
+                world_name = "切换世界中"
+            elif privacy == "private" and not world_id:
                 world_name = "私密房间"
             else:
                 world_name = self.fetch_world_name(world_id)
@@ -473,6 +531,46 @@ def cmd_set_cookie() -> None:
     print(f"Cookie 有效！账号：{r.json().get('displayName')}，已保存至 {session_path()}。")
 
 
+def cmd_debug() -> None:
+    saved = load_json(session_path(), {})
+    cookies = saved.get("cookies") if isinstance(saved, dict) else None
+    if not isinstance(cookies, dict) or not cookies.get("auth"):
+        print("尚未找到有效的 session.json，请先运行: python bridge.py login")
+        sys.exit(1)
+
+    s = make_vrc_session(cookies)
+    r = s.get(f"{VRC_API_BASE}/auth/user", timeout=15)
+    if r.status_code != 200:
+        print(f"请求 /auth/user 失败 (HTTP {r.status_code})")
+        sys.exit(1)
+
+    user = r.json()
+    if not isinstance(user, dict) or user.get("requiresTwoFactorAuth"):
+        print("登录态已失效或仍需二步验证 (2FA)，请重新运行: python bridge.py login")
+        sys.exit(1)
+
+    presence = user.get("presence") if isinstance(user.get("presence"), dict) else {}
+    status, privacy, world_id, state_hint = resolve_user_presence(user)
+    out = {
+        "raw": {
+            "state": user.get("state"),
+            "status": user.get("status"),
+            "location": user.get("location"),
+            "presence": {
+                k: presence.get(k)
+                for k in ("world", "instance", "instanceType", "platform", "status", "travelingToWorld")
+            },
+        },
+        "resolved": {
+            "status": status,
+            "instance_privacy": privacy,
+            "world_id": world_id,
+            "state_hint": state_hint,
+        },
+    }
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+
+
 def cmd_run(once: bool = False) -> None:
     mon = VrcMonitor()
     log(f"云端监控启动：轮询间隔={mon.poll_seconds}s，好友同步={'关闭' if mon.friend_sync_seconds == 0 else str(mon.friend_sync_seconds) + 's'}")
@@ -501,6 +599,8 @@ def main() -> None:
         cmd_login()
     elif sub in ("set-cookie", "cookie"):
         cmd_set_cookie()
+    elif sub == "debug":
+        cmd_debug()
     elif sub == "once":
         cmd_run(once=True)
     else:
