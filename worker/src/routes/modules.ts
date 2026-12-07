@@ -4,7 +4,6 @@ import {
     createCheckpoint,
     getAppSecret,
     getHistoryEntry,
-    insertSnapshot,
     listHistory,
     logOperation,
     readKind,
@@ -18,12 +17,12 @@ import {
     getMusicTracks,
     getPublicContent,
     getPublicPosts,
-    normalizeContent,
     sanitizeFavorabilityRules,
 } from '../content';
 import {
     b64UrlDecodeBytes,
     b64UrlEncode,
+    decodeBase64DataUrl,
     detectImageType,
     formatLocalDate,
     formatLocalDateTime,
@@ -35,14 +34,17 @@ import {
     limitStr,
     parseCookies,
     randomHex,
+    readBoundedBody,
+    readFormBody,
+    readJsonBody,
     safeUrl,
-    sanitizeHtml,
     sha256Hex,
     stripImageMetadata,
     timingSafeEqual,
     validateExternalUrl,
     verifyOrigin,
 } from '../security';
+import { sanitizeRestoredKind } from '../restore';
 
 // ==================== Shared Types ====================
 
@@ -196,10 +198,13 @@ export async function handlePublicContent(req: Request, env: Env): Promise<Respo
     const url = new URL(req.url);
     const action = url.searchParams.get('action') || 'index';
 
-    if (action === 'carousel') return jsonResponse({ success: true, data: await getCarouselPublic(env) });
     if (action === 'music') return jsonResponse({ success: true, data: await getMusicTracks(env, false) });
 
     const content = await getPublicContent(env);
+    if (action === 'carousel') {
+        if (!content.module_switches.photowall) return jsonResponse({ success: false, message: '照片墙暂未开启。' }, 404);
+        return jsonResponse({ success: true, data: await getCarouselPublic(env) });
+    }
     if (action === 'posts') {
         if (!content.posts_enabled) return jsonResponse({ success: false, message: '帖子栏目暂未开启。' }, 403);
         return jsonResponse({ success: true, data: await getPublicPosts(env) });
@@ -213,7 +218,7 @@ export async function handlePublicContent(req: Request, env: Env): Promise<Respo
     }
     if (action === 'index') {
         const posts = content.posts_enabled ? await getPublicPosts(env) : [];
-        const rawAlbums = await readKind<AlbumItem[]>(env.DB, 'photos', []);
+        const rawAlbums = content.module_switches.photowall ? await readKind<AlbumItem[]>(env.DB, 'photos', []) : [];
         const albums = (Array.isArray(rawAlbums) ? rawAlbums : []).map((a) => ({
             id: a.id,
             title: a.title,
@@ -231,6 +236,10 @@ export async function handlePublicContent(req: Request, env: Env): Promise<Respo
 
 export async function handlePhotoWall(req: Request, env: Env): Promise<Response> {
     if (req.method === 'GET') {
+        if (!(await getPublicContent(env)).module_switches.photowall) {
+            const auth = await requireAdmin(req, env);
+            if (!auth.ok) return jsonResponse({ success: false, message: '照片墙暂未开启。' }, 404);
+        }
         const albums = await readKind<AlbumItem[]>(env.DB, 'photos', []);
         return jsonResponse({ success: true, data: Array.isArray(albums) ? albums : [] });
     }
@@ -238,8 +247,9 @@ export async function handlePhotoWall(req: Request, env: Env): Promise<Response>
 
     const ct = (req.headers.get('Content-Type') || '').toLowerCase();
     if (ct.includes('multipart/form-data')) {
-        const fd = await req.formData().catch(() => null);
-        if (!fd) return jsonResponse({ success: false, message: '表单解析失败。' }, 400);
+        const session = await requireAdmin(req, env);
+        if (!session.ok) return session.response;
+        const fd = await readFormBody(req, 48 * 1024 * 1024);
         const auth = await requireAdminWrite(req, env, String(fd.get('csrf_token') || ''));
         if (!auth.ok) return auth.response;
 
@@ -304,8 +314,7 @@ export async function handlePhotoWall(req: Request, env: Env): Promise<Response>
         return jsonResponse({ success: true, data: uploaded, warnings });
     }
 
-    const body = await req.json<Record<string, unknown>>().catch(() => null);
-    if (!body) return jsonResponse({ success: false, message: 'JSON 格式无效。' }, 400);
+    const body = await readJsonBody(req, 2 * 1024 * 1024);
     const auth = await requireAdminWrite(req, env, String(body.csrf_token || ''));
     if (!auth.ok) return auth.response;
 
@@ -385,8 +394,9 @@ export async function handlePhotoWall(req: Request, env: Env): Promise<Response>
 
 export async function handleSaveBackground(req: Request, env: Env): Promise<Response> {
     if (req.method !== 'POST') return jsonResponse({ success: false, message: 'Method Not Allowed' }, 405);
-    const fd = await req.formData().catch(() => null);
-    if (!fd) return jsonResponse({ success: false, message: '表单解析失败。' }, 400);
+    const session = await requireAdmin(req, env);
+    if (!session.ok) return session.response;
+    const fd = await readFormBody(req, 11 * 1024 * 1024);
     const auth = await requireAdminWrite(req, env, String(fd.get('csrf_token') || ''));
     if (!auth.ok) return auth.response;
 
@@ -432,7 +442,14 @@ export async function handleSaveBackground(req: Request, env: Env): Promise<Resp
     prev.bg_opacity = opacity;
     prev.bg_updated_at = Math.floor(Date.now() / 1000);
 
-    await updateKind(env.DB, 'content', prev, () => prev, true, '更新背景设置前');
+    await updateKind(env.DB, 'content', prev, (current) => ({
+        ...current,
+        bg_mode: prev.bg_mode,
+        bg_image: prev.bg_image,
+        bg_blur: prev.bg_blur,
+        bg_opacity: prev.bg_opacity,
+        bg_updated_at: prev.bg_updated_at,
+    }), true, '更新背景设置前');
     if (oldBg && oldBg !== bgImage && oldBg.startsWith('uploads/backgrounds/')) {
         await env.MEDIA.delete(oldBg);
     }
@@ -465,8 +482,7 @@ export async function handleHomeCarousel(req: Request, env: Env): Promise<Respon
         });
     }
     if (req.method !== 'POST') return jsonResponse({ success: false, message: 'Method Not Allowed' }, 405);
-    const body = await req.json<Record<string, unknown>>().catch(() => null);
-    if (!body) return jsonResponse({ success: false, message: 'JSON 格式无效。' }, 400);
+    const body = await readJsonBody(req, 1024 * 1024);
     const auth = await requireAdminWrite(req, env, String(body.csrf_token || ''));
     if (!auth.ok) return auth.response;
 
@@ -541,6 +557,10 @@ function projectWallPublic(item: WallItem, voterKey: string) {
 export async function handleCommunity(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     const action = url.searchParams.get('action') || 'list';
+    const isPublic = (req.method === 'GET' && action === 'list') || (req.method === 'POST' && (action === 'submit' || action === 'react'));
+    if (isPublic && !(await getPublicContent(env)).module_switches.community) {
+        return jsonResponse({ success: false, message: '留言墙暂未开启。' }, 404);
+    }
     const cookies = parseCookies(req);
     const secret = await getAppSecret(env);
     let visitor = cookies.site_wall_visitor || '';
@@ -578,8 +598,7 @@ export async function handleCommunity(req: Request, env: Env): Promise<Response>
     if (req.method !== 'POST') return jsonResponse({ success: false, message: 'Method Not Allowed' }, 405);
 
     const ip = getClientIpAddress(req);
-    const body = await req.json<Record<string, unknown>>().catch(() => null);
-    if (!body) return jsonResponse({ success: false, message: 'JSON 格式无效。' }, 400);
+    const body = await readJsonBody(req, 16 * 1024);
 
     if (action === 'submit' || action === 'react') {
         try {
@@ -616,13 +635,17 @@ export async function handleCommunity(req: Request, env: Env): Promise<Response>
                 reactions: { heart: 0, hug: 0, sparkles: 0 },
                 votes: {},
             };
-            await updateKind<WallItem[]>(
-                env.DB,
-                'wall',
-                [],
-                (list) => [...(Array.isArray(list) ? list : []), item].slice(-5000),
-                false
-            );
+            let accepted = false;
+            await updateKind<WallItem[]>(env.DB, 'wall', [], (list) => {
+                const existing = Array.isArray(list) ? list : [];
+                let next = [...existing, item];
+                if (next.length > 5000 || new TextEncoder().encode(JSON.stringify(next)).length > 1536 * 1024) {
+                    next = [...existing.filter((entry) => !entry?.deleted), item];
+                }
+                accepted = next.length <= 5000 && new TextEncoder().encode(JSON.stringify(next)).length <= 1536 * 1024;
+                return accepted ? next : existing;
+            });
+            if (!accepted) return jsonResponse({ success: false, message: '留言墙存储暂满，请稍后重试。' }, 429);
             return jsonResponse({
                 success: true,
                 message: visibility === 'public' ? '留言已提交，审核通过后会显示在墙上。' : '私密留言已提交，仅站长可见。',
@@ -638,12 +661,16 @@ export async function handleCommunity(req: Request, env: Env): Promise<Response>
             return jsonResponse({ success: false, message: '不支持的表情类型。' }, 422);
         }
         let target: WallItem | null = null;
+        let full = false;
         await updateKind<WallItem[]>(
             env.DB,
             'wall',
             [],
-            (list) =>
-                (Array.isArray(list) ? list : []).map((w) => {
+            (list) => {
+                target = null;
+                full = false;
+                const existing = Array.isArray(list) ? list : [];
+                const next = existing.map((w) => {
                     if (!w || w.id !== id || w.visibility !== 'public' || w.status !== 'approved' || w.deleted) return w;
                     const votes = { ...(w.votes || {}) };
                     const curArr = Array.isArray(votes[voterKey]) ? [...votes[voterKey]] : [];
@@ -653,15 +680,29 @@ export async function handleCommunity(req: Request, env: Env): Promise<Response>
                         curArr.splice(idx, 1);
                         reactions[emoji as 'heart' | 'hug' | 'sparkles'] = Math.max(0, Number(reactions[emoji as 'heart' | 'hug' | 'sparkles'] || 0) - 1);
                     } else {
+                        if (!votes[voterKey] && Object.keys(votes).length >= 1000) {
+                            full = true;
+                            return w;
+                        }
                         curArr.push(emoji);
                         reactions[emoji as 'heart' | 'hug' | 'sparkles'] = Number(reactions[emoji as 'heart' | 'hug' | 'sparkles'] || 0) + 1;
                     }
-                    votes[voterKey] = curArr;
+                    if (curArr.length) votes[voterKey] = curArr;
+                    else delete votes[voterKey];
                     target = { ...w, reactions, votes };
                     return target;
-                }),
+                });
+                const bytes = new TextEncoder();
+                const size = target ? bytes.encode(JSON.stringify(next)).length : 0;
+                if (size > 1536 * 1024 && size >= bytes.encode(JSON.stringify(existing)).length) {
+                    full = true;
+                    return existing;
+                }
+                return next;
+            },
             false
         );
+        if (full) return jsonResponse({ success: false, message: '留言互动存储暂满。' }, 429);
         if (!target) return jsonResponse({ success: false, message: '留言不存在或不可见。' }, 422);
         return jsonResponse({ success: true, data: projectWallPublic(target, voterKey) });
     }
@@ -677,8 +718,10 @@ export async function handleCommunity(req: Request, env: Env): Promise<Response>
             env.DB,
             'wall',
             [],
-            (list) =>
-                (Array.isArray(list) ? list : []).map((w) => {
+            (list) => {
+                found = false;
+                errorMsg = '';
+                return (Array.isArray(list) ? list : []).map((w) => {
                     if (!w || w.id !== id) return w;
                     found = true;
                     const next = { ...w };
@@ -693,7 +736,8 @@ export async function handleCommunity(req: Request, env: Env): Promise<Response>
                     if (typeof body.pinned === 'boolean') next.pinned = body.pinned;
                     if (typeof body.deleted === 'boolean') next.deleted = body.deleted;
                     return next;
-                }),
+                });
+            },
             true,
             '审核留言墙前'
         );
@@ -728,8 +772,10 @@ export async function handleGuestMessages(req: Request, env: Env): Promise<Respo
     }
     if (req.method !== 'POST') return jsonResponse({ success: false, message: 'Method Not Allowed' }, 405);
 
-    const body = await req.json<Record<string, unknown>>().catch(() => null);
-    if (!body) return jsonResponse({ success: false, message: 'JSON 格式无效。' }, 400);
+    if (action === 'save' && !(await getPublicContent(env)).module_switches.quick_note) {
+        return jsonResponse({ success: false, message: '快捷留言暂未开启。' }, 404);
+    }
+    const body = await readJsonBody(req, 16 * 1024);
 
     if (action === 'save') {
         try {
@@ -741,6 +787,9 @@ export async function handleGuestMessages(req: Request, env: Env): Promise<Respo
         if (!(await checkRateLimit(env.DB, 'guest_message', ip, 5, 60))) {
             return jsonResponse({ success: false, message: '操作过于频繁，请稍后再试。' }, 429);
         }
+        if (body.website != null && (typeof body.website !== 'string' || body.website.trim() !== '')) {
+            return jsonResponse({ success: false, message: '提交未通过验证。' }, 422);
+        }
         const message = limitStr(body.message || '', 1000);
         if (!message) return jsonResponse({ success: false, message: '留言内容不能为空。' }, 400);
         const item: GuestMsgItem = {
@@ -749,13 +798,14 @@ export async function handleGuestMessages(req: Request, env: Env): Promise<Respo
             time: formatLocalDateTime(Date.now(), tz),
             read: false,
         };
-        await updateKind<GuestMsgItem[]>(
-            env.DB,
-            'guest_messages',
-            [],
-            (list) => [item, ...(Array.isArray(list) ? list : [])].slice(0, 500),
-            false
-        );
+        let accepted = false;
+        await updateKind<GuestMsgItem[]>(env.DB, 'guest_messages', [], (list) => {
+            const existing = Array.isArray(list) ? list : [];
+            const next = [item, ...existing].slice(0, 500);
+            accepted = new TextEncoder().encode(JSON.stringify(next)).length <= 1536 * 1024;
+            return accepted ? next : existing;
+        });
+        if (!accepted) return jsonResponse({ success: false, message: '快捷留言存储暂满，请稍后重试。' }, 429);
         return jsonResponse({ success: true, message: '留言已发送。' });
     }
 
@@ -770,14 +820,16 @@ export async function handleGuestMessages(req: Request, env: Env): Promise<Respo
             env.DB,
             'guest_messages',
             [],
-            (list) =>
-                (Array.isArray(list) ? list : []).map((g) => {
+            (list) => {
+                found = false;
+                return (Array.isArray(list) ? list : []).map((g) => {
                     if (g && g.id === id) {
                         found = true;
                         return { ...g, read: true };
                     }
                     return g;
-                }),
+                });
+            },
             false
         );
         if (!found) return jsonResponse({ success: false, message: '留言不存在。' }, 404);
@@ -789,14 +841,16 @@ export async function handleGuestMessages(req: Request, env: Env): Promise<Respo
             env.DB,
             'guest_messages',
             [],
-            (list) =>
-                (Array.isArray(list) ? list : []).filter((g) => {
+            (list) => {
+                found = false;
+                return (Array.isArray(list) ? list : []).filter((g) => {
                     if (g && g.id === id) {
                         found = true;
                         return false;
                     }
                     return true;
-                }),
+                });
+            },
             false
         );
         if (!found) return jsonResponse({ success: false, message: '留言不存在。' }, 404);
@@ -854,8 +908,7 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
     }
 
     if (req.method !== 'POST') return jsonResponse({ success: false, message: 'Method Not Allowed' }, 405);
-    const body = await req.json<Record<string, unknown>>().catch(() => null);
-    if (!body) return jsonResponse({ success: false, message: 'JSON 格式无效。' }, 400);
+    const body = await readJsonBody(req, 1024 * 1024);
     const auth = await requireAdminWrite(req, env, String(body.csrf_token || ''));
     if (!auth.ok) return auth.response;
 
@@ -864,9 +917,7 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
 
     if (action === 'save_rules') {
         const cleanRules = sanitizeFavorabilityRules(body.rules && typeof body.rules === 'object' ? body.rules : body);
-        const content = await getAdminContent(env);
-        content.favorability_rules = cleanRules;
-        await updateKind(env.DB, 'content', content, () => content, true, '修改好感度寄语前');
+        await updateKind(env.DB, 'content', {}, (current) => ({ ...current, favorability_rules: cleanRules }), true, '修改好感度寄语前');
         return jsonResponse({ success: true, message: '好感度分段寄语已保存。', data: cleanRules });
     }
 
@@ -879,14 +930,16 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
             env.DB,
             'favorability',
             [],
-            (list) =>
-                (Array.isArray(list) ? list : []).filter((f) => {
+            (list) => {
+                deleted = 0;
+                return (Array.isArray(list) ? list : []).filter((f) => {
                     if (f && targetSet.has(String(f.username || '').toLowerCase())) {
                         deleted++;
                         return false;
                     }
                     return true;
-                }),
+                });
+            },
             true,
             '批量删除好感度记录前'
         );
@@ -904,14 +957,16 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
             env.DB,
             'favorability',
             [],
-            (list) =>
-                (Array.isArray(list) ? list : []).map((f) => {
+            (list) => {
+                updatedCount = 0;
+                return (Array.isArray(list) ? list : []).map((f) => {
                     if (f && targetSet.has(String(f.username || '').toLowerCase())) {
                         updatedCount++;
                         return { ...f, score, update_date: date };
                     }
                     return f;
-                }),
+                });
+            },
             true,
             '批量修改好感度前'
         );
@@ -931,6 +986,7 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
             'favorability',
             [],
             (list) => {
+                conflict = false;
                 const arr = Array.isArray(list) ? [...list] : [];
                 const uLower = username.toLowerCase();
                 const origLower = orig.toLowerCase();
@@ -964,14 +1020,16 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
             env.DB,
             'favorability',
             [],
-            (list) =>
-                (Array.isArray(list) ? list : []).filter((f) => {
+            (list) => {
+                found = false;
+                return (Array.isArray(list) ? list : []).filter((f) => {
                     if (f && String(f.username || '').toLowerCase() === username) {
                         found = true;
                         return false;
                     }
                     return true;
-                }),
+                });
+            },
             true,
             '删除好感度记录前'
         );
@@ -991,8 +1049,7 @@ export async function handleMusicLibrary(req: Request, env: Env): Promise<Respon
         return jsonResponse({ success: true, data: await getMusicTracks(env, true) });
     }
     if (req.method !== 'POST') return jsonResponse({ success: false, message: 'Method Not Allowed' }, 405);
-    const body = await req.json<Record<string, unknown>>().catch(() => null);
-    if (!body) return jsonResponse({ success: false, message: 'JSON 格式无效。' }, 400);
+    const body = await readJsonBody(req, 256 * 1024);
     const auth = await requireAdminWrite(req, env, String(body.csrf_token || ''));
     if (!auth.ok) return auth.response;
 
@@ -1086,19 +1143,48 @@ const NC_ALLOWED_ROUTES = new Set([
 ]);
 
 async function callNeteaseApi(
+    env: Env,
     endpoint: string,
     route: string,
     params: Record<string, string | number | boolean>,
     cookie = ''
 ): Promise<Record<string, unknown>> {
     if (!NC_ALLOWED_ROUTES.has(route)) throw new Error('不允许的网易云接口路由。');
-    const url = new URL(`${endpoint}/${route}`);
+    const allowPrivate = String(env.ALLOW_PRIVATE_NETEASE_ENDPOINT || '').toLowerCase() === 'true';
+    const url = new URL(`${validateExternalUrl(endpoint, allowPrivate)}/${route}`);
+    if (url.protocol !== 'https:' && (cookie || route.startsWith('login/qr/'))) {
+        throw new Error('网易云账号绑定和凭据请求必须使用 HTTPS。');
+    }
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (cookie) headers.Cookie = cookie;
-    const res = await fetch(url.toString(), { headers, signal: AbortSignal.timeout(10000) });
-    if (!res.ok) throw new Error(`网易云服务响应异常 (${res.status})。`);
-    return (await res.json()) as Record<string, unknown>;
+    const res = await fetch(url.toString(), { headers, redirect: 'error', signal: AbortSignal.timeout(10000) });
+    if (!res.ok) {
+        if (res.body) void res.body.cancel().catch(() => {});
+        throw new Error(`网易云服务响应异常 (${res.status})。`);
+    }
+    let value: unknown;
+    try {
+        const bytes = await readBoundedBody(res, 6 * 1024 * 1024);
+        value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch {
+        throw new Error('网易云服务响应无效、过大或已超时。');
+    }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('网易云服务响应格式无效。');
+    return value as Record<string, unknown>;
+}
+
+class NeteaseRevisionError extends Error {
+    constructor() {
+        super('网易云设置已变更，请刷新后重试。');
+    }
+}
+
+function updateNeteaseRevision(env: Env, prior: NeteaseState, update: (current: NeteaseState) => NeteaseState): Promise<NeteaseState> {
+    return updateKind(env.DB, 'netease', defaultNeteaseState(), (current) => {
+        if (current.revision !== prior.revision) throw new NeteaseRevisionError();
+        return update(current);
+    });
 }
 
 export async function handleNeteaseAdmin(req: Request, env: Env): Promise<Response> {
@@ -1109,8 +1195,7 @@ export async function handleNeteaseAdmin(req: Request, env: Env): Promise<Respon
         return jsonResponse({ success: true, data: ncAdminView(st) });
     }
     if (req.method !== 'POST') return jsonResponse({ success: false, message: 'Method Not Allowed' }, 405);
-    const body = await req.json<Record<string, unknown>>().catch(() => null);
-    if (!body) return jsonResponse({ success: false, message: 'JSON 格式无效。' }, 400);
+    const body = await readJsonBody(req, 16 * 1024);
     const auth = await requireAdminWrite(req, env, String(body.csrf_token || ''));
     if (!auth.ok) return auth.response;
 
@@ -1122,24 +1207,31 @@ export async function handleNeteaseAdmin(req: Request, env: Env): Promise<Respon
     try {
         if (action === 'service') {
             const ep = validateExternalUrl(String(body.endpoint || ''), allowPrivate);
-            await callNeteaseApi(ep, 'login/status', { timestamp: Date.now() });
-            const changed = ep !== st.endpoint;
-            const next: NeteaseState = changed
-                ? { endpoint: ep, revision: randomHex(8), cookie: '', profile: null, enabled: false, selected: [], catalog: [], tracks: {}, synced_at: '' }
-                : { ...st, endpoint: ep };
-            await writeKind(env.DB, 'netease', next);
+            await callNeteaseApi(env, ep, 'login/status', { timestamp: Date.now() });
+            const next = await updateNeteaseRevision(env, st, (current) => ep === current.endpoint
+                ? current
+                : { ...defaultNeteaseState(), endpoint: ep, revision: randomHex(8) });
             return jsonResponse({ success: true, data: ncAdminView(next), message: '网易云服务地址已保存并校验连通。' });
         }
 
         if (!st.endpoint) return jsonResponse({ success: false, message: '请先配置并保存网易云 API 服务地址。' }, 422);
 
         if (action === 'qr_start') {
-            const keyRes = await callNeteaseApi(st.endpoint, 'login/qr/key', { timestamp: Date.now() });
+            const keyRes = await callNeteaseApi(env, st.endpoint, 'login/qr/key', { timestamp: Date.now() });
             const unikey = String((keyRes.data as Record<string, unknown> | undefined)?.unikey || '');
-            if (!unikey) throw new Error('未能获取二维码 key。');
-            const qrRes = await callNeteaseApi(st.endpoint, 'login/qr/create', { key: unikey, qrimg: 1, timestamp: Date.now() });
+            if (!/^[a-zA-Z0-9_-]{8,160}$/.test(unikey)) throw new Error('未能获取二维码 key。');
+            const qrRes = await callNeteaseApi(env, st.endpoint, 'login/qr/create', { key: unikey, qrimg: 1, timestamp: Date.now() });
             const qrImg = String((qrRes.data as Record<string, unknown> | undefined)?.qrimg || '');
-            if (!qrImg.startsWith('data:image/')) throw new Error('未能生成扫码登录二维码。');
+            const decoded = qrImg.length <= 150_000 && /^data:image\/png;base64,[a-zA-Z0-9+/=]+$/.test(qrImg)
+                ? decodeBase64DataUrl(qrImg) : null;
+            if (!decoded || detectImageType(decoded.bytes)?.mime !== 'image/png' || decoded.bytes.length < 33
+                || new TextDecoder().decode(decoded.bytes.subarray(12, 16)) !== 'IHDR') {
+                throw new Error('未能生成有效的 PNG 扫码登录二维码。');
+            }
+            const dimensions = new DataView(decoded.bytes.buffer, decoded.bytes.byteOffset, decoded.bytes.byteLength);
+            const width = dimensions.getUint32(16);
+            const height = dimensions.getUint32(20);
+            if (width < 1 || height < 1 || width > 1024 || height > 1024) throw new Error('扫码登录二维码尺寸无效。');
 
             const qrPayload = b64UrlEncode(JSON.stringify({ k: unikey, exp: Math.floor(Date.now() / 1000) + 180, rev: st.revision }));
             const qrSig = await hmacSha256Hex(`ncqr|${qrPayload}`, secret);
@@ -1166,17 +1258,19 @@ export async function handleNeteaseAdmin(req: Request, env: Env): Promise<Respon
                 return jsonResponse({ success: true, data: { status: 'expired' }, message: '二维码已过期，请重新生成。' });
             }
 
-            const chk = await callNeteaseApi(st.endpoint, 'login/qr/check', { key: qrState.k, timestamp: Date.now() });
+            const chk = await callNeteaseApi(env, st.endpoint, 'login/qr/check', { key: qrState.k, timestamp: Date.now() });
             const code = Number(chk.code || 0);
             if (code === 800) return jsonResponse({ success: true, data: { status: 'expired' }, message: '二维码已过期，请重新生成。' });
             if (code === 801) return jsonResponse({ success: true, data: { status: 'waiting' }, message: '等待手机扫码…' });
             if (code === 802) return jsonResponse({ success: true, data: { status: 'confirm' }, message: '已扫码，请在手机上确认登录…' });
-            if (code === 803 && typeof chk.cookie === 'string' && chk.cookie) {
-                const statusRes = await callNeteaseApi(st.endpoint, 'login/status', { timestamp: Date.now() }, chk.cookie);
+            if (code === 803 && typeof chk.cookie === 'string' && chk.cookie.length > 0 && chk.cookie.length <= 12_000) {
+                const cookie = chk.cookie;
+                const statusRes = await callNeteaseApi(env, st.endpoint, 'login/status', { timestamp: Date.now() }, cookie);
                 const prof = ((statusRes.data as Record<string, unknown> | undefined)?.profile || {}) as Record<string, unknown>;
-                const next: NeteaseState = {
-                    ...st,
-                    cookie: chk.cookie,
+                const next = await updateNeteaseRevision(env, st, (current) => ({
+                    ...defaultNeteaseState(),
+                    endpoint: current.endpoint,
+                    cookie,
                     profile: {
                         id: String(prof.userId || ''),
                         name: limitStr(prof.nickname || '网易云用户', 60),
@@ -1184,8 +1278,7 @@ export async function handleNeteaseAdmin(req: Request, env: Env): Promise<Respon
                     },
                     revision: randomHex(8),
                     synced_at: new Date().toISOString(),
-                };
-                await writeKind(env.DB, 'netease', next);
+                }));
                 return jsonResponse(
                     { success: true, data: { status: 'connected', settings: ncAdminView(next) }, message: '绑定成功！' },
                     200,
@@ -1197,12 +1290,12 @@ export async function handleNeteaseAdmin(req: Request, env: Env): Promise<Respon
 
         if (action === 'refresh') {
             if (!st.cookie) return jsonResponse({ success: false, message: '尚未绑定网易云账号。' }, 422);
-            const statusRes = await callNeteaseApi(st.endpoint, 'login/status', { timestamp: Date.now() }, st.cookie);
+            const statusRes = await callNeteaseApi(env, st.endpoint, 'login/status', { timestamp: Date.now() }, st.cookie);
             const prof = ((statusRes.data as Record<string, unknown> | undefined)?.profile || {}) as Record<string, unknown>;
             const uid = String(prof.userId || st.profile?.id || '');
             if (!uid) return jsonResponse({ success: false, message: '登录状态已失效，请重新扫码。' }, 422);
 
-            const plRes = await callNeteaseApi(st.endpoint, 'user/playlist', { uid, limit: 1000, offset: 0, timestamp: Date.now() }, st.cookie);
+            const plRes = await callNeteaseApi(env, st.endpoint, 'user/playlist', { uid, limit: 1000, offset: 0, timestamp: Date.now() }, st.cookie);
             const rawList = Array.isArray(plRes.playlist) ? plRes.playlist : [];
             const catalog: NeteaseCatalogItem[] = rawList.slice(0, 1000).map((pl: Record<string, unknown>, idx: number) => ({
                 id: String(pl.id || ''),
@@ -1213,16 +1306,15 @@ export async function handleNeteaseAdmin(req: Request, env: Env): Promise<Respon
                 favorite: idx === 0 && Number(pl.specialType || 0) === 5,
             }));
             const validIds = new Set(catalog.filter((c) => !c.private).map((c) => c.id));
-            const next: NeteaseState = {
-                ...st,
+            const next = await updateNeteaseRevision(env, st, (current) => ({
+                ...current,
                 profile: { id: uid, name: limitStr(prof.nickname || '网易云用户', 60), avatar: ncSafeMediaUrl(prof.avatarUrl) },
                 catalog,
-                selected: (st.selected || []).filter((id) => validIds.has(id)),
+                selected: (current.selected || []).filter((id) => validIds.has(id)),
                 tracks: {},
                 revision: randomHex(8),
                 synced_at: new Date().toISOString(),
-            };
-            await writeKind(env.DB, 'netease', next);
+            }));
             return jsonResponse({ success: true, data: ncAdminView(next), message: `已同步 ${catalog.length} 个歌单。` });
         }
 
@@ -1244,20 +1336,22 @@ export async function handleNeteaseAdmin(req: Request, env: Env): Promise<Respon
                 if (!st.cookie) return jsonResponse({ success: false, message: '请先扫码绑定网易云账号。' }, 422);
                 if (!selected.length) return jsonResponse({ success: false, message: '请至少勾选 1 个公开歌单。' }, 422);
             }
-            const next: NeteaseState = { ...st, enabled, selected };
-            await writeKind(env.DB, 'netease', next);
+            const next = await updateNeteaseRevision(env, st, (current) => ({
+                ...current, enabled, selected, tracks: {}, revision: randomHex(8),
+            }));
             return jsonResponse({ success: true, data: ncAdminView(next), message: '网易云歌单展示设置已保存。' });
         }
 
         if (action === 'disconnect') {
-            const next: NeteaseState = { ...defaultNeteaseState(), endpoint: st.endpoint, revision: randomHex(8) };
-            await writeKind(env.DB, 'netease', next);
+            const next = await updateNeteaseRevision(env, st, (current) => ({
+                ...defaultNeteaseState(), endpoint: current.endpoint, revision: randomHex(8),
+            }));
             return jsonResponse({ success: true, data: ncAdminView(next), message: '已解除网易云绑定。' });
         }
 
         return jsonResponse({ success: false, message: 'Unknown action.' }, 400);
     } catch (e) {
-        return jsonResponse({ success: false, message: (e as Error).message || '网易云服务调用失败。' }, 503);
+        return jsonResponse({ success: false, message: (e as Error).message || '网易云服务调用失败。' }, e instanceof NeteaseRevisionError ? 409 : 503);
     }
 }
 
@@ -1301,7 +1395,7 @@ export async function handleNeteasePublic(req: Request, env: Env): Promise<Respo
             return jsonResponse({ success: false, message: '请求过于频繁。' }, 429);
         }
         try {
-            const res = await callNeteaseApi(st.endpoint, 'playlist/track/all', { id, limit: 200, offset: 0 }, st.cookie || '');
+            const res = await callNeteaseApi(env, st.endpoint, 'playlist/track/all', { id, limit: 200, offset: 0 }, st.cookie || '');
             const songs = Array.isArray(res.songs) ? res.songs : [];
             const tracks: NeteaseTrackItem[] = songs.slice(0, 200).map((s: Record<string, unknown>) => {
                 const sid = String(s.id || '');
@@ -1319,12 +1413,16 @@ export async function handleNeteasePublic(req: Request, env: Env): Promise<Respo
             });
             const plName = catMap.get(id)?.favorite ? '我喜欢的音乐' : (catMap.get(id)?.name || '歌单');
             const entry = { fetched_at: nowSec, playlist: plName, tracks, truncated: songs.length >= 200 };
-            await updateKind<NeteaseState>(env.DB, 'netease', defaultNeteaseState(), (prev) => ({
+            await updateNeteaseRevision(env, st, (prev) => ({
                 ...prev,
                 tracks: { ...(prev.tracks || {}), [id]: entry },
             }));
             return jsonResponse({ success: true, data: { playlist: entry.playlist, tracks: entry.tracks, truncated: entry.truncated } });
         } catch (e) {
+            const latest = await readKind<NeteaseState>(env.DB, 'netease', defaultNeteaseState());
+            if (e instanceof NeteaseRevisionError || latest.revision !== st.revision) {
+                return jsonResponse({ success: false, message: '网易云设置已变更，请刷新后重试。' }, 409);
+            }
             if (cached) {
                 return jsonResponse({ success: true, data: { playlist: cached.playlist, tracks: cached.tracks, truncated: cached.truncated, stale: true } });
             }
@@ -1342,9 +1440,13 @@ export async function handleNeteasePublic(req: Request, env: Env): Promise<Respo
         }
         try {
             const [uRes, lRes] = await Promise.all([
-                callNeteaseApi(st.endpoint, 'song/url/v1', { id, level: 'standard', unblock: 'false' }),
-                callNeteaseApi(st.endpoint, 'lyric', { id }),
+                callNeteaseApi(env, st.endpoint, 'song/url/v1', { id, level: 'standard', unblock: 'false' }),
+                callNeteaseApi(env, st.endpoint, 'lyric', { id }),
             ]);
+            const latest = await readKind<NeteaseState>(env.DB, 'netease', defaultNeteaseState());
+            if (latest.revision !== st.revision) {
+                return jsonResponse({ success: false, message: '网易云设置已变更，请刷新后重试。' }, 409);
+            }
             const uItem = Array.isArray(uRes.data) ? (uRes.data[0] as Record<string, unknown> | undefined) : undefined;
             const songUrl = ncSafeMediaUrl(uItem?.url);
             const lyrics = String((lRes.lrc as Record<string, unknown> | undefined)?.lyric || '');
@@ -1430,18 +1532,16 @@ export async function handleContentHistory(req: Request, env: Env): Promise<Resp
             return jsonResponse({ success: false, message: '目标快照不存在。' }, 404);
         }
         const sum = await sha256Hex(JSON.stringify(entry.data));
-        if (sum !== entry.checksum) {
+        if (!timingSafeEqual(sum, entry.checksum)) {
             return jsonResponse({ success: false, message: '快照校验失败，无法恢复。' }, 422);
         }
-        const cur = await readKind<unknown>(env.DB, entry.kind, null);
-        if (cur !== null) await insertSnapshot(env.DB, entry.kind, cur, '恢复历史版本前');
-        let sanitized = entry.data;
-        if (entry.kind === 'content' && sanitized && typeof sanitized === 'object') {
-            sanitized = normalizeContent(sanitized as Record<string, unknown>);
-        } else if (entry.kind === 'posts' && Array.isArray(sanitized)) {
-            sanitized = sanitized.map((p) => (p && typeof p === 'object' ? { ...(p as Record<string, unknown>), content: sanitizeHtml((p as Record<string, unknown>).content) } : p));
+        let sanitized: unknown;
+        try {
+            sanitized = sanitizeRestoredKind(entry.kind, entry.data);
+        } catch (error) {
+            return jsonResponse({ success: false, message: (error as Error).message }, 422);
         }
-        await writeKind(env.DB, entry.kind, sanitized);
+        await updateKind<unknown>(env.DB, entry.kind, null, () => sanitized, true, '恢复历史版本前');
         return jsonResponse({ success: true, message: '版本已恢复，恢复前的内容已自动保留为快照。' });
     }
     return jsonResponse({ success: false, message: 'Unknown action.' }, 400);

@@ -22,3 +22,4 @@ docker compose up -d
 - 网易云登录 Cookie 仅存储在 Web 根外的 `storage/netease.json`，不会暴露给任何前台访问者。
 - 后端默认始终阻止接口请求指向云元数据网段（`169.254.0.0/16`、`fe80::/10`）。
 - 如果你的站点运行在多租户共享环境且不连接内网容器，建议在 `.env` 中设置 `ALLOW_PRIVATE_NETEASE_ENDPOINT=false`，以禁止连接内网地址并仅允许公网 HTTPS 服务。
+- Cloudflare Workers 版要求扫码和携带账号凭据的请求使用 HTTPS，并拒绝上游重定向。Worker 使用 Cloudflare 的网络解析，无法固定 DNS 解析结果。请使用你控制的上游域名，并保持私网访问开关关闭，除非部署环境确实需要连接可信的私网服务。

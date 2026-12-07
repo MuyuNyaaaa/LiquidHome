@@ -16,9 +16,15 @@ try {
         if ($method !== 'POST') {
             lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
         }
+        if (empty(lh_public_content()['module_switches']['quick_note'])) {
+            lh_json_response(['success' => false, 'message' => '快捷留言暂未开启。'], 404);
+        }
         lh_origin_check();
         lh_rate_limit('guest_message', 5, 60);
         $body = lh_read_json_body(16384);
+        if (isset($body['website']) && (!is_string($body['website']) || trim($body['website']) !== '')) {
+            lh_json_response(['success' => false, 'message' => '提交未通过验证。'], 422);
+        }
         $message = trim((string) ($body['message'] ?? ''));
         if ($message === '') {
             lh_json_response(['success' => false, 'message' => '请输入留言内容。'], 400);

@@ -1,19 +1,20 @@
 import { AdminConfig, Env } from '../types';
-import { checkRateLimit, readKind, updateKind } from '../db';
+import { checkRateLimit, claimReplayNonce, readKind, updateKind } from '../db';
 import {
     defaultVrcSettings,
     getAdminContent,
     sanitizeVrcSettings,
 } from '../content';
 import {
+    BodyReadError,
     formatLocalDate,
     getAppTz,
     getClientIp,
     hmacSha256Hex,
     jsonResponse,
     limitStr,
+    readBoundedBody,
     safeUrl,
-    sha256Hex,
     timingSafeEqual,
 } from '../security';
 import { getMailConfig, isMailReady, sendMail } from '../mail';
@@ -42,7 +43,7 @@ export interface VrcStoredState {
         badges?: Array<{ name: string; image: string }>;
         groups?: Array<{ name: string; icon: string }>;
     };
-    _recent_sigs?: Record<string, number>;
+    _world_stats_policy?: number;
     _pending_friends?: Array<{ display_name: string; vrc_id: string; seen_at: string }>;
     _ignored_friends?: string[];
     _alert_state?: {
@@ -52,6 +53,15 @@ export interface VrcStoredState {
         at: string;
         last_sent?: Record<string, number>;
     };
+}
+
+function isPublicWorld(privacy: string): boolean {
+    return privacy === 'public' || privacy === 'group_public';
+}
+
+function filteredWorldStats(src: VrcStoredState | null): NonNullable<VrcStoredState['world_stats']> {
+    // Legacy aggregates lack the privacy classification of individual visits.
+    return src?._world_stats_policy === 2 ? (src.world_stats || {}) : {};
 }
 
 export async function getVrcIngestSecret(env: Env): Promise<string> {
@@ -112,10 +122,10 @@ export function buildVrcPublicStatus(
     let worldLabel = '';
     if (live && s.show_world) {
         const priv = String(src?.instance_privacy || '');
-        if (s.hide_private_world && ['private', 'invite', 'invite_plus', 'friends'].includes(priv)) {
-            worldLabel = s.private_world_label || '私密空间';
-        } else {
+        if (isPublicWorld(priv)) {
             worldLabel = String(src?.world_label || '');
+        } else if (s.hide_private_world) {
+            worldLabel = s.private_world_label || '私密空间';
         }
     }
 
@@ -131,14 +141,15 @@ export function buildVrcPublicStatus(
     const heatmap: Array<{ date: string; seconds: number }> = [];
     let weekSeconds = 0;
     const topWorlds: Array<{ name: string; visits: number; seconds: number }> = [];
-    if (configured && s.show_heatmap) {
+    const showHeatmap = !stealth && Boolean(s.show_heatmap);
+    if (configured && showHeatmap) {
         for (let d = 29; d >= 0; d--) {
             const dk = formatLocalDate(Date.now() - d * 86400 * 1000, tz);
             const sec = Math.max(0, Math.trunc(Number(hist[dk] || 0)));
             heatmap.push({ date: dk, seconds: sec });
             if (d < 7) weekSeconds += sec;
         }
-        const ws = src?.world_stats && typeof src.world_stats === 'object' ? src.world_stats : {};
+        const ws = filteredWorldStats(src);
         const arr = Object.entries(ws).map(([name, val]) => ({
             name,
             visits: Math.max(0, Math.trunc(Number(val?.visits || 0))),
@@ -156,7 +167,7 @@ export function buildVrcPublicStatus(
         available: configured && syncState !== 'stale' && syncState !== 'unconfigured',
         sync_state: syncState,
         server_time: new Date(nowSec * 1000).toISOString(),
-        updated_at: updatedAt,
+        updated_at: stealth ? '' : updatedAt,
         age_seconds: ageSec,
         ttl_seconds: ttl,
         next_refresh_at: new Date((nowSec + pollSec) * 1000).toISOString(),
@@ -168,6 +179,9 @@ export function buildVrcPublicStatus(
         week_seconds: weekSeconds,
         top_worlds: topWorlds,
         profile: {
+            status,
+            status_description: statusDesc,
+            world_label: worldLabel,
             display_name: String(p.display_name || 'VRChat User'),
             bio: showCard ? String(p.bio || '') : '',
             pronouns: showCard ? String(p.pronouns || '') : '',
@@ -183,7 +197,7 @@ export function buildVrcPublicStatus(
             show_world: Boolean(s.show_world),
             show_status_desc: Boolean(s.show_status_desc),
             show_duration: Boolean(s.show_duration),
-            show_heatmap: Boolean(s.show_heatmap),
+            show_heatmap: showHeatmap,
             show_profile_card: showCard,
             join_me_glow: Boolean(s.join_me_glow),
         },
@@ -230,20 +244,11 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
         return jsonResponse({ success: false, message: 'Unsupported action.' }, 400);
     }
 
-    const maxBytes = action === 'sync_friends' ? 262144 : action === 'import_history' ? 65536 : 16384;
-    const clHeader = Number(req.headers.get('Content-Length') || 0);
-    if (clHeader > maxBytes) {
-        return jsonResponse({ success: false, message: 'Payload too large.' }, 413);
-    }
-    const rawBody = await req.text();
-    const byteLen = new TextEncoder().encode(rawBody).length;
-    if (byteLen <= 0 || byteLen > maxBytes) {
-        return jsonResponse({ success: false, message: 'Invalid payload size.' }, 413);
-    }
-
-    const tsHeader = (req.headers.get('X-VRC-Timestamp') || '').trim();
-    const sigHeader = (req.headers.get('X-VRC-Signature') || '').trim().toLowerCase();
-    if (!/^\d+$/.test(tsHeader) || !/^[a-f0-9]{64}$/.test(sigHeader)) {
+    const tsHeader = req.headers.get('X-VRC-Timestamp') || '';
+    const nonce = req.headers.get('X-VRC-Nonce') || '';
+    const sigHeader = req.headers.get('X-VRC-Signature') || '';
+    if (!/^[1-9][0-9]{0,10}$/.test(tsHeader) || !/^[a-f0-9]{32}$/.test(nonce)
+        || !/^[a-f0-9]{64}$/.test(sigHeader)) {
         return jsonResponse({ success: false, message: 'Invalid request signature.' }, 401);
     }
     const tsSec = Number(tsHeader);
@@ -251,44 +256,38 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
     if (Math.abs(nowSec - tsSec) > 300) {
         return jsonResponse({ success: false, message: 'Invalid request signature.' }, 401);
     }
-    const expectedSig = await hmacSha256Hex(`${tsHeader}.${rawBody}`, secret);
+    const maxBytes = action === 'sync_friends' ? 262144 : action === 'import_history' ? 65536 : 16384;
+    let rawBody: Uint8Array<ArrayBuffer>;
+    try {
+        rawBody = await readBoundedBody(req, maxBytes);
+        if (rawBody.byteLength === 0) {
+            return jsonResponse({ success: false, message: 'Invalid payload size.' }, 413);
+        }
+    } catch (err) {
+        if (!(err instanceof BodyReadError)) throw err;
+        return jsonResponse({ success: false, message: err.message }, err.status);
+    }
+    const prefix = new TextEncoder().encode(`LH-VRC-2\nPOST\n${url.pathname}\n${action}\n${tsHeader}\n${nonce}\n`);
+    const signed = new Uint8Array(prefix.byteLength + rawBody.byteLength);
+    signed.set(prefix);
+    signed.set(rawBody, prefix.byteLength);
+    const expectedSig = await hmacSha256Hex(signed, secret);
     if (!timingSafeEqual(sigHeader, expectedSig)) {
         return jsonResponse({ success: false, message: 'Invalid request signature.' }, 401);
     }
 
     let input: Record<string, unknown>;
     try {
-        input = JSON.parse(rawBody) as Record<string, unknown>;
-        if (!input || typeof input !== 'object') throw new Error();
+        input = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(rawBody)) as Record<string, unknown>;
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error();
     } catch {
         return jsonResponse({ success: false, message: 'Invalid JSON body.' }, 400);
     }
 
-    const replayKey = await sha256Hex(`${tsHeader}.${sigHeader}`);
     const tz = getAppTz(env);
-
-    // 预检当前存储以拒绝重放
-    const currentState = await readKind<VrcStoredState>(env.DB, 'vrc_status', {});
-    const existingSigs = currentState._recent_sigs || {};
-    if (typeof existingSigs[replayKey] === 'number' && existingSigs[replayKey] > nowSec) {
+    if (!(await claimReplayNonce(env.DB, 'vrc', nonce, tsSec + 301))) {
         return jsonResponse({ success: false, message: 'Replay request rejected.' }, 409);
     }
-
-    const pruneSigs = (prevSigs: Record<string, number> | undefined) => {
-        const cleaned: Record<string, number> = {};
-        if (prevSigs) {
-            for (const [k, exp] of Object.entries(prevSigs)) {
-                if (typeof exp === 'number' && exp > nowSec) cleaned[k] = exp;
-            }
-        }
-        cleaned[replayKey] = nowSec + 360;
-        const entries = Object.entries(cleaned);
-        if (entries.length > 120) {
-            entries.sort((a, b) => b[1] - a[1]);
-            return Object.fromEntries(entries.slice(0, 100));
-        }
-        return cleaned;
-    };
 
     if (action === 'sync_friends') {
         const content = await getAdminContent(env);
@@ -298,7 +297,6 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
         let added = 0;
         let pendingCount = 0;
         await updateKind<VrcStoredState>(env.DB, 'vrc_status', {}, (prev) => {
-            prev._recent_sigs = pruneSigs(prev._recent_sigs);
             if (!friendsEnabled) return prev;
             const ignored = new Set((prev._ignored_friends || []).map((x) => x.toLowerCase()));
             const pending = Array.isArray(prev._pending_friends) ? [...prev._pending_friends] : [];
@@ -339,7 +337,6 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
 
         let shouldEmail = false;
         await updateKind<VrcStoredState>(env.DB, 'vrc_status', {}, (prev) => {
-            prev._recent_sigs = pruneSigs(prev._recent_sigs);
             const prevAlert = prev._alert_state || { active: false, type: '', message: '', at: '', last_sent: {} };
             const lastSentMap = { ...(prevAlert.last_sent || {}) };
             const lastAt = Number(lastSentMap[type] || 0);
@@ -389,7 +386,6 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
         let worldsTotal = 0;
 
         await updateKind<VrcStoredState>(env.DB, 'vrc_status', {}, (prev) => {
-            prev._recent_sigs = pruneSigs(prev._recent_sigs);
             const hist: Record<string, number> = mode === 'replace' ? {} : { ...(prev.daily_history || {}) };
             const inHist = input.daily_history && typeof input.daily_history === 'object' ? (input.daily_history as Record<string, unknown>) : {};
             for (const [day, val] of Object.entries(inHist)) {
@@ -404,7 +400,7 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
             }
             prev.daily_history = hist;
 
-            const ws: Record<string, { visits: number; seconds: number }> = mode === 'replace' ? {} : { ...(prev.world_stats || {}) };
+            const ws = new Map(Object.entries(mode === 'replace' ? {} : filteredWorldStats(prev)));
             const inWs = input.world_stats && typeof input.world_stats === 'object' ? (input.world_stats as Record<string, unknown>) : {};
             for (const [wNameRaw, rawVal] of Object.entries(inWs).slice(0, 50)) {
                 const wName = limitStr(wNameRaw, 120);
@@ -412,14 +408,13 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
                 const r = rawVal as Record<string, unknown>;
                 const visits = Math.max(0, Math.min(100000, Math.trunc(Number(r.visits) || 0)));
                 const secs = Math.max(0, Math.min(86400000, Math.trunc(Number(r.seconds) || 0)));
-                const cur = ws[wName] || { visits: 0, seconds: 0 };
-                ws[wName] = mode === 'replace'
-                    ? { visits, seconds: secs }
-                    : { visits: Math.max(cur.visits, visits), seconds: Math.max(cur.seconds, secs) };
+                const cur = ws.get(wName) || { visits: 0, seconds: 0 };
+                ws.set(wName, { visits: Math.max(cur.visits, visits), seconds: Math.max(cur.seconds, secs) });
                 worldsImported++;
             }
-            const sortedWs = Object.entries(ws).sort((a, b) => b[1].seconds - a[1].seconds).slice(0, 30);
+            const sortedWs = Array.from(ws).sort((a, b) => b[1].seconds - a[1].seconds).slice(0, 30);
             prev.world_stats = Object.fromEntries(sortedWs);
+            prev._world_stats_policy = 2;
             if (!prev.profile) prev.profile = {};
             const todayHist = Number(hist[todayKey] || 0);
             const curToday = Number(prev.today_seconds || 0);
@@ -453,7 +448,7 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
     const ttlSeconds = Math.max(10, Math.min(86400, Math.trunc(Number(input.ttl_seconds || 20))));
     const sessionSeconds = Math.max(0, Math.min(864000, Math.trunc(Number(input.session_seconds || 0))));
     const bridgeToday = Math.max(0, Math.min(86400, Math.trunc(Number(input.today_seconds || 0))));
-    const worldLabel = limitStr(input.world_label || '', 120);
+    const worldLabel = isPublicWorld(priv) ? limitStr(input.world_label || '', 120) : '';
 
     const badges = Array.isArray(input.badges)
         ? input.badges.slice(0, 6).flatMap((b) => {
@@ -491,17 +486,16 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
             if (k < keepAfter) delete hist[k];
         }
 
-        const ws = { ...(prev.world_stats || {}) };
-        const isPublicWorld = status !== 'offline' && worldLabel !== '' && ['public', 'group_public', 'friends_plus', ''].includes(priv);
-        if (isPublicWorld) {
-            const cur = ws[worldLabel] || { visits: 0, seconds: 0 };
+        const ws = new Map(Object.entries(filteredWorldStats(prev)));
+        if (status !== 'offline' && worldLabel !== '') {
+            const cur = ws.get(worldLabel) || { visits: 0, seconds: 0 };
             const changedWorld = prev.world_label !== worldLabel || prev.status === 'offline';
-            ws[worldLabel] = {
+            ws.set(worldLabel, {
                 visits: cur.visits + (changedWorld ? 1 : 0),
                 seconds: cur.seconds + delta,
-            };
+            });
         }
-        const sortedWs = Object.entries(ws).sort((a, b) => b[1].seconds - a[1].seconds).slice(0, 30);
+        const sortedWs = Array.from(ws).sort((a, b) => b[1].seconds - a[1].seconds).slice(0, 30);
 
         const nextAlert = prev._alert_state?.active
             ? { ...prev._alert_state, active: false, type: 'recovered', message: 'Status heartbeat recovered', at: new Date().toISOString() }
@@ -521,6 +515,7 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
             _raw_bridge_day: todayKey,
             daily_history: hist,
             world_stats: Object.fromEntries(sortedWs),
+            _world_stats_policy: 2,
             profile: {
                 display_name: limitStr(input.display_name || 'VRChat User', 80) || 'VRChat User',
                 bio: limitStr(input.bio || '', 1200),
@@ -531,12 +526,12 @@ export async function handleVrcIngest(req: Request, env: Env): Promise<Response>
                 badges,
                 groups,
             },
-            _recent_sigs: pruneSigs(prev._recent_sigs),
             _pending_friends: prev._pending_friends || [],
             _ignored_friends: prev._ignored_friends || [],
             _alert_state: nextAlert,
         };
     });
 
-    return jsonResponse({ success: true });
+    const content = await getAdminContent(env);
+    return jsonResponse({ success: true, friend_sync_enabled: Boolean(content.vrc_settings.friend_sync_enabled) });
 }

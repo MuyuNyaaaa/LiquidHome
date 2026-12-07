@@ -11,8 +11,11 @@
 2. **等待自动建库与发布（约 1–2 分钟）**：
    - Cloudflare 会自动克隆仓库到你的 GitHub 账号下，并根据 `wrangler.jsonc` 自动创建 D1 数据库 `liquidhome-db` 和 R2 存储桶 `liquidhome-media` 并完成构建部署。
 3. **完成网页初始化安装**：
+   - 在 Worker 的 **Settings → Variables and Secrets** 添加 Secret `INSTALL_TOKEN`。请使用密码管理器生成至少 32 个随机字符，部署允许的最小长度为 16 个字符。
    - 部署成功后打开分配的网址 + `/admin/install.php`（例如 `https://你的站点/admin/install.php`）。
-   - 填写站点名称、管理员账号与密码（建议开启「导入开源示例内容」），提交即可直接进入后台管理！
+   - 填写安装密钥、站点名称、管理员账号与密码。安装完成后可从 Worker 设置中移除 `INSTALL_TOKEN`。
+
+部署自动化也可以在上线前配置 `ADMIN_USERNAME` 和 Secret `ADMIN_PASSWORD`。首次访问后台时会使用这组凭据初始化并导入示例内容。安装完成后可移除这两个部署变量。
 
 ---
 
@@ -26,13 +29,15 @@ Cloudflare 免费赠送的 `*.workers.dev` 子域名在中国大陆部分地区�
 
 ---
 
-## 三、可选环境变量（在 Cloudflare Worker 控制台设置）
+## 三、环境变量（在 Cloudflare Worker 控制台设置）
 
-在 Worker **Settings -> Variables and Secrets** 中按需添加（均为可选）：
+在 Worker **Settings → Variables and Secrets** 中添加：
 
 | 变量名 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `INSTALL_TOKEN` | Secret | 安装保护口令；设置后访问 `/admin/install.php` 时必须输入对应口令，防止抢注 |
+| `INSTALL_TOKEN` | Secret | 网页初始化必填，至少 16 个字符 |
+| `ADMIN_USERNAME` | Text | 自动初始化管理员账号，3–40 位字母、数字、下划线、句点或连字符 |
+| `ADMIN_PASSWORD` | Secret | 自动初始化管理员密码，8–1024 个字符，需与 `ADMIN_USERNAME` 一起设置 |
 | `APP_SECRET` | Secret | 自定义 HMAC 签名密钥（至少 32 位）；留空则自动生成并安全存于 D1 |
 | `RESEND_API_KEY` | Secret | Resend 邮件 API Key（也可直接在后台「邮件通知」卡片里可视化填写） |
 | `RESEND_FROM_EMAIL` | Text | 已在 Resend 验证域名下的发件人邮箱 |
@@ -49,6 +54,8 @@ Cloudflare 免费赠送的 `*.workers.dev` 子域名在中国大陆部分地区�
 2. **VRChat 实时状态联动**：
    - Cloudflare 版内置了 100% 协议兼容的 `/admin/vrc-ingest.php` 与 `/admin/vrc-status.php`。
    - 你只需在 `vrc-cloud-bridge`（或 VRCX 本地脚本）配置里，把目标网址改成你绑定好的 Cloudflare 自定义域名 + 后台生成的 `VRC Bridge 密钥` 即可正常工作。
+
+整站备份新增文件存于绑定的私有 R2，D1 保留索引和已有备份。请保持 R2 存储桶的公开访问关闭。后台可下载最近 20 份备份，每份最大 20 MiB。
 
 ---
 

@@ -926,6 +926,10 @@
 
     function safeBlogUrl(u, allowImages = false) {
         const s = String(u || '').trim();
+        const postMedia = /^(?:(?:uploads|private)\/post_(?:covers|images)\/|admin\/post-media\.php\?file=)((?:cover|pimg)_[a-f0-9]+\.(?:jpe?g|png|gif|webp))$/i.exec(s);
+        if (allowImages && postMedia) {
+            return `admin/post-media.php?file=${postMedia[1]}`;
+        }
         if (/^(?:uploads|assets)\/[a-zA-Z0-9_./-]+\.(?:jpe?g|png|gif|webp|svg)$/i.test(s) && !s.includes('..')) {
             if (s.toLowerCase().startsWith('uploads/') && /\.svg$/i.test(s)) return '';
             return s;
@@ -1051,7 +1055,8 @@
     }
 
     function previewHtmlForAdmin(html) {
-        return String(html || '').replace(/(<img\b[^>]*\bsrc=["'])(uploads\/[^"']+)/gi, '$1../$2');
+        if (!window.SiteLibrary) return '';
+        return window.SiteLibrary.safeHtml(html).replace(/(<img\b[^>]*\bsrc=")((?:uploads\/|admin\/post-media\.php\?file=)[^"]+)/gi, '$1../$2');
     }
 
     function openPostEditor(post = null) {
@@ -1157,9 +1162,8 @@
             const fmt = fmtSel.value;
             const html = fmt === 'markdown' ? markdownToHtml(raw) : raw;
             preview.innerHTML = previewHtmlForAdmin(html) || '<p style="color:var(--g-text-3);">预览区：在左侧输入内容后实时显示效果</p>';
-            const tmp = document.createElement('div');
-            tmp.innerHTML = html;
-            const chars = Array.from((tmp.textContent || '').replace(/\s+/g, '')).length;
+            const text = window.SiteLibrary ? window.SiteLibrary.text(html) : '';
+            const chars = Array.from(text.replace(/\s+/g, '')).length;
             statsEl.textContent = `${chars} 字 · 约 ${Math.max(1, Math.ceil(chars / 350))} 分钟阅读`;
             $('#epMdTools', body).style.opacity = fmt === 'markdown' ? '1' : '.45';
         };
@@ -1428,7 +1432,7 @@
                             ${album.description ? `<div style="font-size:12.5px;color:var(--g-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(album.description)}</div>` : ''}
                         </div>
                     </div>
-                    <div class="lh-row" onclick="event.stopPropagation()">
+                    <div class="lh-row lh-album-actions">
                         <button type="button" class="lh-btn lh-btn-sm alb-up-btn" ${ai === 0 ? 'disabled' : ''} title="上移相册">↑</button>
                         <button type="button" class="lh-btn lh-btn-sm alb-down-btn" ${ai === state.albums.length - 1 ? 'disabled' : ''} title="下移相册">↓</button>
                         <button type="button" class="lh-btn lh-btn-sm alb-clean-cap-btn" title="将相机编号/哈希文件名说明清空">清理杂乱图注</button>
@@ -1572,7 +1576,7 @@
             if (!albCard) return;
             const ai = parseInt(albCard.getAttribute('data-album-idx'), 10);
 
-            if (e.target.closest('[data-toggle-album]') && !e.target.closest('button')) {
+            if (e.target.closest('[data-toggle-album]') && !e.target.closest('.lh-album-actions')) {
                 if (state.albumOpen.has(ai)) state.albumOpen.delete(ai); else state.albumOpen.add(ai);
                 renderAlbums();
                 return;

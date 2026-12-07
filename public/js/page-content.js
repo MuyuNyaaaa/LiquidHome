@@ -8,9 +8,15 @@
     }
 
     function coverUrl(value) {
-        if (!value) return '';
-        if (/^(https?:|data:|\/)/i.test(value)) return value;
-        return value.indexOf('post_covers/') === 0 ? 'uploads/' + value : value;
+        var raw = String(value || '').trim();
+        if (!raw) return '';
+        if (raw.indexOf('post_covers/') === 0) raw = 'uploads/' + raw;
+        if (window.SiteLibrary && window.SiteLibrary.safeUrl) {
+            return window.SiteLibrary.safeUrl(raw, true);
+        }
+        if (/^(?:uploads|assets)\//i.test(raw) && raw.indexOf('..') === -1 && !/^uploads\/.*\.svg$/i.test(raw)) return raw;
+        if (/^admin\/post-media\.php\?file=(?:cover|pimg)_[a-f0-9]+\.(?:jpe?g|png|gif|webp)$/i.test(raw)) return raw;
+        return /^https?:\/\//i.test(raw) ? raw : '';
     }
 
     function openPost(post) {

@@ -1,0 +1,9 @@
+# Project root is never a web root. Block private project paths if it is selected by mistake.
+Options -Indexes
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule "^(?:\.|(?:app|storage|storage\.example|deploy|worker|scripts|vrc-cloud-bridge|node_modules)(?:/|$))" "-" [F,L,NC]
+</IfModule>
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>

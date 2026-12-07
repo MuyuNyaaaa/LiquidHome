@@ -59,6 +59,12 @@ final class LiquidSmtpClient
         }
         $allowPrivate = strtolower((string) (getenv('ALLOW_PRIVATE_SMTP_HOST') ?: 'false')) === 'true';
         $ips = lh_assert_safe_host($this->host, $allowPrivate);
+        if ($this->encryption === 'none' && $this->username !== '' && $this->password !== '') {
+            $ip = lh_extract_mapped_ipv4($ips[0]) ?? $ips[0];
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false) {
+                throw new RuntimeException('公网 SMTP 认证需要 SSL 或 STARTTLS。');
+            }
+        }
         $targetIp = strpos($ips[0], ':') !== false ? '[' . $ips[0] . ']' : $ips[0];
         $peerName = trim($this->host, '[]');
         $scheme = $this->encryption === 'ssl' ? 'ssl://' : 'tcp://';

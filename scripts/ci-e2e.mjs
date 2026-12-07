@@ -273,6 +273,23 @@ async function runDriverSuite(driver) {
     assert.equal(pubContent.module_switches.quick_note, false);
     assert.equal(pubContent.module_switches.community, false);
     assert.equal(pubContent.module_switches.intro_animation, false);
+    assert.equal((await anon.request('GET', '/admin/community.php?action=list')).status, 404);
+    assert.equal((await admin.request('GET', '/admin/community.php?action=admin')).status, 200);
+    assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', { json: { message: 'Quick note' } })).status, 404);
+    assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { module_switches: { photowall: false, contact: false, quick_note: true } }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.equal((await anon.request('GET', '/admin/photo-wall.php')).status, 404);
+    assert.equal((await admin.request('GET', '/admin/photo-wall.php')).status, 200);
+    assert.deepEqual((await anon.request('GET', '/admin/public-content.php?action=index')).json().data.albums, []);
+    assert.equal((await anon.request('GET', '/admin/public-content.php?action=carousel')).status, 404);
+    assert.equal((await anon.request('GET', '/admin/api.php?action=get_replies')).status, 404);
+    assert.equal((await anon.request('POST', '/admin/api.php?action=save_message', { json: { message: 'Contact note' } })).status, 404);
+    assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', { json: { message: 'Quick note', website: 'example.com' } })).status, 422);
+    assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', { json: { message: 'Quick note', website: '' } })).status, 200);
+    assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { module_switches: { photowall: true, contact: true, quick_note: false } }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
     const admContent = (await admin.request('GET', '/admin/api.php?action=get_admin_content')).json().data;
     assert.equal(admContent.announcement.text, 'HiddenDraftAnnounce');
     assert.equal(admContent.announcement.link, 'posts.html');
@@ -289,8 +306,9 @@ async function runDriverSuite(driver) {
     });
     assert.equal(pImgRes.status, 200);
     const pImgUrl = (await pImgRes.json()).data.url;
-    assert.match(pImgUrl, /^uploads\/post_images\/pimg_/);
-    assert.equal((await anon.request('GET', '/' + pImgUrl)).status, 200);
+    assert.match(pImgUrl, /^admin\/post-media\.php\?file=pimg_/);
+    assert.equal((await anon.request('GET', '/' + pImgUrl)).status, 404);
+    assert.equal((await admin.request('GET', '/' + pImgUrl)).status, 200);
 
     const blogSaved = (await admin.request('POST', '/admin/api.php?action=save_post', {
         json: {
@@ -311,6 +329,13 @@ async function runDriverSuite(driver) {
     const pubBlog = pubPosts.find((p) => p.id === blogSaved.id);
     assert.ok(pubBlog && pubBlog.category === '技术随笔' && pubBlog.post_type === 'moment');
     assert.ok(!pubBlog.content.toLowerCase().includes('<script') && !('content_md' in pubBlog));
+    assert.equal((await anon.request('GET', '/' + pImgUrl)).status, 200);
+    const ssrPost = await anon.request('GET', `/post.php?id=${encodeURIComponent(blogSaved.id)}`);
+    assert.equal(ssrPost.status, 200);
+    const ssrCsp = ssrPost.headers.get('Content-Security-Policy') || '';
+    assert.ok(ssrCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(ssrCsp), 'PHP post.php must enforce strict script-src CSP');
+    assert.ok(ssrPost.text().includes('data-intro-off="1"'), 'PHP post.php must respect intro_animation=false');
+    assert.ok(!/<script(?![^>]*\bsrc=)/i.test(ssrPost.text()), 'PHP post.php must not contain inline scripts');
 
     // 3c. Favorability custom rules + batch update + batch delete
     await admin.request('POST', '/admin/api.php?action=save_content', { json: { favorability_enabled: true }, headers: { 'X-CSRF-Token': csrf } });
@@ -381,7 +406,7 @@ async function runDriverSuite(driver) {
     })).json().data;
     assert.equal((await anon.request('GET', '/' + covUrl)).status, 200);
 
-    // Revert to draft -> cover moved to storage/private_uploads/post_covers/ -> 404 publicly!
+    // Revert to draft. The stored cover becomes private again.
     await admin.request('POST', '/admin/api.php?action=save_post', {
         json: { id: savedPubPost.id, title: 'CoverTest', content: '<p>Hi</p>', cover: covUrl, published: false },
         headers: { 'X-CSRF-Token': csrf },
@@ -414,13 +439,15 @@ async function runDriverSuite(driver) {
     // 7. VRC signature replay protection + privacy masking, stealth mode, heatmap, friend sync & alert
     const vrcSec = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
     await admin.request('POST', '/admin/api.php?action=save_vrc_secret', { json: { secret: vrcSec }, headers: { 'X-CSRF-Token': csrf } });
-    const signVrc = (obj, offsetSec = 0) => {
+    const signVrc = (obj, offsetSec = 0, action = 'status') => {
         const b = JSON.stringify(obj);
         const ts = String(Math.floor(Date.now() / 1000) + offsetSec);
-        const s = crypto.createHmac('sha256', vrcSec).update(`${ts}.${b}`).digest('hex');
-        return { b, h: { 'Content-Type': 'application/json', 'X-VRC-Timestamp': ts, 'X-VRC-Signature': s } };
+        const nonce = crypto.randomBytes(16).toString('hex');
+        const input = `LH-VRC-2\nPOST\n/admin/vrc-ingest.php\n${action}\n${ts}\n${nonce}\n${b}`;
+        const s = crypto.createHmac('sha256', vrcSec).update(input).digest('hex');
+        return { b, h: { 'Content-Type': 'application/json', 'X-VRC-Timestamp': ts, 'X-VRC-Nonce': nonce, 'X-VRC-Signature': s } };
     };
-    const p1 = signVrc({ display_name: 'ReplayCheck', status: 'join me', instance_privacy: 'private', world_label: 'SecretPrivateWorld', today_seconds: 1200, session_seconds: 300, ttl_seconds: 120 });
+    const p1 = signVrc({ display_name: 'ReplayCheck', status: 'join me', instance_privacy: 'friends_plus', world_label: 'FriendsPlusWorld', today_seconds: 1200, session_seconds: 300, ttl_seconds: 120 });
     assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: p1.b, headers: p1.h })).status, 200);
     assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: p1.b, headers: p1.h })).status, 409, 'Replayed VRC payload must be rejected');
 
@@ -447,16 +474,20 @@ async function runDriverSuite(driver) {
     const stealthSt = (await anon.request('GET', '/admin/vrc-status.php')).json().data;
     assert.equal(stealthSt.profile.status, 'offline');
     assert.equal(stealthSt.profile.world_label, '');
+    assert.equal(stealthSt.profile.today_seconds, null);
+    assert.equal(stealthSt.updated_at, '');
+    assert.deepEqual(stealthSt.heatmap, []);
+    assert.deepEqual(stealthSt.top_worlds, []);
     await admin.request('POST', '/admin/api.php?action=save_content', {
         json: { vrc_settings: { stealth_mode: false } },
         headers: { 'X-CSRF-Token': csrf },
     });
 
     // Friend sync -> pending queue -> import & ignore -> no public leak (DemoFriend already in favorability must be skipped)
-    const pf = signVrc({ friends: [{ id: 'usr_1', display_name: 'CloudFriendNew' }, { id: 'usr_2', display_name: 'DemoFriend' }] }, 2);
+    const pf = signVrc({ friends: [{ id: 'usr_1', display_name: 'CloudFriendNew' }, { id: 'usr_2', display_name: 'DemoFriend' }] }, 2, 'sync_friends');
     const sfRes = (await anon.request('POST', '/admin/vrc-ingest.php?action=sync_friends', { body: pf.b, headers: pf.h })).json();
     assert.equal(sfRes.added, 1);
-    const pAlert = signVrc({ type: 'auth_expired', message: 'Cookie expired in CI' }, 3);
+    const pAlert = signVrc({ type: 'auth_expired', message: 'Cookie expired in CI' }, 3, 'alert');
     assert.equal((await anon.request('POST', '/admin/vrc-ingest.php?action=alert', { body: pAlert.b, headers: pAlert.h })).status, 200);
 
     const vrcAdm = (await admin.request('GET', '/admin/api.php?action=get_vrc_admin')).json().data;
@@ -488,14 +519,14 @@ async function runDriverSuite(driver) {
         daily_history: { [yesterdayIso]: 5400, [todayIso]: 3600 },
         world_stats: { 'Demo Hub World': { visits: 4, seconds: 5400 } },
     };
-    const pHist = signVrc(histPayload, 4);
+    const pHist = signVrc(histPayload, 4, 'import_history');
     const histRes1 = await anon.request('POST', '/admin/vrc-ingest.php?action=import_history', { body: pHist.b, headers: pHist.h });
     assert.equal(histRes1.status, 200);
     assert.equal(histRes1.json().days_imported, 2);
     assert.equal(histRes1.json().worlds_imported, 1);
     assert.equal((await anon.request('POST', '/admin/vrc-ingest.php?action=import_history', { body: pHist.b, headers: pHist.h })).status, 409, 'Replayed history import must be rejected');
 
-    const pHist2 = signVrc(histPayload, 5);
+    const pHist2 = signVrc(histPayload, 5, 'import_history');
     assert.equal((await anon.request('POST', '/admin/vrc-ingest.php?action=import_history', { body: pHist2.b, headers: pHist2.h })).status, 200);
     const afterHistSt = (await anon.request('GET', '/admin/vrc-status.php')).json().data;
     assert.ok(afterHistSt.week_seconds >= 9000, 'Heatmap week_seconds should include imported days');

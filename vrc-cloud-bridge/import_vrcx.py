@@ -6,28 +6,26 @@
 特性：
 - 仅使用 Python 标准库（无需额外安装任何依赖）
 - 以只读模式读取 VRCX.sqlite3（若被占用锁库则自动复制到临时目录读取后销毁）
-- 仅上传按天/按世界聚合后的时长统计，不读取好友日志、不上传私密/邀请房名称（可选开启）
+- 仅上传按天/按公开世界聚合后的时长统计，不读取好友日志
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
-import hashlib
-import hmac
 import json
 import os
 import shutil
 import sqlite3
 import sys
 import tempfile
-import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+
+from vrc_protocol import instance_privacy, signed_request
 
 
 def default_vrcx_db() -> Path:
@@ -35,18 +33,6 @@ def default_vrcx_db() -> Path:
         appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
         return Path(appdata) / "VRCX" / "VRCX.sqlite3"
     return Path.home() / ".config" / "VRCX" / "VRCX.sqlite3"
-
-
-def is_private_location(loc: str) -> bool:
-    s = (loc or "").strip()
-    low = s.lower()
-    if not s or low in ("offline", "private", "traveling"):
-        return True
-    if "~private(" in s or "~friends(" in s:
-        return True
-    if "~group(" in s and "~groupAccessType(public)" not in s:
-        return True
-    return False
 
 
 @contextmanager
@@ -130,7 +116,6 @@ def extract_vrcx_history(
     db_path: Path,
     days: int = 60,
     tz: datetime.tzinfo | None = None,
-    include_private_worlds: bool = False,
     now_dt: datetime.datetime | None = None,
 ) -> dict[str, Any]:
     days = max(1, min(60, int(days)))
@@ -178,7 +163,7 @@ def extract_vrcx_history(
             loc_str = str(location or "").strip()
             if dt_local.date() < min_date or not wname:
                 continue
-            if not include_private_worlds and is_private_location(loc_str):
+            if instance_privacy(loc_str) not in ("public", "group_public"):
                 private_skipped += 1
                 continue
 
@@ -239,31 +224,23 @@ def load_env_file(env_path: Path) -> dict[str, str]:
     return out
 
 
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def sign_and_post(endpoint: str, secret: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    parts = urllib.parse.urlparse(endpoint.strip())
-    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
-    query = [(k, v) for (k, v) in query if k != "action"] + [("action", "import_history")]
-    url = urllib.parse.urlunparse(
-        (parts.scheme, parts.netloc, parts.path, parts.params, urllib.parse.urlencode(query), parts.fragment)
-    )
-
-    body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    ts = str(int(time.time()))
-    sig = hmac.new(secret.encode("utf-8"), (ts + ".").encode("utf-8") + body_bytes, hashlib.sha256).hexdigest()
-
+    url, body, headers = signed_request(endpoint, secret, payload, "import_history")
+    headers["User-Agent"] = "LiquidHomeVRCXImporter/1.0 (+https://github.com/XiGuaOhh/LiquidHome)"
     req = urllib.request.Request(
         url,
-        data=body_bytes,
+        data=body,
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "X-VRC-Timestamp": ts,
-            "X-VRC-Signature": sig,
-            "User-Agent": "LiquidHomeVRCXImporter/1.0 (+https://github.com/XiGuaOhh/LiquidHome)",
-        },
+        headers=headers,
     )
+    opener = urllib.request.build_opener(NoRedirects())
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with opener.open(req, timeout=20) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             try:
                 parsed = json.loads(raw)
@@ -292,7 +269,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--secret", default="", help="后台配置的 64 位共享密钥（不填则读取环境变量或 .env）")
     parser.add_argument("--days", type=int, default=60, help="导入最近多少天（1~60，默认 60）")
     parser.add_argument("--mode", choices=("merge", "replace"), default="merge", help="merge=与云端统计取最大值合并（默认）；replace=覆盖旧历史")
-    parser.add_argument("--include-private-worlds", action="store_true", help="将私密/邀请房也纳入世界统计（默认关闭以保护隐私）")
     parser.add_argument("--tz-offset", type=int, default=None, help="可选手动指定 UTC 时区偏移小时数（如 8 表示东八区；默认自动取系统时区）")
     parser.add_argument("--dry-run", action="store_true", help="仅在本地只读扫描并打印统计预览，不向网站发送任何数据")
     args = parser.parse_args(argv)
@@ -302,13 +278,12 @@ def main(argv: list[str] | None = None) -> int:
         db_path=args.db,
         days=args.days,
         tz=tz,
-        include_private_worlds=args.include_private_worlds,
     )
     summary = result["summary"]
 
     print("=== VRCX 历史足迹解析预览 ===")
     print(f"数据库路径: {args.db}")
-    print(f"扫描进房记录: {summary['rows_scanned']} 条（已跳过私密/邀请房 {summary['private_visits_skipped']} 条）")
+    print(f"扫描进房记录: {summary['rows_scanned']} 条（已从世界排行排除非公开房 {summary['private_visits_skipped']} 条）")
     print(
         f"有效天数: {summary['active_days']}/{summary['days_requested']} 天 | "
         f"近 7 天累计 {fmt_hours(summary['last_7d_seconds'])} | "

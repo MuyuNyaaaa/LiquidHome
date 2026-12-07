@@ -30,7 +30,6 @@ header('Content-Type: text/html; charset=utf-8');
         <h1>请将网站运行目录指向 <code>public/</code></h1>
         <p>为了保证数据库凭据、应用密钥与上传目录的隔离安全，LiquidHome 要求将 Web 服务器的根目录（DocumentRoot / 运行目录）设置为本项目下的 <code>public</code> 子目录。</p>
         <p>调整完成后，再通过 <code>https://你的域名/admin/install.php</code> 启动网页一键安装向导。</p>
-        <a href="public/admin/install.php">若为本地测试，点击前往安装向导 →</a>
     </main>
 </body>
 </html>

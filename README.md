@@ -79,8 +79,14 @@ liquid-home/
 
 1. 点击上方按钮并登录授权你的 GitHub 与 Cloudflare 账号（首次使用 R2 需在 R2 面板同意免费额度条款）。
 2. 等待 Cloudflare 自动创建 D1 数据库 `liquidhome-db` 与 R2 存储桶 `liquidhome-media` 并部署完成（约 1–2 分钟）。
-3. 访问分配网址（建议绑定自己的个人域名以获得更好的国内访问速度）下的 `/admin/install.php`，设置站点名称与后台账号密码即可使用。
+3. 先在 Worker 中设置 Secret `INSTALL_TOKEN`，再访问分配网址下的 `/admin/install.php`。输入安装密钥并设置站点名称与后台账号密码。
 4. 详情请参阅：[Cloudflare 无服务器一键部署指南](docs/cloudflare-deploy.md)。
+
+### 已有站点升级
+
+PHP 站点升级时，旧文章媒体目录 `uploads/post_images` 和 `uploads/post_covers` 需要由更新后的 Web 服务器配置交给应用检查公开权限。也可以把旧文件迁移到 `storage/private_uploads/` 下对应的 `post_images`、`post_covers` 子目录。先前缓存的公开副本可能继续存在，应清除可控的 CDN 缓存。
+
+已启用 VRChat 联动的站点需同步升级站点和 Bridge、VRCX 导入等签名发送端，以使用新版签名协议。详见 [VRChat 联动文档](docs/vrchat-bridge.md)。
 
 ---
 

@@ -95,63 +95,6 @@ function lh_delete_local_upload(string $relPath, string $subDir): void
 /**
  * 同步帖子封面可见性：草稿帖子的本地封面移入私有目录隔离，公开发布时移回公开目录；彻底未引用的封面直接删除
  */
-function lh_sync_post_covers_visibility(array $posts, array $removedCandidates = []): void
-{
-    $pubRefs = [];
-    $draftRefs = [];
-    foreach ($posts as $p) {
-        if (!is_array($p) || empty($p['cover']) || !is_string($p['cover'])) {
-            continue;
-        }
-        $cov = trim($p['cover']);
-        if (!preg_match('~^uploads/post_covers/([a-zA-Z0-9_-]+\.(?:jpe?g|png|gif|webp))$~i', $cov, $m)) {
-            continue;
-        }
-        $fname = $m[1];
-        if (!empty($p['published'])) {
-            $pubRefs[$fname] = true;
-        } else {
-            $draftRefs[$fname] = true;
-        }
-    }
-
-    $pubDir = LH_UPLOADS_DIR . '/post_covers';
-    $privDir = lh_private_uploads_dir('post_covers');
-    lh_ensure_dir($pubDir, 0755);
-
-    foreach (array_keys($pubRefs) as $fname) {
-        $pubFile = $pubDir . '/' . $fname;
-        $privFile = $privDir . '/' . $fname;
-        if (!is_file($pubFile) && is_file($privFile)) {
-            @rename($privFile, $pubFile);
-            @chmod($pubFile, 0644);
-        }
-    }
-
-    foreach (array_keys($draftRefs) as $fname) {
-        if (isset($pubRefs[$fname])) {
-            continue;
-        }
-        $pubFile = $pubDir . '/' . $fname;
-        $privFile = $privDir . '/' . $fname;
-        if (is_file($pubFile)) {
-            @rename($pubFile, $privFile);
-            @chmod($privFile, 0600);
-        }
-    }
-
-    foreach ($removedCandidates as $rel) {
-        if (!is_string($rel) || !preg_match('~^uploads/post_covers/([a-zA-Z0-9_-]+\.(?:jpe?g|png|gif|webp))$~i', trim($rel), $m)) {
-            continue;
-        }
-        $fname = $m[1];
-        if (!isset($pubRefs[$fname]) && !isset($draftRefs[$fname])) {
-            lh_delete_local_upload('uploads/post_covers/' . $fname, 'post_covers');
-            lh_delete_private_upload($fname, 'post_covers');
-        }
-    }
-}
-
 /**
  * 二进制兜底剥离 JPEG/PNG/WebP 中的 EXIF、GPS、XMP、文本注释等敏感元数据块
  */
@@ -489,11 +432,11 @@ function lh_reencode_strip_exif(string $path, string $mime, int $maxEdge = 4096)
 /**
  * 保存单张图片到 public/uploads/<subdir>/
  */
-function lh_save_single_upload(array $file, string $subDir, string $prefix, int $maxBytes = 10485760): string
+function lh_save_single_upload(array $file, string $subDir, string $prefix, int $maxBytes = 10485760, bool $privatePostMedia = false): string
 {
     $validated = lh_validate_image_upload($file, $maxBytes);
-    $dir = LH_UPLOADS_DIR . '/' . trim($subDir, '/');
-    lh_ensure_dir($dir, 0755);
+    $dir = $privatePostMedia ? lh_private_uploads_dir($subDir) : LH_UPLOADS_DIR . '/' . trim($subDir, '/');
+    lh_ensure_dir($dir, $privatePostMedia ? 0750 : 0755);
 
     $filename = $prefix . '_' . bin2hex(random_bytes(8)) . '.' . $validated['extension'];
     $dest = $dir . '/' . $filename;
@@ -501,8 +444,8 @@ function lh_save_single_upload(array $file, string $subDir, string $prefix, int 
         throw new RuntimeException('无法保存上传的图片，请检查 public/uploads 目录写入权限。');
     }
     lh_reencode_strip_exif($dest, $validated['mime']);
-    @chmod($dest, 0644);
-    return 'uploads/' . trim($subDir, '/') . '/' . $filename;
+    @chmod($dest, $privatePostMedia ? 0600 : 0644);
+    return $privatePostMedia ? lh_post_media_url($filename) : 'uploads/' . trim($subDir, '/') . '/' . $filename;
 }
 
 /**

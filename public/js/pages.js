@@ -114,8 +114,10 @@
             lightboxPhotos.push(photo);
             item.setAttribute('aria-label', '查看照片：' + (displayCaption(photo) || '第 ' + (photoIndex + 1) + ' 张'));
             var image = document.createElement('img');
-            image.src = photo.thumbnail || window.PhotoThumbnails && window.PhotoThumbnails[photo.url] || photo.url;
-            image.addEventListener('error', function () { if (image.getAttribute('src') !== photo.url) image.src = photo.url; }, { once: true });
+            var original = window.SiteLibrary.safeUrl(photo.url, true);
+            var thumbnail = window.SiteLibrary.safeUrl(photo.thumbnail || window.PhotoThumbnails && window.PhotoThumbnails[photo.url], true);
+            if (thumbnail || original) image.src = thumbnail || original;
+            image.addEventListener('error', function () { if (original && image.getAttribute('src') !== original) image.src = original; }, { once: true });
             image.alt = displayCaption(photo) || '第 ' + (photoIndex + 1) + ' 张相册照片';
             image.loading = 'lazy';
             image.decoding = 'async';
@@ -323,8 +325,10 @@
 
         function imageTag(photo) {
             if (!photo || !photo.url) return '<div class="album-empty-cover"></div>';
-            var previewUrl = photo.thumbnail || window.PhotoThumbnails && window.PhotoThumbnails[photo.url] || photo.url;
-            return '<img src="' + escapeHtml(previewUrl) + '" data-original="' + escapeHtml(photo.url) + '" alt="" loading="lazy" decoding="async">';
+            var original = window.SiteLibrary.safeUrl(photo.url, true);
+            var previewUrl = window.SiteLibrary.safeUrl(photo.thumbnail || window.PhotoThumbnails && window.PhotoThumbnails[photo.url], true) || original;
+            if (!previewUrl) return '<div class="album-empty-cover"></div>';
+            return '<img src="' + escapeHtml(previewUrl) + '" data-original="' + escapeHtml(original) + '" alt="" loading="lazy" decoding="async">';
         }
 
         if (back) back.addEventListener('click', function () {

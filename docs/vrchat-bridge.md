@@ -17,6 +17,9 @@ LiquidHome 的首页支持展示你的 VRChat 在线状态、所在世界、今�
    python bridge.py login
    ```
    主进程自动热加载新 Cookie 并以低频合规方式推送状态（默认 120 秒轮询、离线保持心跳防 `stale`）。
+4. 在站点后台显式打开「VRChat 公开展示」，并选择要公开的资料。临时隐身期间公开接口隐藏最近更新时间、在线时长、热力图和世界排行。
+
+升级现有站点时，请在同一次部署中升级服务端、桥接容器和本地导入脚本。服务端仅接受下文的新签名格式。旧的世界排行没有每次访问的隐私来源，升级后会自动停止展示，之后从新的公开访问开始统计。每日时长历史仍保留。可以使用新版 VRCX 脚本重新导入明确公开的世界排行。若从曾复制密钥到 D1 的旧 Worker 部署移除 `VRC_INGEST_SECRET`，也需要在后台轮换桥接密钥，以撤销 D1 中可能保留的旧值。
 
 ---
 
@@ -25,10 +28,15 @@ LiquidHome 的首页支持展示你的 VRChat 在线状态、所在世界、今�
 ### 1. 实时状态推送
 
 - **接口地址**：`POST https://你的域名/admin/vrc-ingest.php`
-- **请求头**：
+- 直接请求最终 HTTPS 网址。若项目部署在子目录，签名应使用带该前缀的实际 URL 路径。
+- **请求头**
   - `Content-Type: application/json`
   - `X-VRC-Timestamp`: 当前 Unix 秒级时间戳（允许 ±300 秒偏差）
-  - `X-VRC-Signature`: `HMAC-SHA256(key=共享密钥, message="{X-VRC-Timestamp}.{原始请求体}")` 的小写十六进制字符串
+  - `X-VRC-Nonce` 为每次请求生成的随机 16 字节，以 32 位小写十六进制表示
+  - `X-VRC-Signature` 为 HMAC-SHA256，使用共享密钥和以下签名输入，输出 64 位小写十六进制
+
+签名输入为一行版本号 `LH-VRC-2`、一行方法 `POST`、一行请求路径（不含查询字符串）、一行 `action`（缺省时为 `status`）、一行时间戳和一行 nonce。各行末尾均为 LF（`\n`）。最后直接追加原始请求体字节。
+
 - **请求体示例**：
 
 ```json
@@ -45,13 +53,13 @@ LiquidHome 的首页支持展示你的 VRChat 在线状态、所在世界、今�
 }
 ```
 
-> - `instance_privacy` 支持：`public`、`group_public`、`friends_plus`、`friends`、`invite_plus`、`invite`、`private`、`offline`。仅公开房会进入首页热力图下的公开世界排行，私密房可在后台一键脱敏显示。
+> 公开状态和世界排行仅使用 `public` 或 `group_public` 的世界名称。好友 Plus、好友、邀请、私密和未知类型会显示脱敏占位文案或留空。
 
 ### 2. 新好友待整理推送（可选）
 
 - **接口地址**：`POST https://你的域名/admin/vrc-ingest.php?action=sync_friends`
 - **请求体**：`{"friends": [{"id": "usr_xxx", "display_name": "FriendName"}]}`
-- 仅当后台开启「云端发现新好友自动加入待整理队列」时接收，已存在好感度名单或已忽略的好友自动跳过，绝不自动公开。
+- 桥接端默认不开启好友拉取和上传。明确同意同步好友 ID 和名称后，同时设置桥接端 `FRIEND_SYNC_INTERVAL_SECONDS` 和站点后台「云端发现新好友自动加入待整理队列」。站点会跳过已有记录和已忽略的好友。
 
 ### 3. 异常 / Cookie 失效告警（可选）
 
@@ -62,6 +70,6 @@ LiquidHome 的首页支持展示你的 VRChat 在线状态、所在世界、今�
 
 - **接口地址**：`POST https://你的域名/admin/vrc-ingest.php?action=import_history`
 - **请求体**：`{"mode": "merge", "daily_history": {"2026-12-01": 7200}, "world_stats": {"Example World": {"visits": 3, "seconds": 5400}}}`
-- 仓库自带零依赖本地只读脚本 [`vrc-cloud-bridge/import_vrcx.py`](../vrc-cloud-bridge/import_vrcx.py)，支持先执行 `python import_vrcx.py --dry-run` 预览本机 VRCX 近 60 天在线时长与公开世界 Top 5（默认自动跳过私密/邀请房），再一键签名导入网站。
+- 仓库自带零依赖本地只读脚本 [`vrc-cloud-bridge/import_vrcx.py`](../vrc-cloud-bridge/import_vrcx.py)。先用 `python import_vrcx.py --dry-run` 预览近 60 天每日总在线时长和公开世界 Top 5。自定义导入器只应在 `world_stats` 中提交能确认公开的世界。
 
 > 安全提醒：切勿将共享密钥提交到公开代码仓库；`avatar_url`、`cover_url` 等链接仅接受合法的 `http://` 或 `https://` 地址。

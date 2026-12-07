@@ -15,12 +15,13 @@
         catch (error) { pendingMemory[key] = true; }
     }
     function text(html) {
-        var doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
-        doc.querySelectorAll('script,style').forEach(function (node) { node.remove(); });
-        return (doc.body.textContent || '').replace(/\s+/g, ' ').trim();
+        return (safeFragment(html).content.textContent || '').replace(/\s+/g, ' ').trim();
     }
     function safeUrl(value, images) {
         var raw = String(value || '').trim();
+        if (!raw) return '';
+        var postMedia = /^(?:(?:uploads|private)\/post_(?:covers|images)\/|admin\/post-media\.php\?file=)((?:cover|pimg)_[a-f0-9]+\.(?:jpe?g|png|gif|webp))$/i.exec(raw);
+        if (images && postMedia) return 'admin/post-media.php?file=' + postMedia[1];
         if (/^(?:uploads|assets)\//i.test(raw) && raw.indexOf('..') === -1 && !(/^uploads\/.*\.svg$/i.test(raw))) return raw;
         if (images && /^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(raw)) return raw;
         try { var url = new URL(raw, location.href); return /^https?:$/.test(url.protocol) ? url.href : ''; }
@@ -33,11 +34,16 @@
         'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
         'figure', 'figcaption'
     ]);
-    function safeHtml(html) {
-        var doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
-        doc.querySelectorAll('script,style,iframe,object,embed,form,input,button,textarea,select,link,meta,svg,math,template,base,noscript').forEach(function (node) { node.remove(); });
-        Array.from(doc.body.querySelectorAll('*')).forEach(function (node) {
+    function safeFragment(html) {
+        var template = document.createElement('template');
+        template.innerHTML = String(html || '');
+        template.content.querySelectorAll('script,style,iframe,object,embed,form,input,button,textarea,select,link,meta,svg,math,template,base,noscript').forEach(function (node) { node.remove(); });
+        Array.from(template.content.querySelectorAll('*')).forEach(function (node) {
             var tag = node.tagName.toLowerCase();
+            if (node.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
+                node.remove();
+                return;
+            }
             if (!SAFE_HTML_TAGS.has(tag)) {
                 var parent = node.parentNode;
                 if (parent) {
@@ -60,8 +66,9 @@
             if (tag === 'a') { node.rel = 'noopener noreferrer'; node.target = '_blank'; }
             if (tag === 'img') { node.loading = 'lazy'; node.decoding = 'async'; }
         });
-        return doc.body.innerHTML;
+        return template;
     }
+    function safeHtml(html) { return safeFragment(html).innerHTML; }
     function load() {
         if (!indexPromise) indexPromise = window.SiteUX.fetchJson('admin/public-content.php?action=index')
             .then(function (result) { return result.data || { posts: [], albums: [] }; })

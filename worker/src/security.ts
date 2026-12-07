@@ -1,9 +1,18 @@
+import { defaultTreeAdapter, parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
+
 export const BASE_SECURITY_HEADERS: Record<string, string> = {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
 };
+
+export const PUBLIC_PAGE_CSP =
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self'; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+
+export function adminPageCsp(nonce: string): string {
+    return `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'`;
+}
 
 export function jsonResponse(data: unknown, status = 200, extraHeaders?: HeadersInit): Response {
     const headers = new Headers(BASE_SECURITY_HEADERS);
@@ -38,6 +47,9 @@ export function withSecurityHeaders(res: Response): Response {
     const headers = new Headers(res.headers);
     for (const [k, v] of Object.entries(BASE_SECURITY_HEADERS)) {
         if (!headers.has(k)) headers.set(k, v);
+    }
+    if (!headers.has('Content-Security-Policy') && (headers.get('Content-Type') || '').toLowerCase().includes('text/html')) {
+        headers.set('Content-Security-Policy', PUBLIC_PAGE_CSP);
     }
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
@@ -123,12 +135,23 @@ export function compactUtcStamp(ms = Date.now()): string {
     return new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14);
 }
 
+export function postMediaName(raw: string): string {
+    const match = /^(?:(?:uploads|private)\/post_(?:covers|images)\/|admin\/post-media\.php\?file=)?((?:cover|pimg)_[a-f0-9]+\.(?:jpe?g|png|gif|webp))$/i.exec(raw);
+    return match?.[1] || '';
+}
+
+export function postMediaUrl(file: string): string {
+    return `admin/post-media.php?file=${file}`;
+}
+
 export function safeUrl(val: unknown, allowLocalMedia = false, allowRelativePage = false): string {
     const raw = String(val ?? '').trim();
     if (!raw || raw.length > 2048 || /[\x00-\x1f\x7f\s]/.test(raw)) return '';
     if (raw.includes('..')) return '';
 
     if (allowLocalMedia) {
+        const file = postMediaName(raw);
+        if (file) return postMediaUrl(file);
         const m = /^(?:uploads|assets)\/[a-zA-Z0-9_./-]+\.(?:jpe?g|png|gif|webp|svg|mp3|ogg|wav|flac|m4a)$/i.test(raw);
         if (m && !/^uploads\/.*\.svg$/i.test(raw)) {
             return raw;
@@ -163,74 +186,64 @@ const SAFE_HTML_TAGS = new Set([
 
 const VOID_HTML_TAGS = new Set(['br', 'hr', 'img']);
 const SIMPLE_SAFE_ATTRS = new Set(['alt', 'title', 'class', 'colspan', 'rowspan', 'width', 'height']);
+const DROP_HTML_ELEMENTS = new Set([
+    'script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button',
+    'textarea', 'select', 'template', 'link', 'meta', 'base', 'noscript',
+]);
 
-function parseAttrs(rawAttrs: string): Array<{ name: string; value: string }> {
-    const out: Array<{ name: string; value: string }> = [];
-    const attrRe = /([a-zA-Z][a-zA-Z0-9:-]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-    let m: RegExpExecArray | null;
-    while ((m = attrRe.exec(rawAttrs)) !== null) {
-        const name = m[1].toLowerCase();
-        const value = m[2] ?? m[3] ?? m[4] ?? '';
-        out.push({ name, value });
+function serializeSafeHtml(node: DefaultTreeAdapterTypes.ChildNode, depth: number): string {
+    if (defaultTreeAdapter.isTextNode(node)) return escapeHtml(node.value);
+    if (!defaultTreeAdapter.isElementNode(node) || depth > 128) return '';
+    const tag = node.tagName;
+    if (node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || DROP_HTML_ELEMENTS.has(tag)) return '';
+
+    const children = () => node.childNodes.map((child) => serializeSafeHtml(child, depth + 1)).join('');
+    if (!SAFE_HTML_TAGS.has(tag)) return children();
+
+    const attrs: string[] = [];
+    for (const { name, value, namespace } of node.attrs) {
+        if (namespace) continue;
+        let safe = '';
+        if (SIMPLE_SAFE_ATTRS.has(name)) {
+            safe = ['width', 'height', 'colspan', 'rowspan'].includes(name)
+                ? value.replace(/[^0-9%a-zA-Z.-]/g, '').slice(0, 20)
+                : value.slice(0, 500);
+        } else if (tag === 'a' && name === 'href') {
+            safe = safeUrl(value);
+        } else if (tag === 'img' && name === 'src') {
+            safe = safeUrl(value, true);
+        }
+        if (safe) attrs.push(` ${name}="${escapeHtml(safe)}"`);
     }
-    return out;
+    if (tag === 'a') attrs.push(' target="_blank" rel="noopener noreferrer"');
+    if (tag === 'img') attrs.push(' loading="lazy" decoding="async"');
+    const open = `<${tag}${attrs.join('')}>`;
+    return VOID_HTML_TAGS.has(tag) ? open : `${open}${children()}</${tag}>`;
 }
 
 export function sanitizeHtml(html: unknown): string {
-    let s = String(html ?? '').trim();
-    if (!s) return '';
-    // 移除注定危险且含内部载荷的标签及注释
-    s = s.replace(/<!--[\s\S]*?-->/g, '');
-    s = s.replace(/<\s*(script|style|iframe|object|embed|form|input|button|textarea|select|svg|math|template|noscript)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
-    s = s.replace(/<\s*(script|style|iframe|object|embed|form|input|button|textarea|select|svg|math|template|link|meta|base|noscript)\b[^>]*\/?>/gi, '');
-
-    return s.replace(/<\s*(\/?)\s*([a-zA-Z0-9-]+)([^>]*)>/g, (_whole, slash: string, rawTag: string, rawAttrs: string) => {
-        const tag = rawTag.toLowerCase();
-        if (!SAFE_HTML_TAGS.has(tag)) return '';
-        if (slash) {
-            return VOID_HTML_TAGS.has(tag) ? '' : `</${tag}>`;
-        }
-        const attrs = parseAttrs(rawAttrs);
-        const kept: string[] = [];
-        for (const a of attrs) {
-            if (a.name.startsWith('on')) continue;
-            if (SIMPLE_SAFE_ATTRS.has(a.name)) {
-                const clean = a.name === 'width' || a.name === 'height' || a.name === 'colspan' || a.name === 'rowspan'
-                    ? a.value.replace(/[^0-9%a-zA-Z.-]/g, '').slice(0, 20)
-                    : a.value.slice(0, 500);
-                if (clean) kept.push(`${a.name}="${escapeHtml(clean)}"`);
-            } else if (tag === 'a' && a.name === 'href') {
-                const safeHref = safeUrl(a.value, false, false);
-                if (safeHref) kept.push(`href="${escapeHtml(safeHref)}"`);
-            } else if (tag === 'img' && a.name === 'src') {
-                const safeSrc = safeUrl(a.value, true, false);
-                if (safeSrc) kept.push(`src="${escapeHtml(safeSrc)}"`);
-            }
-        }
-        if (tag === 'a') {
-            kept.push('target="_blank"', 'rel="noopener noreferrer"');
-        } else if (tag === 'img') {
-            kept.push('loading="lazy"', 'decoding="async"');
-        }
-        return kept.length ? `<${tag} ${kept.join(' ')}>` : `<${tag}>`;
-    });
+    const input = String(html ?? '').trim();
+    if (!input) return '';
+    return parseFragment(input).childNodes.map((node) => serializeSafeHtml(node, 0)).join('');
 }
 
-function isPrivateOrReservedHost(host: string): boolean {
-    const h = host.replace(/^\[|\]$/g, '').toLowerCase();
+function isPrivateOrReservedHost(h: string): boolean {
     if (!h) return true;
     if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
-    if (h === '::1' || h === '::' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('::ffff:')) {
-        return true;
+    if (h.includes(':')) {
+        const first = Number.parseInt(h.split(':', 1)[0], 16) || 0;
+        return (first & 0xe000) !== 0x2000 || h.startsWith('2001:db8:');
     }
     const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
     if (ipv4) {
-        const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+        const [, a, b, c] = ipv4.map(Number);
         if (a === 0 || a === 10 || a === 127) return true;
         if (a === 169 && b === 254) return true;
         if (a === 172 && b >= 16 && b <= 31) return true;
         if (a === 192 && b === 168) return true;
         if (a === 100 && b >= 64 && b <= 127) return true;
+        if ((a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 198 && (b === 18 || b === 19))) return true;
+        if ((a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) return true;
         if (a >= 224) return true;
     }
     return false;
@@ -238,8 +251,8 @@ function isPrivateOrReservedHost(host: string): boolean {
 
 export function validateExternalUrl(rawUrl: string, allowPrivate = false): string {
     const raw = String(rawUrl || '').trim();
-    if (!raw || raw.length > 2048) {
-        throw new Error('服务地址不能为空或过长。');
+    if (!/^https?:\/\//i.test(raw) || raw.length > 400 || /[?#\s\\\x00-\x1f\x7f]/.test(raw)) {
+        throw new Error('服务地址不是有效的 HTTP/HTTPS 服务 URL。');
     }
     let u: URL;
     try {
@@ -250,207 +263,371 @@ export function validateExternalUrl(rawUrl: string, allowPrivate = false): strin
     if (u.protocol !== 'https:' && !(allowPrivate && u.protocol === 'http:')) {
         throw new Error(allowPrivate ? '仅支持 HTTP/HTTPS 协议地址。' : '公网服务地址必须使用 HTTPS。');
     }
-    if (u.username || u.password) {
-        throw new Error('服务地址不允许内嵌账号密码。');
+    if (u.username || u.password || !/^\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]*$/.test(u.pathname)) {
+        throw new Error('服务地址不允许内嵌账号密码、查询参数、片段或特殊路径。');
     }
-    if (!allowPrivate && isPrivateOrReservedHost(u.hostname)) {
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    const metadataName = /^(?:metadata(?:\.google(?:\.internal)?|\.azure\.internal)?|instance-data(?:\.ec2\.internal)?)$/;
+    const first = Number.parseInt(host.split(':', 1)[0], 16) || 0;
+    if (metadataName.test(host) || /^(?:169\.254|0)\./.test(host) || host.startsWith('::ffff:') || host.startsWith('64:ff9b:') || host === 'fd00:ec2::254'
+        || (host.includes(':') && (first & 0xffc0) === 0xfe80) || host === '100.100.100.200' || host === '168.63.129.16') {
+        throw new Error('禁止访问云元数据或链路本地地址。');
+    }
+    if (!allowPrivate && isPrivateOrReservedHost(host)) {
         throw new Error('禁止连接本机或内网私有地址。');
     }
     return u.toString().replace(/\/+$/, '');
 }
 
+const IMAGE_SIGNATURES = {
+    jpeg: [0xff, 0xd8],
+    png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+};
+
+function matchesBytes(bytes: Uint8Array, start: number, signature: number[]): boolean {
+    return signature.every((value, i) => bytes[start + i] === value);
+}
+
+function imageTag(bytes: Uint8Array, start: number, length: number): string {
+    return String.fromCharCode(...bytes.subarray(start, start + length));
+}
+
+function imageDimensionsAllowed(width: number, height: number): boolean {
+    return width > 0 && height > 0 && Math.max(width, height) <= 20_000 && width * height <= 16_000_000;
+}
+
 export function detectImageType(bytes: Uint8Array): { mime: string; ext: string } | null {
-    if (bytes.length < 12) return null;
-    // JPEG: FF D8 FF
-    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    if (matchesBytes(bytes, 0, IMAGE_SIGNATURES.jpeg) && readJpeg(bytes, false)) {
         return { mime: 'image/jpeg', ext: 'jpg' };
     }
-    // PNG: 89 50 4E 47 0D 0A 1A 0A
-    if (
-        bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
-        bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
-    ) {
+    if (matchesBytes(bytes, 0, IMAGE_SIGNATURES.png) && readPng(bytes, false)) {
         return { mime: 'image/png', ext: 'png' };
     }
-    // GIF87a / GIF89a
-    if (
-        bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
-        (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
-    ) {
+    if (imageTag(bytes, 0, 6).match(/^GIF8[79]a$/) && readGif(bytes, false)) {
         return { mime: 'image/gif', ext: 'gif' };
     }
-    // WebP: RIFF....WEBP
-    if (
-        bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
-        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
-    ) {
+    if (imageTag(bytes, 0, 4) === 'RIFF' && imageTag(bytes, 8, 4) === 'WEBP' && readWebp(bytes, false)) {
         return { mime: 'image/webp', ext: 'webp' };
     }
     return null;
 }
 
 export function stripImageMetadata(bytes: Uint8Array, mime: string): Uint8Array {
-    if (mime === 'image/jpeg') return stripJpegSegments(bytes);
-    if (mime === 'image/png') return stripPngAncillary(bytes);
-    if (mime === 'image/gif') return stripGifComments(bytes);
-    if (mime === 'image/webp') return stripWebpMetadata(bytes);
-    return bytes;
+    const sanitized = mime === 'image/jpeg' ? readJpeg(bytes, true)
+        : mime === 'image/png' ? readPng(bytes, true)
+        : mime === 'image/gif' ? readGif(bytes, true)
+        : mime === 'image/webp' ? readWebp(bytes, true)
+        : null;
+    if (!sanitized) throw new Error('图片结构损坏或尺寸超出限制。');
+    return sanitized;
 }
 
 function concatChunks(chunks: Uint8Array[]): Uint8Array {
-    let total = 0;
-    for (const c of chunks) total += c.length;
-    const out = new Uint8Array(total);
+    const out = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
     let offset = 0;
-    for (const c of chunks) {
-        out.set(c, offset);
-        offset += c.length;
+    for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.length;
     }
     return out;
 }
 
-function stripJpegSegments(bytes: Uint8Array): Uint8Array {
-    if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return bytes;
-    const chunks: Uint8Array[] = [bytes.subarray(0, 2)];
+function endOfJpegScan(bytes: Uint8Array, from: number): number {
+    let i = from;
+    while ((i = bytes.indexOf(0xff, i)) !== -1) {
+        const start = i++;
+        while (bytes[i] === 0xff) i++;
+        const code = bytes[i++];
+        if (code !== 0 && !(code >= 0xd0 && code <= 0xd7)) return start;
+    }
+    return -1;
+}
+
+function readJpeg(bytes: Uint8Array, rewrite: boolean): Uint8Array | null {
+    if (!matchesBytes(bytes, 0, IMAGE_SIGNATURES.jpeg)) return null;
+    const chunks = [bytes.subarray(0, 2)];
+    let components = 0;
+    let scans = 0;
     let i = 2;
-    while (i + 1 < bytes.length) {
-        if (bytes[i] !== 0xff) break;
-        while (i + 1 < bytes.length && bytes[i + 1] === 0xff) i++;
-        if (i + 1 >= bytes.length) break;
-        const marker = bytes[i + 1];
-        // EOI / SOS: SOS 之后是图像压缩字节流，整段保留至文件结尾
-        if (marker === 0xda || marker === 0xd9) {
-            chunks.push(bytes.subarray(i));
+    for (let segments = 0; segments < 8192 && i + 1 < bytes.length; segments++) {
+        const start = i;
+        if (bytes[i++] !== 0xff) return null;
+        while (bytes[i] === 0xff) i++;
+        const marker = bytes[i++];
+        if (marker === 0xd9) {
+            if (!components || !scans || i !== bytes.length) return null;
+            if (!rewrite) return bytes;
+            chunks.push(bytes.subarray(start, i));
             return concatChunks(chunks);
         }
-        // Standalone markers (RSTn, TEM)
-        if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01 || marker === 0x00) {
-            chunks.push(bytes.subarray(i, i + 2));
-            i += 2;
+        if (marker < 0xc0 || marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || i + 2 > bytes.length) return null;
+        const size = (bytes[i] << 8) | bytes[i + 1];
+        const next = i + size;
+        if (size < 2 || next > bytes.length) return null;
+        const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+        if (isSof) {
+            if (components || size < 11) return null;
+            const height = (bytes[i + 3] << 8) | bytes[i + 4];
+            const width = (bytes[i + 5] << 8) | bytes[i + 6];
+            components = bytes[i + 7];
+            if (!components || size !== 8 + 3 * components || !imageDimensionsAllowed(width, height)) return null;
+        }
+        if (marker === 0xda) {
+            if (!components || size < 8 || !bytes[i + 2] || bytes[i + 2] > components || size !== 6 + 2 * bytes[i + 2]) return null;
+            i = endOfJpegScan(bytes, next);
+            if (i <= next) return null;
+            scans++;
+        } else {
+            i = next;
+        }
+        const keepApp = (marker === 0xe0 && size === 16 && imageTag(bytes, next - size + 2, 5) === 'JFIF\0')
+            || (marker === 0xee && size === 14 && imageTag(bytes, next - size + 2, 5) === 'Adobe');
+        const isMetadata = (marker >= 0xe0 && marker <= 0xef && !keepApp) || marker === 0xfe;
+        if (rewrite && !isMetadata) chunks.push(bytes.subarray(start, i));
+    }
+    return null;
+}
+
+const PNG_KEEP = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'cHRM', 'gAMA', 'iCCP', 'sBIT', 'sRGB',
+    'cICP', 'mDCv', 'cLLi', 'bKGD', 'pHYs', 'acTL', 'fcTL', 'fdAT']);
+const PNG_DEPTHS: Record<number, number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+const PNG_CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
+    let crc = index;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    return crc;
+});
+
+function pngChunkCrc(bytes: Uint8Array, start: number, end: number): number {
+    let crc = 0xffffffff;
+    for (let i = start; i < end; i++) crc = (crc >>> 8) ^ PNG_CRC_TABLE[(crc ^ bytes[i]) & 0xff];
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+function readPng(bytes: Uint8Array, rewrite: boolean): Uint8Array | null {
+    if (!matchesBytes(bytes, 0, IMAGE_SIGNATURES.png)) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const chunks = [bytes.subarray(0, 8)];
+    let colorType = -1;
+    let width = 0;
+    let height = 0;
+    let palette = false;
+    let dataBytes = 0;
+    let endedData = false;
+    let i = 8;
+    for (let count = 0; count < 8192 && i + 12 <= bytes.length; count++) {
+        const size = view.getUint32(i);
+        const data = i + 8;
+        const crc = data + size;
+        const next = crc + 4;
+        if (next > bytes.length || view.getUint32(crc) !== pngChunkCrc(bytes, i + 4, crc)) return null;
+        const tag = imageTag(bytes, i + 4, 4);
+        if (!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(tag) || (count === 0 && tag !== 'IHDR')) return null;
+        if (tag === 'IHDR') {
+            if (count !== 0 || size !== 13) return null;
+            colorType = bytes[data + 9];
+            width = view.getUint32(data);
+            height = view.getUint32(data + 4);
+            if (!imageDimensionsAllowed(width, height) || !PNG_DEPTHS[colorType]?.includes(bytes[data + 8])
+                || bytes[data + 10] !== 0 || bytes[data + 11] !== 0 || bytes[data + 12] > 1) return null;
+        } else if (tag === 'PLTE') {
+            if (palette || dataBytes || !size || size % 3 || size > 768 || colorType === 0 || colorType === 4) return null;
+            palette = true;
+        } else if (tag === 'IDAT') {
+            if (endedData || (colorType === 3 && !palette)) return null;
+            dataBytes += size;
+        } else if (tag === 'IEND') {
+            if (size || !dataBytes || next !== bytes.length) return null;
+            if (!rewrite) return bytes;
+            chunks.push(bytes.subarray(i, next));
+            return concatChunks(chunks);
+        } else if (tag === 'fcTL') {
+            if (size !== 26) return null;
+            const fw = view.getUint32(data + 4);
+            const fh = view.getUint32(data + 8);
+            if (!imageDimensionsAllowed(fw, fh) || view.getUint32(data + 12) + fw > width
+                || view.getUint32(data + 16) + fh > height || bytes[data + 24] > 2 || bytes[data + 25] > 1) return null;
+        } else if ((tag === 'acTL' && (size !== 8 || !view.getUint32(data)))
+            || (tag === 'fdAT' && size <= 4) || /^[A-Z]/.test(tag)) {
+            return null;
+        }
+        if (tag !== 'IDAT' && dataBytes > 0) endedData = true;
+        if (rewrite && PNG_KEEP.has(tag)) chunks.push(bytes.subarray(i, next));
+        i = next;
+    }
+    return null;
+}
+
+function endOfGifSubBlocks(bytes: Uint8Array, from: number): number {
+    let i = from;
+    while (i < bytes.length) {
+        const size = bytes[i++];
+        if (size === 0) return i;
+        i += size;
+    }
+    return -1;
+}
+
+function readGif(bytes: Uint8Array, rewrite: boolean): Uint8Array | null {
+    if (bytes.length < 14 || !/^GIF8[79]a$/.test(imageTag(bytes, 0, 6))) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const width = view.getUint16(6, true);
+    const height = view.getUint16(8, true);
+    if (!imageDimensionsAllowed(width, height)) return null;
+    const tableSize = (flags: number) => flags & 0x80 ? 3 << ((flags & 7) + 1) : 0;
+    const globalTable = tableSize(bytes[10]);
+    let i = 13 + globalTable;
+    const chunks = [bytes.subarray(0, i)];
+    let control: Uint8Array | undefined;
+    let frames = 0;
+    for (let blocks = 0; blocks < 8192 && i < bytes.length; blocks++) {
+        const start = i;
+        const introducer = bytes[i++];
+        if (introducer === 0x3b) {
+            if (!frames || control || i !== bytes.length) return null;
+            if (!rewrite) return bytes;
+            chunks.push(bytes.subarray(start, i));
+            return concatChunks(chunks);
+        }
+        if (introducer === 0x2c) {
+            if (i + 9 > bytes.length) return null;
+            const fw = view.getUint16(i + 4, true);
+            const fh = view.getUint16(i + 6, true);
+            const localTable = tableSize(bytes[i + 8]);
+            if ((!globalTable && !localTable) || !imageDimensionsAllowed(fw, fh)
+                || view.getUint16(i, true) + fw > width || view.getUint16(i + 2, true) + fh > height) return null;
+            i += 9 + localTable;
+            if (!(bytes[i] >= 2 && bytes[i] <= 8) || !bytes[i + 1]) return null;
+            i = endOfGifSubBlocks(bytes, i + 1);
+            if (i < 0) return null;
+            frames++;
+            if (rewrite && control) chunks.push(control);
+            if (rewrite) chunks.push(bytes.subarray(start, i));
+            control = undefined;
             continue;
         }
-        if (i + 3 >= bytes.length) break;
-        const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
-        const next = i + 2 + segLen;
-        if (segLen < 2 || next > bytes.length) {
-            return bytes;
+        if (introducer !== 0x21 || i >= bytes.length) return null;
+        const label = bytes[i++];
+        if (label === 0xf9) {
+            if (control || bytes[i] !== 4 || bytes[i + 5] !== 0) return null;
+            i += 6;
+            control = bytes.subarray(start, i);
+            continue;
         }
-        // 丢弃 APP1..APP15 (EXIF / XMP / IPTC / Adobe) 与 COM (0xFE)；保留 APP0 (JFIF) 等解码必要段
-        const isMetadata = (marker >= 0xe1 && marker <= 0xef) || marker === 0xfe;
-        if (!isMetadata) {
+        if ((label === 0xff && bytes[i] !== 11) || (label === 0x01 && bytes[i] !== 12)) return null;
+        const block = i;
+        i = endOfGifSubBlocks(bytes, i);
+        if (i < 0) return null;
+        if (label === 0x01) control = undefined;
+        if (rewrite && label === 0xff && /^(NETSCAPE2\.0|ANIMEXTS1\.0)$/.test(imageTag(bytes, block + 1, 11))
+            && i === block + 17 && bytes[block + 12] === 3 && bytes[block + 13] === 1) {
+            chunks.push(bytes.subarray(start, i));
+        }
+    }
+    return null;
+}
+
+function readWebpBitstream(bytes: Uint8Array, view: DataView, tag: string, data: number, size: number): [number, number] | null {
+    if (tag === 'VP8 ') {
+        if (size <= 10 || (bytes[data] & 1) || !matchesBytes(bytes, data + 3, [0x9d, 0x01, 0x2a])) return null;
+        return [view.getUint16(data + 6, true) & 0x3fff, view.getUint16(data + 8, true) & 0x3fff];
+    }
+    if (size <= 5 || bytes[data] !== 0x2f) return null;
+    const header = view.getUint32(data + 1, true);
+    if (header >>> 29) return null;
+    return [(header & 0x3fff) + 1, ((header >>> 14) & 0x3fff) + 1];
+}
+
+function webpU24(bytes: Uint8Array, i: number): number {
+    return bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16);
+}
+
+function readWebpFrame(bytes: Uint8Array, view: DataView, start: number, end: number, width: number, height: number): boolean {
+    let i = start;
+    let alpha = false;
+    let image = false;
+    while (i + 8 <= end) {
+        const tag = imageTag(bytes, i, 4);
+        const size = view.getUint32(i + 4, true);
+        const data = i + 8;
+        const next = data + size + (size & 1);
+        if (next > end || ((size & 1) && bytes[next - 1] !== 0)) return false;
+        if (tag === 'ALPH') {
+            if (alpha || image || size < 2) return false;
+            alpha = true;
+        } else if (tag === 'VP8 ' || tag === 'VP8L') {
+            if (image || (alpha && tag !== 'VP8 ')) return false;
+            const dims = readWebpBitstream(bytes, view, tag, data, size);
+            if (!dims || dims[0] !== width || dims[1] !== height) return false;
+            image = true;
+        } else if (!image) {
+            return false;
+        }
+        i = next;
+    }
+    return image && i === end;
+}
+
+function readWebp(bytes: Uint8Array, rewrite: boolean): Uint8Array | null {
+    if (bytes.length < 20 || imageTag(bytes, 0, 4) !== 'RIFF' || imageTag(bytes, 8, 4) !== 'WEBP') return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    if (view.getUint32(4, true) + 8 !== bytes.length) return null;
+    const chunks: Uint8Array[] = [];
+    let width = 0;
+    let height = 0;
+    let animated = false;
+    let animationControl = false;
+    let alpha = false;
+    let frames = 0;
+    let i = 12;
+    for (let count = 0; count < 8192 && i + 8 <= bytes.length; count++) {
+        const tag = imageTag(bytes, i, 4);
+        const size = view.getUint32(i + 4, true);
+        const data = i + 8;
+        const next = data + size + (size & 1);
+        if (next > bytes.length || ((size & 1) && bytes[next - 1] !== 0)) return null;
+        if (tag === 'VP8X') {
+            if (count !== 0 || size !== 10 || (bytes[data] & 0xc1) || webpU24(bytes, data + 1)) return null;
+            width = webpU24(bytes, data + 4) + 1;
+            height = webpU24(bytes, data + 7) + 1;
+            if (!imageDimensionsAllowed(width, height)) return null;
+            animated = Boolean(bytes[data] & 2);
+            if (rewrite) {
+                const header = bytes.slice(i, next);
+                header[8] &= ~0x0c;
+                chunks.push(header);
+            }
+        } else if (tag === 'ANIM') {
+            if (!animated || animationControl || size !== 6) return null;
+            animationControl = true;
+            if (rewrite) chunks.push(bytes.subarray(i, next));
+        } else if (tag === 'ANMF') {
+            if (!animationControl || size < 24 || (bytes[data + 15] & 0xfc)) return null;
+            const fw = webpU24(bytes, data + 6) + 1;
+            const fh = webpU24(bytes, data + 9) + 1;
+            if (2 * webpU24(bytes, data) + fw > width || 2 * webpU24(bytes, data + 3) + fh > height
+                || !readWebpFrame(bytes, view, data + 16, data + size, fw, fh)) return null;
+            frames++;
+            if (rewrite) chunks.push(bytes.subarray(i, next));
+        } else if (tag === 'VP8 ' || tag === 'VP8L') {
+            if (animated || frames || (alpha && tag !== 'VP8 ')) return null;
+            const dims = readWebpBitstream(bytes, view, tag, data, size);
+            if (!dims || !imageDimensionsAllowed(...dims) || (width && (dims[0] !== width || dims[1] !== height))) return null;
+            frames++;
+            if (rewrite) chunks.push(bytes.subarray(i, next));
+        } else if (tag === 'ALPH') {
+            if (!width || animated || alpha || frames || size < 2) return null;
+            alpha = true;
+            if (rewrite) chunks.push(bytes.subarray(i, next));
+        } else if (tag === 'ICCP' && rewrite) {
             chunks.push(bytes.subarray(i, next));
         }
         i = next;
     }
-    return chunks.length > 1 ? concatChunks(chunks) : bytes;
-}
-
-function stripPngAncillary(bytes: Uint8Array): Uint8Array {
-    if (bytes.length < 24) return bytes;
-    const chunks: Uint8Array[] = [bytes.subarray(0, 8)];
-    let i = 8;
-    const dropTypes = new Set(['tEXt', 'zTXt', 'iTXt', 'eXIf']);
-    while (i + 12 <= bytes.length) {
-        const len = ((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) >>> 0;
-        const type = String.fromCharCode(bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]);
-        const end = i + 12 + len;
-        if (end > bytes.length) return bytes;
-        if (!dropTypes.has(type)) {
-            chunks.push(bytes.subarray(i, end));
-        }
-        i = end;
-        if (type === 'IEND') break;
-    }
-    return concatChunks(chunks);
-}
-
-function stripGifComments(bytes: Uint8Array): Uint8Array {
-    if (bytes.length < 14) return bytes;
-    const packed = bytes[10];
-    const gctSize = (packed & 0x80) ? 3 * (1 << ((packed & 0x07) + 1)) : 0;
-    let i = 13 + gctSize;
-    if (i > bytes.length) return bytes;
-    const chunks: Uint8Array[] = [bytes.subarray(0, i)];
-    const skipSubBlocks = (pos: number): number => {
-        let p = pos;
-        while (p < bytes.length) {
-            const sz = bytes[p++];
-            if (sz === 0) return p;
-            p += sz;
-        }
-        return bytes.length;
-    };
-    while (i < bytes.length) {
-        const b = bytes[i];
-        if (b === 0x3b) {
-            chunks.push(bytes.subarray(i, i + 1));
-            break;
-        }
-        if (b === 0x21 && i + 1 < bytes.length) {
-            const label = bytes[i + 1];
-            if (label === 0xfe) {
-                i = skipSubBlocks(i + 2);
-                continue;
-            }
-            const start = i;
-            if (label === 0xf9) {
-                i = Math.min(bytes.length, i + 8);
-            } else if (label === 0x01 || label === 0xff) {
-                const hdrLen = bytes[i + 2] || 0;
-                i = skipSubBlocks(i + 3 + hdrLen);
-            } else {
-                i = skipSubBlocks(i + 2);
-            }
-            chunks.push(bytes.subarray(start, i));
-            continue;
-        }
-        if (b === 0x2c && i + 10 <= bytes.length) {
-            const start = i;
-            const lPacked = bytes[i + 9];
-            const lctSize = (lPacked & 0x80) ? 3 * (1 << ((lPacked & 0x07) + 1)) : 0;
-            i = skipSubBlocks(i + 10 + lctSize + 1);
-            chunks.push(bytes.subarray(start, i));
-            continue;
-        }
-        return bytes;
-    }
-    return concatChunks(chunks);
-}
-
-function stripWebpMetadata(bytes: Uint8Array): Uint8Array {
-    if (bytes.length < 16) return bytes;
-    const bodyChunks: Uint8Array[] = [];
-    let i = 12;
-    let stripped = false;
-    while (i + 8 <= bytes.length) {
-        const fourcc = String.fromCharCode(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]);
-        const size = (bytes[i + 4] | (bytes[i + 5] << 8) | (bytes[i + 6] << 16) | (bytes[i + 7] << 24)) >>> 0;
-        const padded = size + (size & 1);
-        const end = i + 8 + padded;
-        if (end > bytes.length) return bytes;
-        if (fourcc === 'EXIF' || fourcc === 'XMP ') {
-            stripped = true;
-        } else {
-            const chunkCopy = new Uint8Array(bytes.subarray(i, end));
-            if (fourcc === 'VP8X' && chunkCopy.length >= 12) {
-                // 清除 EXIF (bit 3) 与 XMP (bit 2) 标记位
-                chunkCopy[8] &= ~0x0c;
-            }
-            bodyChunks.push(chunkCopy);
-        }
-        i = end;
-    }
-    if (!stripped) return bytes;
-    const body = concatChunks(bodyChunks);
-    const header = new Uint8Array(12);
-    header.set([0x52, 0x49, 0x46, 0x46], 0); // RIFF
-    const riffSize = 4 + body.length;
-    header[4] = riffSize & 0xff;
-    header[5] = (riffSize >>> 8) & 0xff;
-    header[6] = (riffSize >>> 16) & 0xff;
-    header[7] = (riffSize >>> 24) & 0xff;
-    header.set([0x57, 0x45, 0x42, 0x50], 8); // WEBP
-    return concatChunks([header, body]);
+    if (!frames || i !== bytes.length) return null;
+    if (!rewrite) return bytes;
+    const header = bytes.slice(0, 12);
+    new DataView(header.buffer, header.byteOffset, header.length).setUint32(4, 4 + chunks.reduce((size, chunk) => size + chunk.length, 0), true);
+    return concatChunks([header, ...chunks]);
 }
 
 export function verifyOrigin(req: Request): void {
@@ -458,16 +635,15 @@ export function verifyOrigin(req: Request): void {
     if (sfs === 'cross-site') {
         throw new Error('请求来源不合法，操作已拒绝。');
     }
-    const hostHeader = (req.headers.get('Host') || new URL(req.url).host).toLowerCase();
     const origin = req.headers.get('Origin') || req.headers.get('Referer') || '';
-    if (!origin) return;
+    if (!origin) throw new Error('请求缺少同源来源标识，请刷新页面后重试。');
     let parsed: URL;
     try {
         parsed = new URL(origin);
     } catch {
         throw new Error('请求来源不合法，操作已拒绝。');
     }
-    if (parsed.host.toLowerCase() !== hostHeader) {
+    if (parsed.origin !== new URL(req.url).origin) {
         throw new Error('请求来源与站点域名不一致，操作已拒绝。');
     }
 }
@@ -475,8 +651,7 @@ export function verifyOrigin(req: Request): void {
 export function getClientIp(req: Request): string {
     const cfIp = (req.headers.get('CF-Connecting-IP') || '').trim();
     if (cfIp) return cfIp;
-    const xff = (req.headers.get('X-Forwarded-For') || '').split(',')[0].trim();
-    return xff || '127.0.0.1';
+    return '127.0.0.1';
 }
 
 export function isHttpsRequest(req: Request): boolean {
@@ -485,6 +660,72 @@ export function isHttpsRequest(req: Request): boolean {
         if (u.protocol === 'https:') return true;
     } catch {}
     return (req.headers.get('X-Forwarded-Proto') || '').toLowerCase() === 'https';
+}
+
+export class BodyReadError extends Error {
+    constructor(message: string, readonly status: 400 | 413) {
+        super(message);
+    }
+}
+
+export async function readBoundedBody(source: Request | Response, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+    const tooLarge = () => new BodyReadError('请求或响应体积超过限制。', 413);
+    const stream = source.body;
+    if (Number(source.headers.get('Content-Length')) > maxBytes) {
+        if (stream) void stream.cancel().catch(() => {});
+        throw tooLarge();
+    }
+    if (!stream) return new Uint8Array();
+
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            length += value.byteLength;
+            if (length > maxBytes) {
+                void reader.cancel().catch(() => {});
+                throw tooLarge();
+            }
+            chunks.push(value);
+        }
+    } catch (error) {
+        if (error instanceof BodyReadError) throw error;
+        throw new BodyReadError('无法读取请求或响应内容。', 400);
+    } finally {
+        reader.releaseLock();
+    }
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return bytes;
+}
+
+export async function readJsonBody(req: Request, maxBytes: number): Promise<Record<string, unknown>> {
+    const bytes = await readBoundedBody(req, maxBytes);
+    try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        if (!text.trim()) return {};
+        const value: unknown = JSON.parse(text);
+        if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+    } catch {
+        // Malformed UTF-8 and malformed JSON share the same client error.
+    }
+    throw new BodyReadError('JSON 格式无效。', 400);
+}
+
+export async function readFormBody(req: Request, maxBytes: number): Promise<FormData> {
+    const bytes = await readBoundedBody(req, maxBytes);
+    try {
+        return await new Response(bytes, { headers: { 'Content-Type': req.headers.get('Content-Type') || '' } }).formData();
+    } catch {
+        throw new BodyReadError('表单解析失败。', 400);
+    }
 }
 
 const textEnc = new TextEncoder();

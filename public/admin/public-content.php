@@ -10,12 +10,16 @@ try {
     }
     $action = (string) ($_GET['action'] ?? 'index');
     if ($action === 'carousel') {
+        if (empty(lh_public_content()['module_switches']['photowall'])) {
+            lh_json_response(['success' => false, 'message' => '照片墙暂未开启。'], 404);
+        }
         lh_json_response(['success' => true, 'data' => lh_carousel_public()]);
     }
     if ($action === 'music') {
         lh_json_response(['success' => true, 'data' => lh_music_tracks()]);
     }
-    $postsEnabled = !empty(lh_public_content()['posts_enabled']);
+    $content = lh_public_content();
+    $postsEnabled = !empty($content['posts_enabled']);
     $posts = $postsEnabled ? lh_public_posts() : [];
     if ($action === 'post') {
         if (!$postsEnabled) {
@@ -38,9 +42,10 @@ try {
     if ($action !== 'index') {
         lh_json_response(['success' => false, 'message' => 'Unknown action.'], 400);
     }
+    $photoAlbums = !empty($content['module_switches']['photowall']) ? lh_read('photos') : [];
     $albums = array_map(static function (array $album): array {
         return array_intersect_key($album, array_flip(['id', 'title', 'description', 'date', 'photos', 'timeline']));
-    }, array_filter(lh_read('photos'), 'is_array'));
+    }, array_filter($photoAlbums, 'is_array'));
 
     lh_json_response(['success' => true, 'data' => ['posts' => $posts, 'albums' => array_values($albums)]]);
 } catch (Throwable $e) {

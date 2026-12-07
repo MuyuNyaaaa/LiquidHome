@@ -12,6 +12,8 @@ function lh_session_start(): void
     }
     $isHttps = lh_is_https();
 
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.use_only_cookies', '1');
     session_name('LH_ADMIN_SID');
     session_set_cookie_params([
         'lifetime' => 86400 * 7,
@@ -22,6 +24,14 @@ function lh_session_start(): void
         'samesite' => 'Lax',
     ]);
     @session_start();
+}
+
+function lh_admin_page_nonce(): string
+{
+    $nonce = base64_encode(random_bytes(24));
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{$nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
+    header('Cache-Control: no-store, max-age=0');
+    return $nonce;
 }
 
 function lh_is_logged_in(): bool
@@ -130,7 +140,6 @@ function lh_login(string $username, string $password): array
         lh_rate_is_blocked($userScope, 8) ||
         lh_rate_is_blocked('admin_login_acct', 20, $globalUserSub)
     ) {
-        lh_append_log('login', '触发登录失败次数保护，已临时锁定', 'failed', $username);
         return ['success' => false, 'message' => '登录尝试过于频繁，请 15 分钟后再试。'];
     }
 

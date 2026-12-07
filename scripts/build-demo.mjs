@@ -21,7 +21,7 @@ function ensureDir(dir) {
 function copyTree(src, dst) {
     ensureDir(dst);
     for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-        if (entry.name === 'uploads' || entry.name === '.htaccess' || entry.name === 'sw.js') {
+        if (entry.name.startsWith('.') || entry.name === 'uploads' || entry.name === 'sw.js' || entry.isSymbolicLink()) {
             continue;
         }
         if (src === path.join(PUBLIC_DIR, 'admin') && entry.name.endsWith('.php')) {
@@ -71,6 +71,7 @@ function buildStaticPostHtml() {
         .replace(/<\?=\s*\$escape\(lh_limit_str\(\$description,\s*160\)\)\s*\?>/g, 'XiGua_Ohh · LiquidHome 在线演示文章')
         .replace(/<\?=\s*\$escape\(\$title\)\s*\?>/g, '文章阅读')
         .replace(/<\?=\s*\$escape\(\$siteName\)\s*\?>/g, 'XiGua_Ohh')
+        .replace("<?= $introAnimEnabled ? '' : ' data-intro-off=\"1\"' ?>", '')
         .replace(/<\?=\s*\$escape\(\$post\['created_at'\]\s*\?\?\s*''\)\s*\?>[\s\S]*?\?>/g, '')
         .replace(/<\?php\s+if\s*\(\$post\):\s*\?>[\s\S]*?<\?php\s+endif;\s*\?>/g, '<div id="standalonePostContent" data-post-id=""><p class="feature-empty">正在读取帖子…</p></div>');
     html = injectHeadScript(html, 'demo-mock.js?v=20261207-3');
@@ -86,6 +87,7 @@ function buildStaticAdminPages() {
     dash = dash.replace(/^<\?php[\s\S]*?\?>\s*/i, '');
     dash = dash
         .replace(/<\?=\s*lh_escape\(\$csrf\)\s*\?>/g, 'demo-csrf-token')
+        .replace(/ nonce="<\?=\s*lh_escape\(\$pageNonce\)\s*\?>"/g, '')
         .replace(/<\?=\s*lh_escape\(\$siteName\)\s*\?>/g, 'XiGua_Ohh')
         .replace(/<\?=\s*lh_escape\(\$avatarSrc\)\s*\?>/g, '../assets/avatar-default.svg')
         .replace(/<\?=\s*lh_escape\(\$adminUser\)\s*\?>/g, 'demo_admin')

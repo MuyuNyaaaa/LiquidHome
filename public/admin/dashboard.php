@@ -14,6 +14,7 @@ $siteName = (string) ($content['site_name'] ?? 'LiquidHome');
 $avatar = (string) ($content['avatar'] ?? 'assets/avatar-default.svg');
 $avatarSrc = strpos($avatar, 'http') === 0 ? $avatar : '../' . ltrim($avatar, '/');
 $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
+$pageNonce = lh_admin_page_nonce();
 ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -23,10 +24,11 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
     <meta name="csrf-token" content="<?= lh_escape($csrf) ?>">
     <title>管理控制台 - <?= lh_escape($siteName) ?></title>
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
-    <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');var th=localStorage.getItem('gSiteTheme');if(th&&th!=='liquid-glass')r.setAttribute('data-g-theme',th);}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
+    <script nonce="<?= lh_escape($pageNonce) ?>">(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');var th=localStorage.getItem('gSiteTheme');if(th&&th!=='liquid-glass')r.setAttribute('data-g-theme',th);}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
     <link rel="stylesheet" href="../style/admin-glass.css?v=20261208-1">
-    <script src="assets/admin-app.js?v=20261208-2" defer></script>
+    <script src="../js/site-library.js?v=20261208-2" defer></script>
+    <script src="assets/admin-app.js?v=20261208-3" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>

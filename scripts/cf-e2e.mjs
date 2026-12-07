@@ -55,7 +55,7 @@ class CookieClient {
         if (!headers.has('Origin')) headers.set('Origin', this.baseUrl);
         if (!headers.has('Host')) headers.set('Host', url.host);
         const ck = this.cookieHeader();
-        if (ck) headers.set('Cookie', ck);
+        if (ck && !headers.has('Cookie')) headers.set('Cookie', ck);
 
         let body = opts.body;
         if (opts.json !== undefined) {
@@ -127,22 +127,17 @@ async function waitForReady(baseUrl, child, getStderr) {
     throw new Error(`Timed out waiting for wrangler dev.\n${getStderr()}`);
 }
 
-async function main() {
-    console.log('[cf-e2e] Preparing CF assets & running TypeScript check...');
-    execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'build-cf-assets.mjs')], { cwd: ROOT, stdio: 'inherit' });
-    execFileSync(process.execPath, [path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'], { cwd: ROOT, stdio: 'inherit' });
-
+async function startWorker(installToken) {
     const tmpPersist = fs.mkdtempSync(path.join(os.tmpdir(), 'lh-cf-e2e-'));
     const port = await getFreePort();
     const baseUrl = `http://127.0.0.1:${port}`;
-    const installToken = 'cf_e2e_token_88421a';
-
     let stderrBuf = '';
     const wranglerProc = spawn(
         process.execPath,
         [
             WRANGLER_BIN,
             'dev',
+            '--local',
             '--ip',
             '127.0.0.1',
             '--port',
@@ -151,25 +146,69 @@ async function main() {
             tmpPersist,
             '--var',
             `INSTALL_TOKEN:${installToken}`,
+            '--var',
+            'ADMIN_USERNAME:',
+            '--var',
+            'ADMIN_PASSWORD:',
             '--log-level',
             'error',
         ],
-        { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] }
+        { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
     );
     wranglerProc.stdout.on('data', (c) => { stderrBuf += c.toString(); });
     wranglerProc.stderr.on('data', (c) => { stderrBuf += c.toString(); });
 
+    const stop = async () => {
+        try { wranglerProc.kill(); } catch {}
+        await new Promise((r) => setTimeout(r, 400));
+        try { fs.rmSync(tmpPersist, { recursive: true, force: true }); } catch {}
+    };
     try {
         await waitForReady(baseUrl, wranglerProc, () => stderrBuf);
+        return { baseUrl, stop };
+    } catch (error) {
+        await stop();
+        throw error;
+    }
+}
+
+async function main() {
+    console.log('[cf-e2e] Preparing CF assets & running TypeScript check...');
+    execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'build-cf-assets.mjs')], { cwd: ROOT, stdio: 'inherit' });
+    execFileSync(process.execPath, [path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'], { cwd: ROOT, stdio: 'inherit' });
+
+    const unconfigured = await startWorker('');
+    try {
+        const client = new CookieClient(unconfigured.baseUrl);
+        const install = await client.request('GET', '/admin/install.php');
+        assert.equal(install.status, 503, 'Unconfigured public installation must be unavailable');
+        assert.equal(install.headers.get('Set-Cookie'), null);
+        assert.equal((await client.request('POST', '/admin/install.php', { form: {} })).status, 503);
+    } finally {
+        await unconfigured.stop();
+    }
+
+    const installToken = crypto.randomBytes(24).toString('hex');
+    const { baseUrl, stop } = await startWorker(installToken);
+    try {
         console.log(`[cf-e2e] wrangler dev ready at ${baseUrl}`);
 
         const admin = new CookieClient(baseUrl);
         const anon = new CookieClient(baseUrl);
 
         // 0. 静态资源及安全隔离检查
+        const rootRes = await anon.request('GET', '/');
+        assert.equal(rootRes.status, 200);
+        const rootCsp = rootRes.headers.get('Content-Security-Policy') || '';
+        assert.ok(rootCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(rootCsp), 'Root HTML must enforce strict script-src CSP');
+        assert.ok(!/<script(?![^>]*\bsrc=)/i.test(rootRes.text()), 'Root HTML must not contain inline scripts');
+
         const homeRes = await anon.request('GET', '/index.html');
         assert.equal(homeRes.status, 200);
         assert.equal(homeRes.headers.get('X-Content-Type-Options'), 'nosniff');
+        const homeCsp = homeRes.headers.get('Content-Security-Policy') || '';
+        assert.ok(homeCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(homeCsp), 'Public HTML must enforce strict script-src CSP');
+        assert.ok(!/<script(?![^>]*\bsrc=)/i.test(homeRes.text()), 'Public HTML must not contain inline scripts');
         assert.ok(homeRes.text().includes('XiGua_Ohh'));
 
         // 未安装时进入登录页必须重定向安装页，且未安装 API 返回 503
@@ -185,6 +224,13 @@ async function main() {
         const instCsrfMatch = /name="csrf_token" value="([a-f0-9]+)"/.exec(instGet.text());
         assert.ok(instCsrfMatch, 'install.php must render csrf_token');
         const instCsrf = instCsrfMatch[1];
+
+        const tokenlessInstall = await admin.request('POST', '/admin/install.php', { form: { csrf_token: instCsrf } });
+        assert.equal(tokenlessInstall.status, 422);
+        assert.match(tokenlessInstall.text(), /安装口令不正确/);
+        const tokenlessPrecheck = await admin.request('POST', '/admin/install.php?action=test_db', { json: { csrf_token: instCsrf } });
+        assert.equal(tokenlessPrecheck.status, 422);
+        assert.equal(tokenlessPrecheck.json().success, false);
 
         const badInst = await admin.request('POST', '/admin/install.php', {
             form: {
@@ -227,6 +273,47 @@ async function main() {
         assert.equal(ovRes.data.env.runtime, 'cloudflare');
         assert.equal(ovRes.data.env.storage_driver, 'cloudflare-d1');
 
+        const loginClient = new CookieClient(baseUrl);
+        const login = await loginClient.request('GET', '/admin/index.php');
+        const loginCsrf = /name="csrf_token" value="([a-f0-9]+)"/.exec(login.text())?.[1];
+        assert.ok(loginCsrf);
+        const credentials = { csrf_token: loginCsrf, username: 'cfadmin', password: 'CfPassword!2026' };
+        assert.equal((await loginClient.request('POST', '/admin/index.php', { form: credentials })).status, 302);
+        const loggedInDashboard = await loginClient.request('GET', '/admin/dashboard.php');
+        const logoutCsrf = /<meta name="csrf-token" content="([a-f0-9]+)"/.exec(loggedInDashboard.text())?.[1];
+        assert.ok(logoutCsrf);
+        const signedSessionBeforeLogout = loginClient.cookieHeader();
+        assert.equal((await loginClient.request('POST', '/admin/logout.php', {
+            headers: { 'Accept': 'application/json', 'X-CSRF-Token': logoutCsrf },
+        })).status, 200);
+        const retiredSession = await loginClient.request('GET', '/admin/api.php?action=get_overview', {
+            headers: { 'Cookie': signedSessionBeforeLogout },
+        });
+        assert.equal(retiredSession.status, 401, 'Server must reject a signed session after logout');
+        assert.equal((await admin.request('GET', '/admin/api.php?action=get_overview')).status, 200);
+
+        for (let attempt = 0; attempt < 2; attempt++) {
+            assert.equal((await loginClient.request('POST', '/admin/index.php', {
+                form: { ...credentials, password: 'OrdinaryIncorrectPassword' },
+            })).status, 401);
+        }
+        assert.equal((await loginClient.request('POST', '/admin/index.php', { form: credentials })).status, 302);
+        const clearedDash = await loginClient.request('GET', '/admin/dashboard.php');
+        const clearedCsrf = /<meta name="csrf-token" content="([a-f0-9]+)"/.exec(clearedDash.text())?.[1];
+        assert.ok(clearedCsrf);
+        assert.equal((await loginClient.request('POST', '/admin/logout.php', {
+            headers: { 'Accept': 'application/json', 'X-CSRF-Token': clearedCsrf },
+        })).status, 200);
+
+        for (let attempt = 0; attempt < 8; attempt++) {
+            assert.equal((await loginClient.request('POST', '/admin/index.php', {
+                form: { ...credentials, password: 'OrdinaryIncorrectPassword' },
+            })).status, 401);
+        }
+        assert.equal((await loginClient.request('POST', '/admin/index.php', { form: credentials })).status, 429);
+        console.log('[cf-e2e] Worker setup, login limit and logout checks passed.');
+        if (process.argv.includes('--auth-only')) return;
+
         // 3. 站点配置、主题、简介积木块、开场动画开关保存与公开脱敏
         const saveContentRes = await admin.request('POST', '/admin/api.php?action=save_content', {
             json: {
@@ -251,6 +338,23 @@ async function main() {
         assert.equal(pubC.announcement.text, '', 'Disabled announcement must not leak publicly');
         assert.equal('stealth_mode' in pubC.vrc_settings, false, 'Private VRC settings must be stripped');
         assert.equal(pubC.module_switches.intro_animation, false);
+        assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', { json: { message: 'Quick note' } })).status, 404);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+            json: { module_switches: { photowall: false, community: false, contact: false, quick_note: true } }, headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        assert.equal((await anon.request('GET', '/admin/community.php?action=list')).status, 404);
+        assert.equal((await admin.request('GET', '/admin/community.php?action=admin')).status, 200);
+        assert.equal((await anon.request('GET', '/admin/photo-wall.php')).status, 404);
+        assert.equal((await admin.request('GET', '/admin/photo-wall.php')).status, 200);
+        assert.deepEqual((await anon.request('GET', '/admin/public-content.php?action=index')).json().data.albums, []);
+        assert.equal((await anon.request('GET', '/admin/public-content.php?action=carousel')).status, 404);
+        assert.equal((await anon.request('GET', '/admin/api.php?action=get_replies')).status, 404);
+        assert.equal((await anon.request('POST', '/admin/api.php?action=save_message', { json: { message: 'Contact note' } })).status, 404);
+        assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', { json: { message: 'Quick note', website: 'example.com' } })).status, 422);
+        assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', { json: { message: 'Quick note', website: '' } })).status, 200);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+            json: { module_switches: { photowall: true, community: true, contact: true, quick_note: false } }, headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
 
         // 4. R2 图片上传 + EXIF 剥离 + SVG 拒绝 + 草稿封面隔离 + /post.php SSR
         const jpegWithExif = buildJpegWithFakeExif();
@@ -260,9 +364,17 @@ async function main() {
         const covRes = (await admin.request('POST', '/admin/api.php?action=upload_post_cover', { body: fdCover })).json();
         assert.equal(covRes.success, true);
         const coverRel = covRes.data.url;
-        assert.ok(coverRel.startsWith('uploads/post_covers/cover_'));
+        assert.ok(coverRel.startsWith('admin/post-media.php?file=cover_'));
+        assert.equal((await anon.request('GET', '/' + coverRel)).status, 404);
+        assert.equal((await admin.request('GET', '/' + coverRel)).status, 200);
+        const scheduled = await admin.request('POST', '/admin/api.php?action=save_post', {
+            json: { id: 'cf_post_1', title: 'Scheduled Post', cover: coverRel, published: true, scheduled_at: '2099-01-01 00:00:00' },
+            headers: { 'X-CSRF-Token': csrf },
+        });
+        assert.equal(scheduled.status, 200);
+        assert.equal((await anon.request('GET', '/' + coverRel)).status, 404);
 
-        // 保存为草稿 -> R2 封面自动隔离到 private/post_covers/，公网访问返回 404
+        // 保存为草稿后封面继续保留在私有 R2 存储。
         const draftRes = (await admin.request('POST', '/admin/api.php?action=save_post', {
             json: {
                 id: 'cf_post_1',
@@ -279,7 +391,7 @@ async function main() {
         assert.equal((await anon.request('GET', '/' + coverRel)).status, 404, 'Draft cover must be isolated from public R2 path');
         assert.equal((await anon.request('GET', '/post.php?id=cf_post_1')).status, 404, 'Draft post SSR must return 404');
 
-        // 发布文章 -> R2 封面自动移回 uploads/post_covers/ 且响应含沙盒头与已剥离 EXIF
+        // 发布文章后，媒体接口公开封面，并返回沙盒头和剥离元数据后的图片。
         await admin.request('POST', '/admin/api.php?action=batch_update_posts_status', {
             json: { ids: ['cf_post_1'], published: true },
             headers: { 'X-CSRF-Token': csrf },
@@ -290,11 +402,14 @@ async function main() {
         assert.ok((pubImgRes.headers.get('Content-Security-Policy') || '').includes('sandbox'));
         assert.ok(!pubImgRes.buffer.includes(Buffer.from('SECRET_GPS_COORD')), 'JPEG EXIF/APP1 metadata must be stripped');
 
-        // SSR post.php 验证 200 且带有 gIntroOff=true 标记
+        // SSR post.php 验证 200、严格 CSP 且带有 data-intro-off="1" 标记
         const ssrPost = await anon.request('GET', '/post.php?id=cf_post_1');
         assert.equal(ssrPost.status, 200);
+        const ssrCsp = ssrPost.headers.get('Content-Security-Policy') || '';
+        assert.ok(ssrCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(ssrCsp), 'SSR post.php must enforce strict script-src CSP');
+        assert.ok(!/<script(?![^>]*\bsrc=)/i.test(ssrPost.text()), 'SSR post.php must not contain inline scripts');
         assert.ok(ssrPost.text().includes('Serverless Test Post'));
-        assert.ok(ssrPost.text().includes('var io=true;'), 'SSR post.php must respect intro_animation=false');
+        assert.ok(ssrPost.text().includes('data-intro-off="1"'), 'SSR post.php must respect intro_animation=false');
 
         // 恶意 SVG 伪装成头像上传必须被 422 拒绝
         const fdSvg = new FormData();
@@ -325,12 +440,14 @@ async function main() {
         })).json();
         assert.equal(wallSub.success, true);
         const wallAdmList = (await admin.request('GET', '/admin/community.php?action=admin')).json().data;
-        const wallId = wallAdmList[0].id;
+        const wallId = wallAdmList.find((item) => item.message === 'Hello D1!')?.id;
+        assert.ok(wallId);
         await admin.request('POST', '/admin/community.php?action=moderate', {
             json: { id: wallId, status: 'approved', reply: 'Welcome' },
             headers: { 'X-CSRF-Token': csrf },
         });
-        assert.equal((await anon.request('GET', '/admin/community.php?action=list')).json().data[0].reply, 'Welcome');
+        const wallPublic = (await anon.request('GET', '/admin/community.php?action=list')).json().data;
+        assert.equal(wallPublic.find((item) => item.id === wallId)?.reply, 'Welcome');
 
         const msgSave = (await anon.request('POST', '/admin/api.php?action=save_message', {
             json: { name: 'Alice', contact: 'alice@example.com', message: 'Private pic', image: `data:image/png;base64,${TINY_PNG.toString('base64')}` },
@@ -357,24 +474,29 @@ async function main() {
             headers: { 'X-CSRF-Token': csrf },
         });
         const ts = String(Math.floor(Date.now() / 1000));
+        const nonce = crypto.randomBytes(16).toString('hex');
         const vrcBody = JSON.stringify({
             display_name: 'CloudVRC',
             status: 'join me',
-            instance_privacy: 'private',
+            instance_privacy: 'friends_plus',
             world_label: 'TopSecretInstance',
             today_seconds: 1200,
         });
-        const vrcSig = crypto.createHmac('sha256', vrcSecret).update(`${ts}.${vrcBody}`).digest('hex');
+        const signatureInput = `LH-VRC-2\nPOST\n/admin/vrc-ingest.php\nstatus\n${ts}\n${nonce}\n${vrcBody}`;
+        const vrcSig = crypto.createHmac('sha256', vrcSecret).update(signatureInput).digest('hex');
+        const vrcHeaders = { 'Content-Type': 'application/json', 'X-VRC-Timestamp': ts, 'X-VRC-Nonce': nonce, 'X-VRC-Signature': vrcSig };
         assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', {
             body: vrcBody,
-            headers: { 'Content-Type': 'application/json', 'X-VRC-Timestamp': ts, 'X-VRC-Signature': vrcSig },
+            headers: vrcHeaders,
         })).status, 200);
         assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', {
             body: vrcBody,
-            headers: { 'Content-Type': 'application/json', 'X-VRC-Timestamp': ts, 'X-VRC-Signature': vrcSig },
+            headers: vrcHeaders,
         })).status, 409, 'Replayed VRC request must return 409');
         const vrcPub = (await anon.request('GET', '/admin/vrc-status.php')).json().data;
         assert.equal(vrcPub.world_label, 'SecretRoom', 'Private world must be masked');
+        assert.equal(vrcPub.profile.world_label, 'SecretRoom');
+        assert.deepEqual(vrcPub.top_worlds, []);
 
         // 8. Resend 邮件配置保存
         await admin.request('POST', '/admin/api.php?action=save_smtp', {
@@ -395,12 +517,20 @@ async function main() {
         const dlRes = await admin.request('GET', `/admin/api.php?action=download_backup&file=${bkRes.data.filename}`);
         assert.equal(dlRes.status, 200);
         assert.equal(dlRes.json().format, 'liquidhome-backup-v1');
+        const { checksum, ...withoutChecksum } = dlRes.json();
+        assert.match(checksum, /^[a-f0-9]{64}$/);
+        const missingChecksum = new FormData();
+        missingChecksum.append('backup', new Blob([JSON.stringify(withoutChecksum)], { type: 'application/json' }), 'backup.json');
+        missingChecksum.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: missingChecksum })).status, 422);
+        const restore = new FormData();
+        restore.append('file', bkRes.data.filename);
+        restore.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: restore })).status, 200);
 
         console.log('[cf-e2e] ALL CLOUDFLARE WORKERS + D1 + R2 E2E SUITES PASSED!');
     } finally {
-        try { wranglerProc.kill(); } catch {}
-        await new Promise((r) => setTimeout(r, 400));
-        try { fs.rmSync(tmpPersist, { recursive: true, force: true }); } catch {}
+        await stop();
     }
 }
 

@@ -1,14 +1,13 @@
 import { AdminConfig, Env, LH_APP_VERSION } from '../types';
 import {
     checkRateLimit,
+    initializeStore,
     isInstalled,
     logOperation,
     readKind,
-    writeKind,
 } from '../db';
 import {
-    checkLoginLockout,
-    clearLoginFailures,
+    clearLoginAttempts,
     clearSessionCookieHeader,
     createSessionCookieHeader,
     getActiveSession,
@@ -16,7 +15,9 @@ import {
     hashPassword,
     issuePreCsrfCookie,
     recordLoginFailure,
-    verifyPassword,
+    reserveLoginAttempt,
+    revokeSession,
+    verifyLoginPassword,
     verifyPreCsrf,
 } from '../auth';
 import {
@@ -26,36 +27,31 @@ import {
     normalizeContent,
 } from '../content';
 import {
+    adminPageCsp,
+    BodyReadError,
     escapeHtml,
     htmlResponse,
     jsonResponse,
     limitStr,
+    PUBLIC_PAGE_CSP,
+    randomHex,
+    readFormBody,
+    readJsonBody,
     redirectResponse,
+    timingSafeEqual,
     verifyOrigin,
 } from '../security';
 import { DASHBOARD_TEMPLATE } from '../generated/dashboard-template';
 import { DEMO_SEED } from '../generated/demo-seed';
 
-async function seedDatabase(env: Env, siteName: string, username: string, password: string, importDemo: boolean): Promise<AdminConfig> {
+const AUTH_BODY_MAX_BYTES = 64 * 1024;
+const ADMIN_USERNAME = /^[a-zA-Z0-9_.-]{3,40}$/;
+
+async function seedDatabase(env: Env, siteName: string, username: string, password: string, importDemo: boolean): Promise<AdminConfig | null> {
     const cleanSite = limitStr(siteName, 60) || 'XiGua_Ohh';
     const baseContent = importDemo && DEMO_SEED.content && typeof DEMO_SEED.content === 'object'
         ? normalizeContent({ ...(DEMO_SEED.content as Record<string, unknown>), site_name: cleanSite })
         : normalizeContent({ ...defaultContent(), site_name: cleanSite });
-
-    await writeKind(env.DB, 'content', baseContent);
-    await writeKind(env.DB, 'posts', importDemo && Array.isArray(DEMO_SEED.posts) ? DEMO_SEED.posts : []);
-    await writeKind(env.DB, 'photos', importDemo && Array.isArray(DEMO_SEED.photos) ? DEMO_SEED.photos : []);
-    await writeKind(env.DB, 'carousel', importDemo && DEMO_SEED.carousel && typeof DEMO_SEED.carousel === 'object'
-        ? DEMO_SEED.carousel
-        : { enabled: false, source: 'all', album_ids: [], node_keys: [], photo_keys: [], interval: 6, order: 'wall' });
-    await writeKind(env.DB, 'favorability', importDemo && Array.isArray(DEMO_SEED.favorability) ? DEMO_SEED.favorability : []);
-    await writeKind(env.DB, 'wall', importDemo && Array.isArray(DEMO_SEED.wall) ? DEMO_SEED.wall : []);
-    await writeKind(env.DB, 'guest_messages', []);
-    await writeKind(env.DB, 'messages', []);
-    await writeKind(env.DB, 'music', {});
-    await writeKind(env.DB, 'stats', {});
-    await writeKind(env.DB, 'operation_logs', []);
-    await writeKind(env.DB, 'limits', {});
 
     const admin: AdminConfig = {
         username,
@@ -72,21 +68,31 @@ async function seedDatabase(env: Env, siteName: string, username: string, passwo
             from_name: cleanSite,
             from_email: '',
         },
-        vrc_ingest_secret: (env.VRC_INGEST_SECRET || '').trim(),
     };
-    await writeKind(env.DB, 'admin', admin);
-    await writeKind(env.DB, '_installed', {
-        installed_at: new Date().toISOString(),
-        runtime: 'cloudflare',
-    });
-    return admin;
+    const claimed = await initializeStore(env, [
+        ['content', baseContent],
+        ['posts', importDemo && Array.isArray(DEMO_SEED.posts) ? DEMO_SEED.posts : []],
+        ['photos', importDemo && Array.isArray(DEMO_SEED.photos) ? DEMO_SEED.photos : []],
+        ['carousel', importDemo && DEMO_SEED.carousel && typeof DEMO_SEED.carousel === 'object'
+            ? DEMO_SEED.carousel
+            : { enabled: false, source: 'all', album_ids: [], node_keys: [], photo_keys: [], interval: 6, order: 'wall' }],
+        ['favorability', importDemo && Array.isArray(DEMO_SEED.favorability) ? DEMO_SEED.favorability : []],
+        ['wall', importDemo && Array.isArray(DEMO_SEED.wall) ? DEMO_SEED.wall : []],
+        ['guest_messages', []],
+        ['messages', []],
+        ['music', {}],
+        ['stats', {}],
+        ['operation_logs', []],
+        ['admin', admin],
+    ]);
+    return claimed ? admin : null;
 }
 
 export async function ensureEnvBootstrapped(env: Env): Promise<boolean> {
     if (await isInstalled(env)) return true;
     const u = String(env.ADMIN_USERNAME || '').trim();
     const p = String(env.ADMIN_PASSWORD || '');
-    if (/^[a-zA-Z0-9_.-]{3,40}$/.test(u) && p.length >= 8) {
+    if (ADMIN_USERNAME.test(u) && p.length >= 8 && p.length <= 1024) {
         await seedDatabase(env, 'XiGua_Ohh', u, p, true);
         return true;
     }
@@ -95,7 +101,7 @@ export async function ensureEnvBootstrapped(env: Env): Promise<boolean> {
 
 function renderInstallPage(opts: {
     csrf: string;
-    requireToken: boolean;
+    nonce: string;
     errorMsg: string;
     siteName: string;
     username: string;
@@ -107,7 +113,7 @@ function renderInstallPage(opts: {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>初始化安装 · LiquidHome Serverless</title>
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
-    <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
+    <script nonce="${opts.nonce}">(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
     <link rel="stylesheet" href="../style/admin-glass.css?v=20261208-1">
 </head>
@@ -127,11 +133,10 @@ function renderInstallPage(opts: {
             ${opts.errorMsg ? `<div class="lh-alert lh-alert-err" role="alert">${escapeHtml(opts.errorMsg)}</div>` : ''}
             <form method="post" action="install.php">
                 <input type="hidden" name="csrf_token" value="${escapeHtml(opts.csrf)}">
-                ${opts.requireToken ? `
                 <div class="lh-field">
                     <label for="installToken">安装口令（环境变量 INSTALL_TOKEN）</label>
                     <input class="lh-input" id="installToken" name="install_token" type="password" required placeholder="请输入部署时配置的 INSTALL_TOKEN">
-                </div>` : ''}
+                </div>
                 <div class="lh-field">
                     <label for="siteName">站点名称</label>
                     <input class="lh-input" id="siteName" name="site_name" type="text" maxlength="60" value="${escapeHtml(opts.siteName)}" required>
@@ -160,7 +165,7 @@ function renderInstallPage(opts: {
             </form>
         </section>
     </main>
-    <script>
+    <script nonce="${opts.nonce}">
     document.getElementById('schemeToggle').addEventListener('click', function () {
         var root = document.documentElement;
         var next = root.getAttribute('data-g-scheme') === 'dark' ? 'light' : 'dark';
@@ -174,6 +179,7 @@ function renderInstallPage(opts: {
 
 function renderLoginPage(opts: {
     csrf: string;
+    nonce: string;
     siteName: string;
     avatarSrc: string;
     errorMsg: string;
@@ -185,7 +191,7 @@ function renderLoginPage(opts: {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>登录后台 - ${escapeHtml(opts.siteName)}</title>
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
-    <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');var th=localStorage.getItem('gSiteTheme');if(th&&th!=='liquid-glass')r.setAttribute('data-g-theme',th);}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
+    <script nonce="${opts.nonce}">(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');var th=localStorage.getItem('gSiteTheme');if(th&&th!=='liquid-glass')r.setAttribute('data-g-theme',th);}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
     <link rel="stylesheet" href="../style/admin-glass.css?v=20261208-1">
 </head>
@@ -220,7 +226,7 @@ function renderLoginPage(opts: {
             </form>
         </section>
     </main>
-    <script>
+    <script nonce="${opts.nonce}">
     document.getElementById('schemeToggle').addEventListener('click', function () {
         var root = document.documentElement;
         var next = root.getAttribute('data-g-scheme') === 'dark' ? 'light' : 'dark';
@@ -236,9 +242,13 @@ export async function handleInstallPage(req: Request, env: Env): Promise<Respons
     if (await ensureEnvBootstrapped(env)) {
         return redirectResponse('index.php');
     }
-    const requireToken = Boolean((env.INSTALL_TOKEN || '').trim());
+    const installToken = (env.INSTALL_TOKEN || '').trim();
+    if (installToken.length < 16) {
+        return jsonResponse({ success: false, message: '网页初始化尚未启用。请在 Cloudflare 配置安装密钥 INSTALL_TOKEN，再刷新此页。' }, 503);
+    }
+    const nonce = randomHex(16);
     const { token: csrf, setCookie } = await issuePreCsrfCookie(req, env);
-    const headers = new Headers();
+    const headers = new Headers({ 'Content-Security-Policy': adminPageCsp(nonce) });
     if (setCookie) headers.append('Set-Cookie', setCookie);
 
     if (req.method === 'POST') {
@@ -252,16 +262,17 @@ export async function handleInstallPage(req: Request, env: Env): Promise<Respons
                 if (!(await checkRateLimit(env.DB, 'install_test_db', ip, 15, 60))) {
                     return jsonResponse({ success: false, message: '操作过于频繁，请稍后再试。' }, 429);
                 }
-                const body = await req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
+                const body = await readJsonBody(req, AUTH_BODY_MAX_BYTES);
                 const suppliedCsrf = req.headers.get('X-CSRF-Token') || String(body.csrf_token || '');
                 if (!(await verifyPreCsrf(req, env, suppliedCsrf))) {
                     return jsonResponse({ success: false, message: '安全令牌无效，请刷新页面。' }, 403);
                 }
-                if (requireToken && String(body.install_token || '').trim() !== String(env.INSTALL_TOKEN).trim()) {
+                if (!timingSafeEqual(String(body.install_token || '').trim(), installToken)) {
                     return jsonResponse({ success: false, message: '安装口令不正确。' }, 422);
                 }
                 return jsonResponse({ success: true, message: 'Cloudflare D1 数据库与 R2 存储桶已自动连接并就绪！' });
             } catch (e) {
+                if (e instanceof BodyReadError) return jsonResponse({ success: false, message: e.message }, e.status);
                 return jsonResponse({ success: false, message: (e as Error).message }, 422);
             }
         }
@@ -269,21 +280,20 @@ export async function handleInstallPage(req: Request, env: Env): Promise<Respons
         let siteName = 'XiGua_Ohh';
         let username = 'admin';
         let errorMsg = '';
+        let errorStatus = 422;
         try {
             verifyOrigin(req);
             if (!(await checkRateLimit(env.DB, 'install_submit', ip, 10, 300))) {
+                errorStatus = 429;
                 throw new Error('操作过于频繁，请稍后再试。');
             }
-            const fd = await req.formData();
+            const fd = await readFormBody(req, AUTH_BODY_MAX_BYTES);
             const submittedCsrf = String(fd.get('csrf_token') || req.headers.get('X-CSRF-Token') || '');
             if (!(await verifyPreCsrf(req, env, submittedCsrf))) {
                 throw new Error('安全令牌无效，请刷新页面。');
             }
-            if (requireToken) {
-                const suppliedToken = String(fd.get('install_token') || '').trim();
-                if (!suppliedToken || suppliedToken !== String(env.INSTALL_TOKEN).trim()) {
-                    throw new Error('安装口令不正确，请核对环境变量 INSTALL_TOKEN。');
-                }
+            if (!timingSafeEqual(String(fd.get('install_token') || '').trim(), installToken)) {
+                throw new Error('安装口令不正确，请核对环境变量 INSTALL_TOKEN。');
             }
             siteName = limitStr(fd.get('site_name') || 'XiGua_Ohh', 60) || 'XiGua_Ohh';
             username = String(fd.get('username') || '').trim();
@@ -291,29 +301,31 @@ export async function handleInstallPage(req: Request, env: Env): Promise<Respons
             const passwordConfirm = String(fd.get('password_confirm') || '');
             const importDemo = fd.get('import_demo') !== null && fd.get('import_demo') !== '0';
 
-            if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username)) {
+            if (!ADMIN_USERNAME.test(username)) {
                 throw new Error('管理员账号需为 3–40 位字母、数字或 _.- 组合。');
             }
-            if (password.length < 8) {
-                throw new Error('管理员密码至少需要 8 个字符。');
+            if (password.length < 8 || password.length > 1024) {
+                throw new Error('管理员密码长度需在 8–1024 个字符间。');
             }
             if (password !== passwordConfirm) {
                 throw new Error('两次输入的管理员密码不一致。');
             }
 
             const admin = await seedDatabase(env, siteName, username, password, importDemo);
+            if (!admin) return redirectResponse('index.php');
             await logOperation(env, ip, username, 'install', '完成 Cloudflare Serverless 初始化安装', 'ok');
             const { cookieHeader } = await createSessionCookieHeader(req, env, admin.username, admin.session_version);
             return redirectResponse('dashboard.php', 302, { 'Set-Cookie': cookieHeader });
         } catch (e) {
             errorMsg = (e as Error).message;
+            if (e instanceof BodyReadError) errorStatus = e.status;
         }
-        return htmlResponse(renderInstallPage({ csrf, requireToken, errorMsg, siteName, username }), 422, headers);
+        return htmlResponse(renderInstallPage({ csrf, nonce, errorMsg, siteName, username }), errorStatus, headers);
     }
 
     return htmlResponse(renderInstallPage({
         csrf,
-        requireToken,
+        nonce,
         errorMsg: '',
         siteName: 'XiGua_Ohh',
         username: 'admin',
@@ -329,8 +341,9 @@ export async function handleLoginPage(req: Request, env: Env): Promise<Response>
         return redirectResponse('dashboard.php');
     }
 
+    const nonce = randomHex(16);
     const { token: csrf, setCookie } = await issuePreCsrfCookie(req, env);
-    const headers = new Headers();
+    const headers = new Headers({ 'Content-Security-Policy': adminPageCsp(nonce) });
     if (setCookie) headers.append('Set-Cookie', setCookie);
 
     const content = await getPublicContent(env);
@@ -338,13 +351,14 @@ export async function handleLoginPage(req: Request, env: Env): Promise<Response>
     const avatar = String(content.avatar || 'assets/avatar-default.svg');
     const avatarSrc = /^https?:\/\//i.test(avatar) ? avatar : '../' + avatar.replace(/^\/+/, '');
     let errorMsg = '';
+    let errorStatus = 401;
 
     if (req.method === 'POST') {
         const isAjax = (req.headers.get('Accept') || '').toLowerCase().includes('application/json');
         const ip = getClientIpAddress(req);
         try {
             verifyOrigin(req);
-            const fd = await req.formData();
+            const fd = await readFormBody(req, AUTH_BODY_MAX_BYTES);
             const submittedCsrf = String(fd.get('csrf_token') || req.headers.get('X-CSRF-Token') || '');
             if (!(await verifyPreCsrf(req, env, submittedCsrf))) {
                 throw new Error('安全令牌已失效，请刷新页面后重试。');
@@ -354,16 +368,21 @@ export async function handleLoginPage(req: Request, env: Env): Promise<Response>
             if (!username || !password) {
                 throw new Error('请输入管理员账号与密码。');
             }
-            if (await checkLoginLockout(env, ip, username)) {
+            if (!ADMIN_USERNAME.test(username)) {
+                throw new Error('管理员账号或密码错误。');
+            }
+            if (!(await reserveLoginAttempt(env, ip, username))) {
+                errorStatus = 429;
                 throw new Error('登录失败次数过多，请 15 分钟后再试。');
             }
             const admin = await readKind<AdminConfig | null>(env.DB, 'admin', null);
-            const ok = Boolean(admin && admin.username === username && (await verifyPassword(password, admin.password_hash)));
-            if (!ok || !admin) {
+            const validPassword = await verifyLoginPassword(password, admin);
+            if (!admin || !timingSafeEqual(admin.username, username) || !validPassword) {
                 await recordLoginFailure(env, ip, username);
                 throw new Error('管理员账号或密码错误。');
             }
-            await clearLoginFailures(env, ip, username);
+            await clearLoginAttempts(env, ip, username);
+            await logOperation(env, ip, username, 'login', '管理员登录成功', 'ok');
             const { cookieHeader } = await createSessionCookieHeader(req, env, admin.username, admin.session_version);
             if (isAjax) {
                 return jsonResponse({ success: true, redirect: 'dashboard.php' }, 200, { 'Set-Cookie': cookieHeader });
@@ -371,13 +390,14 @@ export async function handleLoginPage(req: Request, env: Env): Promise<Response>
             return redirectResponse('dashboard.php', 302, { 'Set-Cookie': cookieHeader });
         } catch (e) {
             errorMsg = (e as Error).message;
+            if (e instanceof BodyReadError) errorStatus = e.status;
             if (isAjax) {
-                return jsonResponse({ success: false, message: errorMsg }, 401);
+                return jsonResponse({ success: false, message: errorMsg }, errorStatus);
             }
         }
     }
 
-    return htmlResponse(renderLoginPage({ csrf, siteName, avatarSrc, errorMsg }), errorMsg ? 401 : 200, headers);
+    return htmlResponse(renderLoginPage({ csrf, nonce, siteName, avatarSrc, errorMsg }), errorMsg ? errorStatus : 200, headers);
 }
 
 export async function handleDashboardPage(req: Request, env: Env): Promise<Response> {
@@ -393,14 +413,16 @@ export async function handleDashboardPage(req: Request, env: Env): Promise<Respo
     const avatar = String(content.avatar || 'assets/avatar-default.svg');
     const avatarSrc = /^https?:\/\//i.test(avatar) ? avatar : '../' + avatar.replace(/^\/+/, '');
 
+    const nonce = randomHex(16);
     const html = DASHBOARD_TEMPLATE
+        .split('__LH_CSP_NONCE__').join(nonce)
         .split('__LH_CSRF__').join(escapeHtml(session.csrf))
         .split('__LH_SITE_NAME__').join(escapeHtml(siteName))
         .split('__LH_AVATAR_SRC__').join(escapeHtml(avatarSrc))
         .split('__LH_ADMIN_USER__').join(escapeHtml(session.username))
         .split('__LH_APP_VERSION__').join(escapeHtml(LH_APP_VERSION));
 
-    return htmlResponse(html, 200);
+    return htmlResponse(html, 200, { 'Content-Security-Policy': adminPageCsp(nonce) });
 }
 
 export async function handleLogoutPage(req: Request, env: Env): Promise<Response> {
@@ -408,26 +430,36 @@ export async function handleLogoutPage(req: Request, env: Env): Promise<Response
         return redirectResponse('index.php');
     }
     const isAjax = (req.headers.get('Accept') || '').toLowerCase().includes('application/json');
+    try {
+        verifyOrigin(req);
+    } catch (e) {
+        return jsonResponse({ success: false, message: (e as Error).message }, 403);
+    }
     const session = await getActiveSession(req, env);
-    let loggedOut = false;
     if (session) {
         let token = req.headers.get('X-CSRF-Token') || '';
-        if (!token) {
-            const ct = (req.headers.get('Content-Type') || '').toLowerCase();
-            if (ct.includes('application/x-www-form-urlencoded') || ct.includes('multipart/form-data')) {
-                const fd = await req.formData().catch(() => null);
-                token = String(fd?.get('csrf_token') || '');
-            } else {
-                const body = await req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>));
-                token = String(body.csrf_token || '');
+        try {
+            if (!token) {
+                const ct = (req.headers.get('Content-Type') || '').toLowerCase();
+                if (ct.includes('application/x-www-form-urlencoded') || ct.includes('multipart/form-data')) {
+                    const fd = await readFormBody(req, AUTH_BODY_MAX_BYTES);
+                    token = String(fd.get('csrf_token') || '');
+                } else {
+                    const body = await readJsonBody(req, AUTH_BODY_MAX_BYTES);
+                    token = String(body.csrf_token || '');
+                }
             }
+        } catch (e) {
+            if (e instanceof BodyReadError) return jsonResponse({ success: false, message: e.message }, e.status);
+            throw e;
         }
-        if (token && token === session.csrf) {
-            await logOperation(env, getClientIpAddress(req), session.username, 'logout', '退出后台登录', 'ok');
-            loggedOut = true;
+        if (!token || !timingSafeEqual(token, session.csrf)) {
+            return jsonResponse({ success: false, message: '安全令牌无效或已过期，请刷新后台页面。' }, 403);
         }
+        await revokeSession(env, session);
+        await logOperation(env, getClientIpAddress(req), session.username, 'logout', '退出后台登录', 'ok');
     }
-    const headers = loggedOut ? { 'Set-Cookie': clearSessionCookieHeader(req) } : undefined;
+    const headers = { 'Set-Cookie': clearSessionCookieHeader(req) };
     if (isAjax) {
         return jsonResponse({ success: true, message: '已退出登录。' }, 200, headers);
     }
@@ -450,7 +482,7 @@ export async function handleStandalonePostPage(req: Request, env: Env): Promise<
     const status = post ? 200 : 404;
 
     const html = `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN"${introAnimEnabled ? '' : ' data-intro-off="1"'}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -460,7 +492,7 @@ export async function handleStandalonePostPage(req: Request, env: Env): Promise<
     <meta property="og:type" content="article">
     <meta name="color-scheme" content="light">
     <meta name="theme-color" content="#ddd8f4">
-    <script>(function(r){r.classList.add("g-js");window.__globalEffectsLoaded=true;var io=${introAnimEnabled ? 'false' : 'true'};try{if(localStorage.getItem("gIntroOff")==="1")io=true;}catch(e){}if(io){r.classList.add("g-built","g-intro-off");}else if(!matchMedia("(prefers-reduced-motion: reduce)").matches){r.classList.add("g-intro");try{if(localStorage.getItem("gBuildDay")===new Date().toDateString())r.classList.add("g-intro-quick")}catch(e){}var g=function(){if(!r.classList.contains("g-intro-ready")&&!r.classList.contains("g-built"))r.classList.remove("g-intro","g-js")};addEventListener("load",function(){setTimeout(g,2500)});setTimeout(g,15000);}try{var d=localStorage.getItem("gScheme")==="dark";r.setAttribute("data-g-scheme",d?"dark":"light");var th=localStorage.getItem("gSiteTheme");if(th&&th!=="liquid-glass")r.setAttribute("data-g-theme",th);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=d?"#0d0c22":"#ddd8f4"}catch(e){r.setAttribute("data-g-scheme","light")}})(document.documentElement);</script>
+    <script src="js/theme-boot.js?v=20261208-1"></script>
     <title>${escapeHtml(title)} - ${escapeHtml(siteName)}</title>
     <link rel="icon" href="assets/avatar-default.svg" type="image/svg+xml">
     <link rel="manifest" href="manifest.webmanifest">
@@ -472,7 +504,7 @@ export async function handleStandalonePostPage(req: Request, env: Env): Promise<
     <link rel="stylesheet" href="style/experience.css?v=20261006-3">
     <link rel="stylesheet" href="style/features.css?v=20261207-4"><link rel="stylesheet" href="style/netease-player.css?v=20261012-4">
     <script src="js/site-experience.js?v=20261006-2" defer></script>
-    <script src="js/site-library.js?v=20261011-2" defer></script>
+    <script src="js/site-library.js?v=20261208-2" defer></script>
     <script src="js/site-search.js?v=20261008" defer></script>
     <script src="js/post-tools.js?v=20261207-4" defer></script>
     <script src="js/community.js?v=20261008" defer></script>
@@ -502,5 +534,5 @@ export async function handleStandalonePostPage(req: Request, env: Env): Promise<
 </body>
 </html>`;
 
-    return htmlResponse(html, status, { 'Cache-Control': 'no-cache' });
+    return htmlResponse(html, status, { 'Cache-Control': 'no-cache', 'Content-Security-Policy': PUBLIC_PAGE_CSP });
 }

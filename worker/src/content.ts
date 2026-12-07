@@ -5,6 +5,7 @@ import {
     parseLocalDateTimeMs,
     getAppTz,
     safeUrl,
+    sanitizeHtml,
 } from './security';
 
 export const THEME_IDS = [
@@ -324,6 +325,117 @@ export function normalizeContent(stored: Record<string, unknown> | null | undefi
     return content as ReturnType<typeof defaultContent>;
 }
 
+export function applyContentSettings(base: ReturnType<typeof defaultContent>, b: Record<string, unknown>): typeof base {
+    if (typeof b.site_name === 'string') base.site_name = limitStr(b.site_name, 60) || base.site_name;
+    if (typeof b.title_prefix === 'string') base.title_prefix = limitStr(b.title_prefix, 60);
+    if (typeof b.title === 'string') base.title = limitStr(b.title, 100) || base.title;
+    if (typeof b.icp_text === 'string') base.icp_text = limitStr(b.icp_text, 120);
+    if (typeof b.intro === 'string') base.intro = limitStr(b.intro, 4000);
+    if (Array.isArray(b.intro_blocks)) base.intro_blocks = sanitizeIntroBlocks(b.intro_blocks);
+    if (typeof b.accent_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(b.accent_color.trim())) {
+        base.accent_color = b.accent_color.trim();
+    }
+    if (typeof b.theme_preset === 'string') base.theme_preset = sanitizeThemePreset(b.theme_preset);
+    if ('allow_visitor_theme' in b) base.allow_visitor_theme = Boolean(b.allow_visitor_theme);
+    if (b.module_switches && typeof b.module_switches === 'object') {
+        base.module_switches = sanitizeModuleSwitches({ ...base.module_switches, ...(b.module_switches as Record<string, unknown>) });
+    }
+    if (Array.isArray(b.home_layout)) {
+        base.home_layout = sanitizeHomeLayout(b.home_layout);
+        if (!('vrc_public' in b)) {
+            const vrcBlock = base.home_layout.find((x) => x.id === 'vrc');
+            if (vrcBlock) base.vrc_public = Boolean(vrcBlock.enabled);
+        }
+    }
+    if ('icp_url' in b) base.icp_url = safeUrl(b.icp_url, false, false);
+    if ('posts_enabled' in b) base.posts_enabled = Boolean(b.posts_enabled);
+    if ('project_link_confirm' in b) base.project_link_confirm = Boolean(b.project_link_confirm);
+    if ('vrc_public' in b) {
+        base.vrc_public = Boolean(b.vrc_public);
+        for (const blk of base.home_layout) {
+            if (blk.id === 'vrc') blk.enabled = base.vrc_public;
+        }
+    }
+    if (b.vrc_settings && typeof b.vrc_settings === 'object') {
+        base.vrc_settings = sanitizeVrcSettings({ ...base.vrc_settings, ...(b.vrc_settings as Record<string, unknown>) });
+    }
+    if ('favorability_enabled' in b) base.favorability_enabled = Boolean(b.favorability_enabled);
+    if ('gradient_animate' in b) base.gradient_animate = Boolean(b.gradient_animate);
+    if (Array.isArray(b.gradient_colors)) {
+        const cols = b.gradient_colors
+            .map((c) => String(c || '').trim())
+            .filter((c) => /^#[0-9a-fA-F]{6}$/.test(c))
+            .slice(0, 4);
+        if (cols.length >= 2) base.gradient_colors = cols;
+    }
+    if (b.announcement && typeof b.announcement === 'object') {
+        const a = b.announcement as Record<string, unknown>;
+        base.announcement = {
+            enabled: Boolean(a.enabled),
+            text: limitStr(a.text || '', 200),
+            link: safeUrl(a.link, false, true),
+        };
+    }
+    if (Array.isArray(b.projects)) {
+        base.projects = b.projects.slice(0, 50).flatMap((p) => {
+            if (!p || typeof p !== 'object') return [];
+            const r = p as Record<string, unknown>;
+            const title = limitStr(r.title || '', 80);
+            const link = safeUrl(r.link, false, true);
+            if (!title || !link) return [];
+            return [{
+                title,
+                desc: limitStr(r.desc || '', 160),
+                icon: limitStr(r.icon || 'link', 30) || 'link',
+                link,
+            }];
+        });
+    }
+    if (b.contact && typeof b.contact === 'object') {
+        const ctObj = b.contact as Record<string, unknown>;
+        base.contact = {
+            qq: limitStr(ctObj.qq || '', 40),
+            wechat: limitStr(ctObj.wechat || '', 60),
+            email: limitStr(ctObj.email || '', 120),
+            github: limitStr(ctObj.github || '', 160),
+        };
+    }
+    if (b.music_player && typeof b.music_player === 'object') {
+        const mp = b.music_player as Record<string, unknown>;
+        const mode = ['list', 'random', 'single'].includes(String(mp.mode)) ? String(mp.mode) : base.music_player.mode;
+        const playlist = Array.isArray(mp.playlist)
+            ? mp.playlist.slice(0, 200).flatMap((s) => {
+                  if (!s || typeof s !== 'object') return [];
+                  const sr = s as Record<string, unknown>;
+                  const sUrl = safeUrl(sr.url, true, false);
+                  if (!sUrl) return [];
+                  return [{
+                      name: limitStr(sr.name || '未知歌曲', 120) || '未知歌曲',
+                      artist: limitStr(sr.artist || '未知歌手', 120) || '未知歌手',
+                      url: sUrl,
+                      cover: safeUrl(sr.cover, true, false),
+                  }];
+              })
+            : base.music_player.playlist;
+        base.music_player = {
+            enabled: 'enabled' in mp ? Boolean(mp.enabled) : base.music_player.enabled,
+            mode,
+            playlist,
+        };
+    }
+    if ('bg_blur' in b) base.bg_blur = Math.max(0, Math.min(30, Math.trunc(Number(b.bg_blur) || 0)));
+    if ('bg_opacity' in b) base.bg_opacity = Math.max(0, Math.min(100, Math.trunc(Number(b.bg_opacity) || 72)));
+
+    if ('avatar' in b) base.avatar = safeUrl(b.avatar, true) || 'assets/avatar-default.svg';
+    if ('bg_image' in b) base.bg_image = safeUrl(b.bg_image, true);
+    if ('bg_updated_at' in b) base.bg_updated_at = Math.max(0, Math.trunc(Number(b.bg_updated_at) || 0));
+    if (b.bg_mode === 'default' || b.bg_mode === 'image') base.bg_mode = b.bg_mode;
+    if (b.favorability_rules && typeof b.favorability_rules === 'object') {
+        base.favorability_rules = sanitizeFavorabilityRules(b.favorability_rules);
+    }
+    return base;
+}
+
 export async function getAdminContent(env: Env) {
     const stored = await readKind<Record<string, unknown>>(env.DB, 'content', {});
     return normalizeContent(stored);
@@ -395,8 +507,8 @@ export async function getPublicPosts(env: Env) {
         subtitle: String(p.subtitle || ''),
         category: String(p.category || '默认'),
         post_type: String(p.post_type || 'article'),
-        content: String(p.content || ''),
-        cover: String(p.cover || ''),
+        content: sanitizeHtml(p.content || ''),
+        cover: safeUrl(p.cover, true),
         created_at: String(p.created_at || ''),
         updated_at: String(p.updated_at || ''),
         pinned: Boolean(p.pinned),
@@ -427,60 +539,4 @@ export async function getMusicTracks(env: Env, includeAll = false) {
         });
     }
     return out;
-}
-
-export async function moveR2Object(bucket: R2Bucket, srcKey: string, dstKey: string): Promise<boolean> {
-    if (srcKey === dstKey) return true;
-    const obj = await bucket.get(srcKey);
-    if (!obj) return false;
-    await bucket.put(dstKey, await obj.arrayBuffer(), {
-        httpMetadata: obj.httpMetadata,
-        customMetadata: obj.customMetadata,
-    });
-    await bucket.delete(srcKey);
-    return true;
-}
-
-export async function syncPostCoversVisibility(env: Env, posts: PostItem[]): Promise<void> {
-    const publicBasenames = new Set<string>();
-    const draftBasenames = new Set<string>();
-
-    for (const post of posts) {
-        if (!post || typeof post !== 'object') continue;
-        const cov = String(post.cover || '').trim();
-        const m = /^(?:uploads|private)\/post_covers\/(cover_[a-f0-9]+\.(?:jpe?g|png|gif|webp))$/i.exec(cov);
-        if (!m) continue;
-        const base = m[1];
-        if (post.published) publicBasenames.add(base);
-        else draftBasenames.add(base);
-    }
-
-    for (const base of publicBasenames) {
-        const pubKey = `uploads/post_covers/${base}`;
-        const privKey = `private/post_covers/${base}`;
-        if (!(await env.MEDIA.head(pubKey)) && (await env.MEDIA.head(privKey))) {
-            await moveR2Object(env.MEDIA, privKey, pubKey);
-        }
-    }
-    for (const base of draftBasenames) {
-        if (publicBasenames.has(base)) continue;
-        const pubKey = `uploads/post_covers/${base}`;
-        const privKey = `private/post_covers/${base}`;
-        if ((await env.MEDIA.head(pubKey)) && !(await env.MEDIA.head(privKey))) {
-            await moveR2Object(env.MEDIA, pubKey, privKey);
-        }
-    }
-
-    // 清理 1 小时以前且不再被任何帖子引用的孤儿封面
-    const cutoff = Date.now() - 3600 * 1000;
-    for (const prefix of ['uploads/post_covers/', 'private/post_covers/']) {
-        const listed = await env.MEDIA.list({ prefix });
-        for (const obj of listed.objects) {
-            const name = obj.key.slice(prefix.length);
-            if (!name || publicBasenames.has(name) || draftBasenames.has(name)) continue;
-            if (prefix === 'private/post_covers/' || obj.uploaded.getTime() < cutoff) {
-                await env.MEDIA.delete(obj.key);
-            }
-        }
-    }
 }

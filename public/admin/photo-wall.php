@@ -63,6 +63,9 @@ function lh_pw_collect_local_paths(array $albums): array
 try {
     $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
     if ($method === 'GET') {
+        if (empty(lh_public_content()['module_switches']['photowall']) && !lh_is_logged_in()) {
+            lh_json_response(['success' => false, 'message' => '照片墙暂未开启。'], 404);
+        }
         lh_json_response(['success' => true, 'data' => array_values(array_filter(lh_read('photos'), 'is_array'))]);
     }
     if ($method !== 'POST') {

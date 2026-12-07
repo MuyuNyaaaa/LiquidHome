@@ -247,6 +247,19 @@ function lh_rate_limit(string $action, int $limit, int $windowSeconds, ?string $
 /**
  * 校验并清洗 URL：允许 http/https，或允许的站内静态资源/受控相对页面路径（拦截路径穿越与 javascript/data:）
  */
+function lh_post_media_name(string $raw): string
+{
+    if (preg_match('~^(?:(?:uploads|private)/post_(?:covers|images)/|admin/post-media\.php\?file=)?((?:cover|pimg)_[a-f0-9]+\.(?:jpe?g|png|gif|webp))$~iD', $raw, $match)) {
+        return $match[1];
+    }
+    return '';
+}
+
+function lh_post_media_url(string $file): string
+{
+    return 'admin/post-media.php?file=' . $file;
+}
+
 function lh_safe_url(string $value, bool $allowLocalMedia = false, bool $allowRelativePage = false): string
 {
     $raw = trim(str_replace(["\0", "\r", "\n"], '', $value));
@@ -254,6 +267,10 @@ function lh_safe_url(string $value, bool $allowLocalMedia = false, bool $allowRe
         return '';
     }
     if ($allowLocalMedia) {
+        $postFile = lh_post_media_name($raw);
+        if ($postFile !== '') {
+            return lh_post_media_url($postFile);
+        }
         if (strpos($raw, '..') === false && preg_match('~^(?:uploads|assets)/[a-zA-Z0-9_./-]+\.(?:jpe?g|png|gif|webp|svg|mp3|ogg|wav|flac|m4a)$~i', $raw)) {
             // 禁止用户上传目录中出现 svg
             if (stripos($raw, 'uploads/') === 0 && preg_match('~\.svg$~i', $raw)) {
@@ -460,7 +477,7 @@ function lh_assert_safe_host(string $bareHost, bool $allowPrivate = true): array
     }
 
     // 拦截十进制整数 IP（如 2852039166）、十六进制 IP（0xa9fea9fe）及八进制伪装（0251.0376...）
-    if (preg_match('/^(?:0x[0-9a-f]+|\d+)$/i', $bareHost) || preg_match('/^0[0-7]+\./', $bareHost)) {
+    if (!filter_var($bareHost, FILTER_VALIDATE_IP) && preg_match('/^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*\.?$/i', $bareHost)) {
         throw new InvalidArgumentException('禁止使用非标准数字格式的 IP 地址。');
     }
 
@@ -500,7 +517,9 @@ function lh_assert_safe_host(string $bareHost, bool $allowPrivate = true): array
         foreach ($checkIps as $cip) {
             if (
                 lh_ip_in_cidr($cip, '169.254.0.0/16') ||
+                lh_ip_in_cidr($cip, '100.64.0.0/10') ||
                 lh_ip_in_cidr($cip, 'fe80::/10') ||
+                lh_ip_in_cidr($cip, '64:ff9b::/96') ||
                 lh_ip_in_cidr($cip, '0.0.0.0/8') ||
                 strcasecmp($cip, 'fd00:ec2::254') === 0
             ) {

@@ -1,5 +1,8 @@
 import { Env } from './types';
-import { jsonResponse, withSecurityHeaders } from './security';
+import { BodyReadError, getAppTz, jsonResponse, postMediaName, postMediaUrl, sanitizeHtml, withSecurityHeaders } from './security';
+import { getActiveSession } from './auth';
+import { getAdminContent, isPostPublishedNow, PostItem } from './content';
+import { readKind } from './db';
 import {
     handleDashboardPage,
     handleInstallPage,
@@ -37,6 +40,42 @@ const UPLOAD_EXT_MIME: Record<string, string> = {
     flac: 'audio/flac',
     m4a: 'audio/mp4',
 };
+
+async function servePostMedia(req: Request, env: Env, file: string): Promise<Response> {
+    const headers = new Headers({
+        'Cache-Control': 'private, no-store, max-age=0',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+    });
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return new Response('Method Not Allowed', { status: 405, headers });
+    }
+    if (!file || postMediaName(file) !== file) return new Response('Not Found', { status: 404, headers });
+    const session = await getActiveSession(req, env);
+    if (!session) {
+        const content = await getAdminContent(env);
+        const posts = content.posts_enabled ? await readKind<PostItem[]>(env.DB, 'posts', []) : [];
+        const tz = getAppTz(env);
+        const src = `src="${postMediaUrl(file)}"`;
+        const visible = Array.isArray(posts) && posts.some((post) => {
+            if (!post || !isPostPublishedNow(post, tz)) return false;
+            if (postMediaName(String(post.cover || '')) === file) return true;
+            const body = String(post.content || '');
+            if (!body.includes(file)) return false;
+            return (sanitizeHtml(body).match(/<img\b[^>]*>/g) || []).some((tag) => tag.includes(' ' + src));
+        });
+        if (!visible) return new Response('Not Found', { status: 404, headers });
+    }
+
+    const dir = file.toLowerCase().startsWith('cover_') ? 'post_covers' : 'post_images';
+    const read = (key: string) => req.method === 'HEAD' ? env.MEDIA.head(key) : env.MEDIA.get(key);
+    const obj = (await read(`private/${dir}/${file}`)) ?? (await read(`uploads/${dir}/${file}`));
+    if (!obj) return new Response('Not Found', { status: 404, headers });
+    headers.set('Content-Type', UPLOAD_EXT_MIME[file.split('.').pop()!.toLowerCase()]);
+    headers.set('Content-Length', String(obj.size));
+    return new Response(req.method === 'GET' ? (obj as R2ObjectBody).body : null, { headers });
+}
 
 async function servePublicUpload(req: Request, env: Env, pathname: string): Promise<Response> {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -101,6 +140,9 @@ export default {
                 return await handleStandalonePostPage(request, env);
             }
             if (path.startsWith('/uploads/')) {
+                if (/^\/uploads\/post_(?:covers|images)\//i.test(path)) {
+                    return await servePostMedia(request, env, postMediaName(path.slice(1)));
+                }
                 return await servePublicUpload(request, env, path);
             }
 
@@ -144,6 +186,8 @@ export default {
                         return await handleContentHistory(request, env);
                     case '/admin/private-media.php':
                         return await handlePrivateMedia(request, env);
+                    case '/admin/post-media.php':
+                        return await servePostMedia(request, env, url.searchParams.get('file') || '');
                     case '/admin/img.php':
                         return await handleSignedImgProxy(request, env);
                     case '/admin/vrc-status.php':
@@ -157,6 +201,9 @@ export default {
 
             return withSecurityHeaders(await env.ASSETS.fetch(request));
         } catch (err) {
+            if (err instanceof BodyReadError) {
+                return jsonResponse({ success: false, message: err.message }, err.status);
+            }
             console.error('[LiquidHome Worker Error]', err);
             if (path.startsWith('/admin/') && path.endsWith('.php')) {
                 return jsonResponse({ success: false, message: '服务端处理异常，请稍后重试。' }, 500);

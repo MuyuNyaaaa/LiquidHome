@@ -103,7 +103,7 @@
   "gradient_animate": true,
   "posts_enabled": true,
   "project_link_confirm": true,
-  "vrc_public": true,
+  "vrc_public": false,
   "vrc_settings": {
     "stealth_mode": false,
     "show_world": true,
@@ -128,7 +128,7 @@
   },
   "home_layout": [
     { "id": "about", "enabled": true, "span": 2, "title": "关于我" },
-    { "id": "vrc", "enabled": true, "span": 1, "title": "VRChat" },
+    { "id": "vrc", "enabled": false, "span": 1, "title": "VRChat" },
     { "id": "posts", "enabled": true, "span": 3, "title": "最新动态" },
     { "id": "photos", "enabled": true, "span": 3, "title": "照片" },
     { "id": "links", "enabled": true, "span": 1, "title": "在别处找到我" },

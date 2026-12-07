@@ -11,20 +11,21 @@ LiquidHome 云端 VRChat 状态监控服务（适用于 1Panel / Docker 容器�
 from __future__ import annotations
 
 import getpass
-import hashlib
-import hmac
 import json
 import os
 import re
 import signal
+import stat
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode, urlparse, urlunparse
 
 import requests
 from requests.auth import HTTPBasicAuth
+
+from vrc_protocol import instance_privacy, signed_request
 
 VRC_API_BASE = "https://api.vrchat.cloud/api/1"
 DEFAULT_UA = "LiquidHomeVRCBridge/1.0 (+https://github.com/XiGuaOhh/LiquidHome)"
@@ -49,8 +50,13 @@ def log(msg: str) -> None:
 
 
 def data_dir() -> Path:
-    d = Path(os.environ.get("DATA_DIR", "./data")).resolve()
-    d.mkdir(parents=True, exist_ok=True)
+    d = Path(os.environ.get("DATA_DIR", "./data")).absolute()
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = d.lstat()
+    if not stat.S_ISDIR(info.st_mode) or (
+        os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077)
+    ):
+        raise RuntimeError("桥接数据目录必须由当前用户独占，并具有 0700 权限。")
     return d
 
 
@@ -62,27 +68,29 @@ def usage_path() -> Path:
     return data_dir() / "usage.json"
 
 
-def atomic_write_json(path: Path, payload: Any, mode: int = 0o600) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+def atomic_write_json(path: Path, payload: Any) -> None:
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    tmp = Path(name)
     try:
-        os.chmod(tmp, mode)
-    except OSError:
-        pass
-    tmp.replace(path)
-    try:
-        os.chmod(path, mode)
-    except OSError:
-        pass
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(payload, output, ensure_ascii=False, indent=2)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def load_json(path: Path, default: Any) -> Any:
-    if not path.is_file():
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
         return default
+    if not stat.S_ISREG(info.st_mode) or (
+        os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077)
+    ):
+        raise RuntimeError(f"桥接数据文件 {path.name} 必须是当前用户独占的普通文件。")
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (ValueError, UnicodeError):
         return default
 
 
@@ -93,7 +101,7 @@ def make_vrc_session(cookies_dict: dict[str, str] | None = None) -> requests.Ses
     if cookies_dict:
         for k, v in cookies_dict.items():
             if v:
-                s.cookies.set(k, str(v), domain=".vrchat.cloud", path="/")
+                s.cookies.set(k, str(v), domain="api.vrchat.cloud", path="/", secure=True)
     return s
 
 
@@ -104,7 +112,7 @@ def save_vrc_cookies(s: requests.Session) -> None:
             saved[c.name] = c.value
     if "auth" not in saved:
         raise RuntimeError("未获取到 auth Cookie，保存失败。")
-    atomic_write_json(session_path(), {"cookies": saved, "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, 0o600)
+    atomic_write_json(session_path(), {"cookies": saved, "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
 
 
 def parse_location(location: str, user_state: str = "", instance_type: str = "") -> tuple[str, str, str]:
@@ -126,30 +134,7 @@ def parse_location(location: str, user_state: str = "", instance_type: str = "")
     if not re.match(r"^wrld_[a-zA-Z0-9_-]+$", world_id):
         world_id = ""
 
-    if "~private(" in loc:
-        privacy = "invite_plus" if "~canRequestInvite" in loc else "invite"
-    elif "~friends(" in loc:
-        privacy = "friends"
-    elif "~hidden(" in loc:
-        privacy = "friends_plus"
-    elif "~group(" in loc:
-        privacy = "group_public" if "~groupAccessType(public)" in loc else "private"
-    else:
-        itype = (instance_type or "").strip().lower()
-        itype_map = {
-            "invite+": "invite_plus",
-            "invite_plus": "invite_plus",
-            "invite": "invite",
-            "private": "private",
-            "friends": "friends",
-            "friends+": "friends_plus",
-            "friends_plus": "friends_plus",
-            "hidden": "friends_plus",
-            "group": "private",
-            "public": "public",
-        }
-        privacy = itype_map.get(itype, "public")
-    return (privacy, world_id, loc)
+    return (instance_privacy(loc, instance_type), world_id, "")
 
 
 def normalize_status(raw_status: str, user_state: str, location: str) -> str:
@@ -203,27 +188,10 @@ def resolve_user_presence(user: dict[str, Any]) -> tuple[str, str, str, str]:
     return (status, privacy, world_id, state_hint)
 
 
-def sign_and_post(endpoint: str, secret: str, payload: dict[str, Any], action: str = "") -> tuple[int, dict[str, Any]]:
-    url = endpoint.strip()
-    if action:
-        parts = urlparse(url)
-        q = parts.query
-        extra = urlencode({"action": action})
-        new_q = f"{q}&{extra}" if q else extra
-        url = urlunparse((parts.scheme, parts.netloc, parts.path, parts.params, new_q, parts.fragment))
-
-    body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    ts = str(int(time.time()))
-    msg = (ts + ".").encode("utf-8") + body_bytes
-    sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
-
-    headers = {
-        "Content-Type": "application/json",
-        "X-VRC-Timestamp": ts,
-        "X-VRC-Signature": sig,
-        "User-Agent": (os.environ.get("VRC_USER_AGENT") or DEFAULT_UA).strip() or DEFAULT_UA,
-    }
-    resp = requests.post(url, data=body_bytes, headers=headers, timeout=15)
+def sign_and_post(endpoint: str, secret: str, payload: dict[str, Any], action: str = "status") -> tuple[int, dict[str, Any]]:
+    url, body, headers = signed_request(endpoint, secret, payload, action)
+    headers["User-Agent"] = (os.environ.get("VRC_USER_AGENT") or DEFAULT_UA).strip() or DEFAULT_UA
+    resp = requests.post(url, data=body, headers=headers, timeout=15, allow_redirects=False)
     try:
         data = resp.json()
     except Exception:
@@ -254,7 +222,7 @@ class UsageTracker:
         else:
             self.last_online_ts = None
             self.session_seconds = 0
-        atomic_write_json(self.file, {"date": self.date, "todaySeconds": self.today_seconds}, 0o600)
+        atomic_write_json(self.file, {"date": self.date, "todaySeconds": self.today_seconds})
         return self.session_seconds, self.today_seconds
 
 
@@ -267,7 +235,7 @@ class VrcMonitor:
 
         raw_poll = int(os.environ.get("POLL_INTERVAL_SECONDS", "120") or 120)
         self.poll_seconds = max(60, min(3600, raw_poll))
-        raw_fsync = int(os.environ.get("FRIEND_SYNC_INTERVAL_SECONDS", "1800") or 1800)
+        raw_fsync = int(os.environ.get("FRIEND_SYNC_INTERVAL_SECONDS") or 0)
         self.friend_sync_seconds = 0 if raw_fsync <= 0 else max(300, min(86400, raw_fsync))
 
         self.session: requests.Session | None = None
@@ -416,19 +384,12 @@ class VrcMonitor:
         except Exception:
             pass
 
-        status, privacy, world_id, state_hint = resolve_user_presence(user)
+        status, privacy, world_id, _ = resolve_user_presence(user)
         is_online = status != "offline"
 
         world_name = ""
-        if is_online:
-            if state_hint == "traveling" and not world_id:
-                world_name = "切换世界中"
-            elif privacy == "private" and not world_id:
-                world_name = "私密房间"
-            else:
-                world_name = self.fetch_world_name(world_id)
-                if not world_name and world_id:
-                    world_name = world_id
+        if is_online and privacy in ("public", "group_public"):
+            world_name = self.fetch_world_name(world_id) or world_id
 
         session_sec, today_sec = self.usage.update(is_online, now)
         badges = []
@@ -463,9 +424,13 @@ class VrcMonitor:
             self.in_auth_error = False
             self.consecutive_errors = 0
 
-        log(f"推送成功 [{status}/{privacy}] 玩家={payload['display_name']} 世界={payload['world_label'] or '-'} 今日={today_sec}s")
+        log("VRChat 状态已推送。")
 
-        if self.friend_sync_seconds > 0 and (now - self.last_friend_sync) >= self.friend_sync_seconds:
+        if (
+            res.get("friend_sync_enabled") is True
+            and self.friend_sync_seconds > 0
+            and now - self.last_friend_sync >= self.friend_sync_seconds
+        ):
             self.last_friend_sync = now
             try:
                 self.sync_friends_once()
@@ -549,24 +514,11 @@ def cmd_debug() -> None:
         print("登录态已失效或仍需二步验证 (2FA)，请重新运行: python bridge.py login")
         sys.exit(1)
 
-    presence = user.get("presence") if isinstance(user.get("presence"), dict) else {}
-    status, privacy, world_id, state_hint = resolve_user_presence(user)
+    status, privacy, world_id, _ = resolve_user_presence(user)
     out = {
-        "raw": {
-            "state": user.get("state"),
-            "status": user.get("status"),
-            "location": user.get("location"),
-            "presence": {
-                k: presence.get(k)
-                for k in ("world", "instance", "instanceType", "platform", "status", "travelingToWorld")
-            },
-        },
-        "resolved": {
-            "status": status,
-            "instance_privacy": privacy,
-            "world_id": world_id,
-            "state_hint": state_hint,
-        },
+        "status": status,
+        "instance_privacy": privacy,
+        "world_id": world_id if privacy in ("public", "group_public") else "",
     }
     print(json.dumps(out, ensure_ascii=False, indent=2))
 

@@ -38,6 +38,9 @@ try {
         if ($method !== 'POST') {
             lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
         }
+        if (empty(lh_public_content()['module_switches']['contact'])) {
+            lh_json_response(['success' => false, 'message' => '联系功能暂未开启。'], 404);
+        }
         lh_origin_check();
         lh_rate_limit('save_message', 6, 120);
         $body = lh_read_json_body(3 * 1024 * 1024);
@@ -73,16 +76,29 @@ try {
                     lh_json_response(['success' => false, 'message' => '附带图片格式无效，仅支持 JPG/PNG/GIF/WebP。'], 422);
                 }
                 $msgDir = lh_private_uploads_dir('msg_images');
-                $existingImgs = glob($msgDir . '/msg_*.*') ?: [];
-                if (count($existingImgs) >= 300) {
-                    lh_json_response(['success' => false, 'message' => '留言附图存储暂满，请联系站长清理后再上传图片。'], 429);
-                }
                 $filename = 'msg_' . bin2hex(random_bytes(8)) . '.' . $extMap[$mime];
                 $dest = $msgDir . '/' . $filename;
-                if (@file_put_contents($dest, $bin, LOCK_EX) === false) {
+                $quotaLock = @fopen($msgDir . '/.quota.lock', 'c');
+                if (!$quotaLock || !@flock($quotaLock, LOCK_EX)) {
+                    lh_json_response(['success' => false, 'message' => '留言附图存储暂不可用。'], 503);
+                }
+                try {
+                    $existingImgs = glob($msgDir . '/msg_*.*') ?: [];
+                    $quotaReached = count($existingImgs) >= 300;
+                    $written = !$quotaReached && @file_put_contents($dest, $bin, LOCK_EX) === strlen($bin);
+                    if (!$quotaReached && is_file($dest)) {
+                        $pendingImageDest = $dest;
+                    }
+                } finally {
+                    @flock($quotaLock, LOCK_UN);
+                    @fclose($quotaLock);
+                }
+                if ($quotaReached) {
+                    lh_json_response(['success' => false, 'message' => '留言附图存储暂满，请联系站长清理后再上传图片。'], 429);
+                }
+                if (!$written) {
                     lh_json_response(['success' => false, 'message' => '附带图片保存失败，请检查存储目录权限。'], 500);
                 }
-                $pendingImageDest = $dest;
                 try {
                     lh_reencode_strip_exif($dest, $mime, 2400);
                 } catch (Throwable $e) {
@@ -134,6 +150,9 @@ try {
     if ($action === 'get_replies') {
         if ($method !== 'GET') {
             lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
+        }
+        if (empty(lh_public_content()['module_switches']['contact'])) {
+            lh_json_response(['success' => false, 'message' => '联系功能暂未开启。'], 404);
         }
         $items = lh_read('messages');
         $replies = [];
@@ -587,13 +606,13 @@ try {
         }
 
         case 'upload_post_cover': {
-            $relPath = lh_save_single_upload($_FILES['cover'] ?? [], 'post_covers', 'cover', 8 * 1024 * 1024);
+            $relPath = lh_save_single_upload($_FILES['cover'] ?? [], 'post_covers', 'cover', 8 * 1024 * 1024, true);
             lh_append_log('upload_post_cover', '上传帖子封面图');
             lh_json_response(['success' => true, 'message' => '封面图上传成功。', 'data' => ['url' => $relPath]]);
         }
 
         case 'upload_post_image': {
-            $relPath = lh_save_single_upload($_FILES['image'] ?? [], 'post_images', 'pimg', 8 * 1024 * 1024);
+            $relPath = lh_save_single_upload($_FILES['image'] ?? [], 'post_images', 'pimg', 8 * 1024 * 1024, true);
             lh_append_log('upload_post_image', '上传帖子正文插图');
             lh_json_response(['success' => true, 'message' => '插图上传成功。', 'data' => ['url' => $relPath]]);
         }
@@ -628,10 +647,9 @@ try {
             $scheduledAt = trim((string) ($body['scheduled_at'] ?? ''));
 
             $savedPost = null;
-            $prevCover = '';
-            $updatedPosts = lh_update('posts', static function (array $posts) use (
+            lh_update('posts', static function (array $posts) use (
                 $id, $title, $subtitle, $category, $postType, $format, $contentMd, $cleanContent, $cover, $tags, $published,
-                $pinned, $novelMode, $charsPerPage, $scheduledAt, &$savedPost, &$prevCover
+                $pinned, $novelMode, $charsPerPage, $scheduledAt, &$savedPost
             ): array {
                 $now = date('Y-m-d H:i:s');
                 $foundIdx = -1;
@@ -639,7 +657,6 @@ try {
                     foreach ($posts as $idx => $p) {
                         if (is_array($p) && ($p['id'] ?? '') === $id) {
                             $foundIdx = $idx;
-                            $prevCover = (string) ($p['cover'] ?? '');
                             break;
                         }
                     }
@@ -672,22 +689,17 @@ try {
                 return array_values($posts);
             }, true, '保存帖子');
 
-            $removedCovs = ($prevCover !== '' && $prevCover !== $cover) ? [$prevCover] : [];
-            lh_sync_post_covers_visibility($updatedPosts, $removedCovs);
-
             lh_append_log('save_post', '保存帖子：' . $title);
             lh_json_response(['success' => true, 'message' => '帖子已保存。', 'data' => $savedPost]);
         }
 
         case 'delete_post': {
             $id = (string) ($body['id'] ?? '');
-            $oldCover = '';
             $removed = false;
-            $remainingPosts = lh_update('posts', static function (array $posts) use ($id, &$oldCover, &$removed): array {
+            lh_update('posts', static function (array $posts) use ($id, &$removed): array {
                 $next = [];
                 foreach ($posts as $p) {
                     if (is_array($p) && ($p['id'] ?? '') === $id) {
-                        $oldCover = (string) ($p['cover'] ?? '');
                         $removed = true;
                         continue;
                     }
@@ -697,9 +709,6 @@ try {
             }, true, '删除帖子');
             if (!$removed) {
                 lh_json_response(['success' => false, 'message' => '未找到目标帖子。'], 404);
-            }
-            if ($oldCover !== '') {
-                lh_sync_post_covers_visibility($remainingPosts, [$oldCover]);
             }
             lh_append_log('delete_post', '删除帖子 ID：' . $id);
             lh_json_response(['success' => true, 'message' => '帖子已删除。']);
@@ -727,7 +736,7 @@ try {
         case 'batch_update_posts_status': {
             $ids = array_map('strval', (array) ($body['ids'] ?? []));
             $published = !empty($body['published']);
-            $updatedBatch = lh_update('posts', static function (array $posts) use ($ids, $published): array {
+            lh_update('posts', static function (array $posts) use ($ids, $published): array {
                 foreach ($posts as &$p) {
                     if (is_array($p) && in_array((string) ($p['id'] ?? ''), $ids, true)) {
                         $p['published'] = $published;
@@ -735,28 +744,22 @@ try {
                 }
                 return $posts;
             }, true, '批量修改帖子发布状态');
-            lh_sync_post_covers_visibility($updatedBatch);
             lh_append_log('batch_posts', ($published ? '批量发布 ' : '批量设为草稿 ') . count($ids) . ' 篇帖子');
             lh_json_response(['success' => true, 'message' => '批量状态更新完成。']);
         }
 
         case 'batch_delete_posts': {
             $ids = array_map('strval', (array) ($body['ids'] ?? []));
-            $coversToClean = [];
-            $remainingAfterBatch = lh_update('posts', static function (array $posts) use ($ids, &$coversToClean): array {
+            lh_update('posts', static function (array $posts) use ($ids): array {
                 $next = [];
                 foreach ($posts as $p) {
                     if (is_array($p) && in_array((string) ($p['id'] ?? ''), $ids, true)) {
-                        if (!empty($p['cover'])) {
-                            $coversToClean[] = (string) $p['cover'];
-                        }
                         continue;
                     }
                     $next[] = $p;
                 }
                 return $next;
             }, true, '批量删除帖子');
-            lh_sync_post_covers_visibility($remainingAfterBatch, $coversToClean);
             lh_append_log('batch_delete_posts', '批量删除 ' . count($ids) . ' 篇帖子');
             lh_json_response(['success' => true, 'message' => '已批量删除所选帖子。']);
         }

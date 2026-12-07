@@ -10,21 +10,27 @@ import {
     jsonResponse,
     parseCookies,
     randomHex,
+    sha256Hex,
     timingSafeEqual,
     verifyOrigin,
 } from './security';
 import {
     checkRateLimit,
+    claimReplayNonce,
+    clearRateLimits,
     getAppSecret,
+    hasActiveNonce,
     isInstalled,
     logOperation,
     readKind,
-    updateKind,
+    reserveRateLimits,
 } from './db';
 
 const SESSION_COOKIE = 'LH_ADMIN_SID';
 const PRE_CSRF_COOKIE = 'LH_PRE_CSRF';
 const SESSION_TTL_SEC = 604800; // 7 天
+const SESSION_REVOCATION_SCOPE = 'admin-session';
+const DUMMY_PASSWORD_HASH = `pbkdf2_sha256$100000$${'0'.repeat(32)}$${'0'.repeat(64)}`;
 
 export async function hashPassword(password: string): Promise<string> {
     const salt = randomHex(16);
@@ -63,6 +69,11 @@ export async function verifyPassword(password: string, storedHash: string): Prom
         256
     );
     return timingSafeEqual(bytesToHex(new Uint8Array(bits)), expectedHex);
+}
+
+export async function verifyLoginPassword(password: string, admin: AdminConfig | null): Promise<boolean> {
+    const matched = await verifyPassword(password, admin?.password_hash || DUMMY_PASSWORD_HASH);
+    return Boolean(admin && matched);
 }
 
 interface SessionPayload {
@@ -106,6 +117,8 @@ export interface SessionInfo {
     username: string;
     csrf: string;
     admin: AdminConfig;
+    fingerprint: string;
+    expiresAt: number;
 }
 
 export async function getActiveSession(req: Request, env: Env): Promise<SessionInfo | null> {
@@ -140,7 +153,13 @@ export async function getActiveSession(req: Request, env: Env): Promise<SessionI
     if (!timingSafeEqual(admin.session_version, payload.v) || !timingSafeEqual(admin.username, payload.u)) {
         return null;
     }
-    return { username: admin.username, csrf: payload.c, admin };
+    const fingerprint = await sha256Hex(token);
+    if (await hasActiveNonce(env.DB, SESSION_REVOCATION_SCOPE, fingerprint)) return null;
+    return { username: admin.username, csrf: payload.c, admin, fingerprint, expiresAt: payload.exp };
+}
+
+export async function revokeSession(env: Env, session: SessionInfo): Promise<void> {
+    await claimReplayNonce(env.DB, SESSION_REVOCATION_SCOPE, session.fingerprint, session.expiresAt);
 }
 
 export async function issuePreCsrfCookie(req: Request, env: Env): Promise<{ token: string; setCookie?: string }> {
@@ -226,45 +245,28 @@ export async function requireAdminWrite(
     return auth;
 }
 
-export async function checkLoginLockout(env: Env, ip: string, username: string): Promise<boolean> {
-    const uKey = `u:${username.toLowerCase()}`;
-    const ipUserKey = `${ip}|${username.toLowerCase()}`;
-    const now = Math.floor(Date.now() / 1000);
-    const limits = await readKind<Record<string, { count: number; expires: number }>>(env.DB, 'limits', {});
-    const isBlocked = (k: string, max: number) => {
-        const entry = limits[`login:${k}`];
-        return Boolean(entry && entry.expires > now && entry.count >= max);
-    };
-    return isBlocked(ip, 10) || isBlocked(ipUserKey, 8) || isBlocked(uKey, 20);
+export async function reserveLoginAttempt(env: Env, ip: string, username: string): Promise<boolean> {
+    const account = username.toLowerCase();
+    return reserveRateLimits(env.DB, [
+        { action: 'login-ip', key: ip, limit: 10 },
+        { action: 'login-ip-account', key: `${ip}|${account}`, limit: 8 },
+        { action: 'login-account', key: account, limit: 20 },
+    ], 900);
+}
+
+export async function clearLoginAttempts(env: Env, ip: string, username: string): Promise<void> {
+    const account = username.toLowerCase();
+    await clearRateLimits(env.DB, [
+        { action: 'login-ip', key: ip },
+        { action: 'login-ip-account', key: `${ip}|${account}` },
+        { action: 'login-account', key: account },
+    ]);
 }
 
 export async function recordLoginFailure(env: Env, ip: string, username: string): Promise<void> {
-    await checkRateLimit(env.DB, 'login', ip, 10, 900);
-    await checkRateLimit(env.DB, 'login', `${ip}|${username.toLowerCase()}`, 8, 900);
-    await checkRateLimit(env.DB, 'login', `u:${username.toLowerCase()}`, 20, 900);
-    await logOperation(env, ip, username, 'login', '管理员登录失败', 'failed');
-}
-
-export async function clearLoginFailures(env: Env, ip: string, username: string): Promise<void> {
-    const targets = new Set([
-        `login:${ip}`,
-        `login:${ip}|${username.toLowerCase()}`,
-        `login:u:${username.toLowerCase()}`,
-    ]);
-    await updateKind<Record<string, { count: number; expires: number }>>(
-        env.DB,
-        'limits',
-        {},
-        (limits) => {
-            const next: Record<string, { count: number; expires: number }> = {};
-            for (const [k, v] of Object.entries(limits)) {
-                if (!targets.has(k)) next[k] = v;
-            }
-            return next;
-        },
-        false
-    );
-    await logOperation(env, ip, username, 'login', '管理员登录成功', 'ok');
+    if (await checkRateLimit(env.DB, 'login-failure-log', 'global', 20, 900)) {
+        await logOperation(env, ip, username, 'login', '管理员登录失败', 'failed');
+    }
 }
 
 export function getClientIpAddress(req: Request): string {

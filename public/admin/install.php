@@ -7,6 +7,12 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../app/bootstrap.php';
 
+$documentRoot = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+if ($documentRoot !== false && $documentRoot === realpath(LH_ROOT)) {
+    http_response_code(403);
+    exit('请将网站运行目录指向 public/ 后再安装。');
+}
+
 if (lh_is_installed()) {
     header('Location: index.php');
     exit;
@@ -253,6 +259,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         }
     }
 }
+$pageNonce = lh_admin_page_nonce();
 ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -261,7 +268,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>初始化安装 - LiquidHome</title>
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
-    <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
+    <script nonce="<?= lh_escape($pageNonce) ?>">(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=1.0.0">
     <link rel="stylesheet" href="../style/admin-glass.css?v=1.0.0">
 </head>
@@ -372,7 +379,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             </form>
         </section>
     </main>
-    <script>
+    <script nonce="<?= lh_escape($pageNonce) ?>">
     (function () {
         var driver = document.getElementById('storageDriver');
         var mysqlBox = document.getElementById('mysqlFields');

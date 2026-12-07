@@ -13,5 +13,8 @@
     "@cloudflare/workers-types": "^5",
     "typescript": "^5.7",
     "wrangler": "^4"
+  },
+  "dependencies": {
+    "parse5": "8.0.0"
   }
 }

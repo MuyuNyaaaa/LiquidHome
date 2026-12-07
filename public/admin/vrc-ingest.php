@@ -13,8 +13,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     lh_json_response(['success' => false, 'message' => 'Method not allowed.'], 405);
 }
 
-$action = (string) ($_GET['action'] ?? 'status');
-if (!in_array($action, ['status', 'sync_friends', 'alert', 'import_history'], true)) {
+$action = $_GET['action'] ?? 'status';
+if (!is_string($action) || !in_array($action, ['status', 'sync_friends', 'alert', 'import_history'], true)) {
     lh_json_response(['success' => false, 'message' => 'Unsupported action.'], 400);
 }
 
@@ -25,6 +25,15 @@ if (strlen($secret) < 32) {
     lh_json_response(['success' => false, 'message' => 'VRChat bridge is not configured.'], 503);
 }
 
+$timestamp = (string) ($_SERVER['HTTP_X_VRC_TIMESTAMP'] ?? '');
+$nonce = (string) ($_SERVER['HTTP_X_VRC_NONCE'] ?? '');
+$signature = (string) ($_SERVER['HTTP_X_VRC_SIGNATURE'] ?? '');
+$ts = (int) $timestamp;
+if (!preg_match('/^[1-9][0-9]{0,10}$/D', $timestamp) || abs(time() - $ts) > 300
+    || !preg_match('/^[a-f0-9]{32}$/D', $nonce) || !preg_match('/^[a-f0-9]{64}$/D', $signature)) {
+    lh_json_response(['success' => false, 'message' => 'Invalid request signature.'], 401);
+}
+
 $maxBody = $action === 'sync_friends' ? 262144 : ($action === 'import_history' ? 65536 : 16384);
 $contentLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
 if ($contentLength <= 0 || $contentLength > $maxBody) {
@@ -32,27 +41,23 @@ if ($contentLength <= 0 || $contentLength > $maxBody) {
 }
 
 $body = (string) @file_get_contents('php://input', false, null, 0, $maxBody + 1);
-if (strlen($body) > $maxBody) {
+if ($body === '' || strlen($body) > $maxBody) {
     lh_json_response(['success' => false, 'message' => 'Invalid request size.'], 413);
 }
 
-$timestamp = (string) ($_SERVER['HTTP_X_VRC_TIMESTAMP'] ?? '');
-$signature = (string) ($_SERVER['HTTP_X_VRC_SIGNATURE'] ?? '');
-if (!ctype_digit($timestamp) || abs(time() - (int) $timestamp) > 300 || $signature === '') {
-    lh_json_response(['success' => false, 'message' => 'Invalid request signature.'], 401);
-}
-
-$expected = hash_hmac('sha256', $timestamp . '.' . $body, $secret);
+$path = explode('?', (string) ($_SERVER['REQUEST_URI'] ?? ''), 2)[0];
+$expected = hash_hmac('sha256', "LH-VRC-2\nPOST\n{$path}\n{$action}\n{$timestamp}\n{$nonce}\n" . $body, $secret);
 if (!hash_equals($expected, $signature)) {
     lh_json_response(['success' => false, 'message' => 'Invalid request signature.'], 401);
 }
 
 $input = json_decode($body, true);
-if (!is_array($input)) {
+if (!is_array($input) || !str_starts_with(ltrim($body), '{')) {
     lh_json_response(['success' => false, 'message' => 'Invalid JSON payload.'], 400);
 }
 
-$replayKey = hash('sha256', $timestamp . '.' . $signature);
+$replayKey = hash('sha256', $nonce);
+$expiresAt = $ts + 300;
 $lowerName = static fn(string $s): string => function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s);
 
 // 1. 好友待录入同步
@@ -89,21 +94,11 @@ if ($action === 'sync_friends') {
         $duplicate = false;
         $added = 0;
         $pendingCount = 0;
-        lh_update('vrc_status', static function (array $prev) use ($replayKey, $incoming, $existingUsers, $lowerName, &$duplicate, &$added, &$pendingCount): array {
+        lh_update('vrc_status', static function (array $prev) use ($replayKey, $expiresAt, $incoming, $existingUsers, $lowerName, &$duplicate, &$added, &$pendingCount): array {
             $now = time();
-            $recent = is_array($prev['_recent_sigs'] ?? null) ? $prev['_recent_sigs'] : [];
-            foreach ($recent as $k => $exp) {
-                if (!is_int($exp) || $exp < $now) {
-                    unset($recent[$k]);
-                }
-            }
-            if (isset($recent[$replayKey])) {
+            if (!lh_vrc_claim_nonce($prev, $replayKey, $expiresAt, $now)) {
                 $duplicate = true;
                 return $prev;
-            }
-            $recent[$replayKey] = $now + 360;
-            if (count($recent) > 120) {
-                $recent = array_slice($recent, -100, null, true);
             }
 
             $ignoredSet = [];
@@ -134,7 +129,6 @@ if ($action === 'sync_friends') {
                 ];
                 $added++;
             }
-            $prev['_recent_sigs'] = $recent;
             $prev['_pending_friends'] = array_slice(array_values($pendingMap), 0, 500);
             $pendingCount = count($prev['_pending_friends']);
             return $prev;
@@ -165,21 +159,11 @@ if ($action === 'alert') {
 
     try {
         $duplicate = false;
-        lh_update('vrc_status', static function (array $prev) use ($replayKey, $type, $msg, $vrcSettings, &$duplicate, &$shouldEmail): array {
+        lh_update('vrc_status', static function (array $prev) use ($replayKey, $expiresAt, $type, $msg, $vrcSettings, &$duplicate, &$shouldEmail): array {
             $now = time();
-            $recent = is_array($prev['_recent_sigs'] ?? null) ? $prev['_recent_sigs'] : [];
-            foreach ($recent as $k => $exp) {
-                if (!is_int($exp) || $exp < $now) {
-                    unset($recent[$k]);
-                }
-            }
-            if (isset($recent[$replayKey])) {
+            if (!lh_vrc_claim_nonce($prev, $replayKey, $expiresAt, $now)) {
                 $duplicate = true;
                 return $prev;
-            }
-            $recent[$replayKey] = $now + 360;
-            if (count($recent) > 120) {
-                $recent = array_slice($recent, -100, null, true);
             }
 
             $alertState = is_array($prev['_alert_state'] ?? null) ? $prev['_alert_state'] : [];
@@ -201,7 +185,6 @@ if ($action === 'alert') {
                 }
             }
             $alertState['last_sent'] = $lastSent;
-            $prev['_recent_sigs'] = $recent;
             $prev['_alert_state'] = $alertState;
             return $prev;
         });
@@ -296,20 +279,10 @@ if ($action === 'import_history') {
         $duplicate = false;
         $daysTotal = 0;
         $worldsTotal = 0;
-        lh_update('vrc_status', static function (array $prev) use ($replayKey, $mode, $incomingDays, $incomingWorlds, $now, &$duplicate, &$daysTotal, &$worldsTotal): array {
-            $recent = is_array($prev['_recent_sigs'] ?? null) ? $prev['_recent_sigs'] : [];
-            foreach ($recent as $k => $exp) {
-                if (!is_int($exp) || $exp < $now) {
-                    unset($recent[$k]);
-                }
-            }
-            if (isset($recent[$replayKey])) {
+        lh_update('vrc_status', static function (array $prev) use ($replayKey, $expiresAt, $mode, $incomingDays, $incomingWorlds, $now, &$duplicate, &$daysTotal, &$worldsTotal): array {
+            if (!lh_vrc_claim_nonce($prev, $replayKey, $expiresAt, time())) {
                 $duplicate = true;
                 return $prev;
-            }
-            $recent[$replayKey] = $now + 360;
-            if (count($recent) > 120) {
-                $recent = array_slice($recent, -100, null, true);
             }
 
             $todayKey = date('Y-m-d', $now);
@@ -330,7 +303,7 @@ if ($action === 'import_history') {
                 $hist = array_slice($hist, -60, null, true);
             }
 
-            $prevWorlds = is_array($prev['world_stats'] ?? null) ? $prev['world_stats'] : [];
+            $prevWorlds = lh_vrc_filtered_world_stats($prev);
             if ($mode === 'replace') {
                 $worldStats = $incomingWorlds;
             } else {
@@ -359,9 +332,9 @@ if ($action === 'import_history') {
                     ? (int) $hist[$todayKey]
                     : max((int) ($prev['profile']['today_seconds'] ?? 0), (int) $hist[$todayKey]);
             }
-            $prev['_recent_sigs'] = $recent;
             $prev['daily_history'] = $hist;
             $prev['world_stats'] = $worldStats;
+            $prev['_world_stats_policy'] = 2;
             return $prev;
         });
 
@@ -398,7 +371,7 @@ if (!in_array($instancePrivacy, ['public', 'group_public', 'friends_plus', 'frie
 
 $displayName = lh_vrc_text($input['display_name'] ?? 'VRChat User', 80);
 $description = lh_vrc_text($input['status_description'] ?? '', 180);
-$worldLabel  = lh_vrc_text($input['world_label'] ?? '', 120);
+$worldLabel  = lh_vrc_is_public_world($instancePrivacy) ? lh_vrc_text($input['world_label'] ?? '', 120) : '';
 $bio         = lh_vrc_text($input['bio'] ?? '', 1200);
 $pronouns    = lh_vrc_text($input['pronouns'] ?? '', 60);
 $joinedDate  = lh_vrc_text($input['joined_date'] ?? '', 30);
@@ -468,21 +441,11 @@ $cache = [
 
 try {
     $duplicate = false;
-    lh_update('vrc_status', static function (array $prev) use ($cache, $replayKey, $status, $instancePrivacy, $worldLabel, $todaySeconds, &$duplicate): array {
+    lh_update('vrc_status', static function (array $prev) use ($cache, $replayKey, $expiresAt, $status, $worldLabel, $todaySeconds, &$duplicate): array {
         $now = time();
-        $recent = is_array($prev['_recent_sigs'] ?? null) ? $prev['_recent_sigs'] : [];
-        foreach ($recent as $k => $exp) {
-            if (!is_int($exp) || $exp < $now) {
-                unset($recent[$k]);
-            }
-        }
-        if (isset($recent[$replayKey])) {
+        if (!lh_vrc_claim_nonce($prev, $replayKey, $expiresAt, $now)) {
             $duplicate = true;
             return $prev;
-        }
-        $recent[$replayKey] = $now + 360;
-        if (count($recent) > 120) {
-            $recent = array_slice($recent, -100, null, true);
         }
 
         // 近 60 天每日在线时长历史（并与重启/导入后的今日累计联动）
@@ -507,8 +470,8 @@ try {
         }
 
         // 仅统计公开世界足迹，私密/邀请/仅好友房绝不落入公开排行
-        $worldStats = is_array($prev['world_stats'] ?? null) ? $prev['world_stats'] : [];
-        $isPublicRoom = $status !== 'offline' && $worldLabel !== '' && in_array($instancePrivacy, ['public', 'group_public', 'friends_plus', ''], true);
+        $worldStats = lh_vrc_filtered_world_stats($prev);
+        $isPublicRoom = $status !== 'offline' && $worldLabel !== '';
         if ($isPublicRoom) {
             $delta = ($prevTime > 0 && $now >= $prevTime) ? min(600, $now - $prevTime) : 0;
             $prevWorld = is_array($prev['profile'] ?? null) ? (string) ($prev['profile']['world_label'] ?? '') : '';
@@ -527,9 +490,10 @@ try {
         $next = $cache;
         $next['profile']['today_seconds'] = $effectiveToday;
         $next['_raw_bridge_today'] = ['date' => $todayKey, 'seconds' => $todaySeconds];
-        $next['_recent_sigs'] = $recent;
+        $next['_recent_sigs'] = $prev['_recent_sigs'];
         $next['daily_history'] = $hist;
         $next['world_stats'] = $worldStats;
+        $next['_world_stats_policy'] = 2;
         if (isset($prev['_pending_friends'])) {
             $next['_pending_friends'] = $prev['_pending_friends'];
         }
@@ -551,7 +515,8 @@ try {
     if ($duplicate) {
         lh_json_response(['success' => false, 'message' => 'Replay request rejected.'], 409);
     }
-    lh_json_response(['success' => true]);
+    $content = lh_admin_content();
+    lh_json_response(['success' => true, 'friend_sync_enabled' => !empty($content['vrc_settings']['friend_sync_enabled'])]);
 } catch (Throwable $e) {
     lh_json_response(['success' => false, 'message' => 'VRChat status cache is not writable.'], 500);
 }

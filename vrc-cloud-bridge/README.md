@@ -18,14 +18,14 @@
    cp .env.example .env
    mkdir -p data && chown -R 10001:10001 data && chmod 700 data
    ```
-   编辑 `.env`，填写你的网站接收地址 `LH_ENDPOINT`（如 `https://你的域名/admin/vrc-ingest.php`）和刚才保存的 `LH_SECRET`。（如果在 1Panel 文件管理中不便执行 `chown`，可将 `data` 文件夹权限设为 `0777`。）
+   编辑 `.env`，填写无需跳转的最终 HTTPS 接收地址 `LH_ENDPOINT` 和后台共享密钥 `LH_SECRET`。桥接器要求 `data` 目录由容器用户独占。若旧部署使用了共享可写目录，请先修正权限，再重新登录 VRChat。
 3. 打开 **1Panel → 容器 → 编排 → 创建编排**：
    - 将 `docker-compose.yml` 粘贴进去（或选择目录中的 `docker-compose.yml`），点击确认自动构建并启动容器。
 4. 进入该容器的 **终端**，执行一次交互登录（按提示输入 VRChat 账号、密码与 2FA 邮件/动态验证码）：
    ```bash
    python bridge.py login
    ```
-   登录成功后无需重启容器，守护进程会自动热加载 Cookie 并开始向首页实时推送状态！
+   登录成功后守护进程会自动加载 Cookie。需要公开状态时，在网站后台单独打开 VRChat 公开展示。好友同步另有开关，桥接端默认不拉取或上传好友名单。
 
 > **补充指令**：
 > - 单次手动测试推送：`python bridge.py once`
@@ -36,12 +36,12 @@
 
 ## 从本地 VRCX 一键补导近 60 天历史热力图（可选）
 
-如果电脑上平时开着 **VRCX**，可以直接运行同目录的零依赖脚本 `import_vrcx.py`（仅使用 Python 标准库），只读扫描本地 `VRCX.sqlite3`，将近 60 天每日在线时长与公开世界排行聚合后签名推送到网站（默认自动剔除私密/邀请房）：
+如果电脑上平时开着 **VRCX**，可以在保留同目录 `vrc_protocol.py` 的情况下直接运行 `import_vrcx.py`。脚本以只读方式扫描本地 `VRCX.sqlite3`，将近 60 天每日总在线时长与明确公开的世界排行签名推送到网站。
 
 ```bash
 # 1. 先本地只读预览统计结果（不上传）
 python import_vrcx.py --dry-run
 
-# 2. 确认无误后推送到网站（也可以把 LH_ENDPOINT / LH_SECRET 写入 .env 省略参数）
-python import_vrcx.py --endpoint https://你的域名/admin/vrc-ingest.php --secret 你的64位密钥
+# 2. 在仅自己可读的 .env 中配置 LH_ENDPOINT 和 LH_SECRET 后推送到网站
+python import_vrcx.py
 ```

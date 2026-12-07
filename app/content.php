@@ -403,24 +403,25 @@ function lh_public_content(): array
     return $content;
 }
 
+function lh_post_is_public(array $post): bool
+{
+    if (empty($post['published'])) {
+        return false;
+    }
+    $schedule = trim((string) ($post['scheduled_at'] ?? ''));
+    if ($schedule === '') {
+        return true;
+    }
+    try {
+        return (new DateTimeImmutable($schedule))->getTimestamp() <= time();
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
 function lh_public_posts(): array
 {
-    $posts = array_values(array_filter(lh_read('posts'), static function ($post): bool {
-        if (!is_array($post) || empty($post['published'])) {
-            return false;
-        }
-        $schedule = trim((string) ($post['scheduled_at'] ?? ''));
-        if ($schedule === '') {
-            return true;
-        }
-        try {
-            $tz = new DateTimeZone(date_default_timezone_get() ?: 'Asia/Shanghai');
-            $ts = (new DateTimeImmutable($schedule, $tz))->getTimestamp();
-            return $ts <= time();
-        } catch (Throwable $e) {
-            return false;
-        }
-    }));
+    $posts = array_values(array_filter(lh_read('posts'), static fn($post): bool => is_array($post) && lh_post_is_public($post)));
 
     usort($posts, static function (array $a, array $b): int {
         return ((int) !empty($b['pinned']) <=> (int) !empty($a['pinned']))
@@ -435,6 +436,8 @@ function lh_public_posts(): array
                 $out[$field] = $post[$field];
             }
         }
+        $out['content'] = lh_sanitize_html((string) ($out['content'] ?? ''));
+        $out['cover'] = lh_safe_url((string) ($out['cover'] ?? ''), true);
         return $out;
     }, $posts);
 }
@@ -579,121 +582,151 @@ function lh_list_backups(): array
 
 function lh_sanitize_restored_kind(string $kind, array $payload): array
 {
+    $text = static fn($value, int $limit): string => is_scalar($value) ? lh_limit_str((string) $value, $limit) : '';
+    $url = static fn($value, bool $media = false, bool $relative = false): string => is_string($value) ? lh_safe_url($value, $media, $relative) : '';
     if ($kind === 'posts') {
         $cleanPosts = [];
         foreach ($payload as $post) {
             if (!is_array($post)) {
                 continue;
             }
-            $post['title'] = lh_limit_str(trim((string) ($post['title'] ?? '')), 150);
-            $post['subtitle'] = lh_limit_str(trim((string) ($post['subtitle'] ?? '')), 250);
-            $post['category'] = lh_limit_str(trim((string) ($post['category'] ?? '')), 40);
-            $ptype = (string) ($post['post_type'] ?? 'article');
-            $post['post_type'] = in_array($ptype, ['article', 'moment', 'note'], true) ? $ptype : 'article';
-            $pfmt = (string) ($post['format'] ?? 'html');
-            $post['format'] = in_array($pfmt, ['markdown', 'html'], true) ? $pfmt : 'html';
-            $post['content_md'] = $post['format'] === 'markdown' ? lh_limit_str((string) ($post['content_md'] ?? ''), 200000) : '';
-            $post['content'] = lh_sanitize_html((string) ($post['content'] ?? ''));
-            $cov = trim((string) ($post['cover'] ?? ''));
-            $post['cover'] = $cov === '' ? '' : lh_safe_url($cov, true);
-            $cleanPosts[] = $post;
+            $id = $post['id'] ?? null;
+            if (!is_string($id) || !preg_match('/^[a-zA-Z0-9_-]{1,80}$/D', $id)) {
+                continue;
+            }
+            $clean = ['id' => $id];
+            foreach (['title' => 150, 'subtitle' => 250, 'category' => 40, 'scheduled_at' => 80, 'created_at' => 80, 'updated_at' => 80] as $field => $limit) {
+                $clean[$field] = trim($text($post[$field] ?? '', $limit));
+            }
+            $type = $post['post_type'] ?? 'article';
+            $clean['post_type'] = in_array($type, ['article', 'moment', 'note'], true) ? $type : 'article';
+            $clean['format'] = ($post['format'] ?? 'html') === 'markdown' ? 'markdown' : 'html';
+            $clean['content_md'] = $clean['format'] === 'markdown' ? $text($post['content_md'] ?? '', 200000) : '';
+            $clean['content'] = lh_sanitize_html($text($post['content'] ?? '', 2 * 1024 * 1024));
+            $clean['cover'] = $url($post['cover'] ?? '', true);
+            foreach (['published', 'pinned', 'novel_mode'] as $field) {
+                $clean[$field] = !empty($post[$field]);
+            }
+            $tags = is_array($post['tags'] ?? null) ? array_slice($post['tags'], 0, 12) : [];
+            $clean['tags'] = array_values(array_unique(array_filter(
+                array_map(static fn($tag): string => trim($text($tag, 30)), $tags),
+                static fn(string $tag): bool => $tag !== ''
+            )));
+            $clean['chars_per_page'] = max(300, min(10000, is_numeric($post['chars_per_page'] ?? null) ? (int) $post['chars_per_page'] : 1800));
+            $cleanPosts[] = $clean;
         }
         return $cleanPosts;
     }
 
     if ($kind === 'content') {
-        foreach (['avatar', 'bg_image'] as $imgKey) {
-            if (!empty($payload[$imgKey]) && is_string($payload[$imgKey])) {
-                $payload[$imgKey] = lh_safe_url($payload[$imgKey], true);
-            }
+        $clean = lh_default_content();
+        foreach (['site_name' => 60, 'title_prefix' => 60, 'title' => 100, 'intro' => 4000, 'icp_text' => 120] as $field => $limit) {
+            if (is_scalar($payload[$field] ?? null)) $clean[$field] = $text($payload[$field], $limit);
         }
-        if (!empty($payload['icp_url']) && is_string($payload['icp_url'])) {
-            $payload['icp_url'] = lh_safe_url($payload['icp_url'], false);
+        foreach (['allow_visitor_theme', 'posts_enabled', 'project_link_confirm', 'vrc_public', 'favorability_enabled', 'gradient_animate'] as $field) {
+            if (is_scalar($payload[$field] ?? null)) $clean[$field] = (bool) $payload[$field];
         }
-        if (isset($payload['announcement']['link']) && is_string($payload['announcement']['link'])) {
-            $payload['announcement']['link'] = lh_safe_url($payload['announcement']['link'], false, true);
+        if (!is_array($payload['home_layout'] ?? null)) unset($clean['home_layout']);
+        foreach (['avatar', 'bg_image', 'icp_url'] as $field) {
+            if (is_string($payload[$field] ?? null)) $clean[$field] = $url($payload[$field], $field !== 'icp_url');
         }
-        if (isset($payload['projects']) && is_array($payload['projects'])) {
-            $cleanProj = [];
-            foreach ($payload['projects'] as $p) {
-                if (!is_array($p)) {
-                    continue;
-                }
-                $lnk = lh_safe_url((string) ($p['link'] ?? ''), false, true);
-                if ($lnk === '') {
-                    continue;
-                }
-                $p['link'] = $lnk;
-                $cleanProj[] = $p;
-            }
-            $payload['projects'] = $cleanProj;
+        foreach (['bg_blur' => 30, 'bg_opacity' => 100, 'bg_updated_at' => PHP_INT_MAX] as $field => $max) {
+            if (is_numeric($payload[$field] ?? null)) $clean[$field] = max(0, min($max, (int) $payload[$field]));
         }
-        if (isset($payload['music_player']['playlist']) && is_array($payload['music_player']['playlist'])) {
-            $cleanPl = [];
-            foreach ($payload['music_player']['playlist'] as $song) {
-                if (!is_array($song)) {
-                    continue;
-                }
-                $sUrl = lh_safe_url((string) ($song['url'] ?? ''), true);
-                if ($sUrl === '') {
-                    continue;
-                }
-                $song['url'] = $sUrl;
-                $sCov = trim((string) ($song['cover'] ?? ''));
-                $song['cover'] = $sCov === '' ? '' : lh_safe_url($sCov, true);
-                $cleanPl[] = $song;
-            }
-            $payload['music_player']['playlist'] = $cleanPl;
+        $clean['bg_mode'] = ($payload['bg_mode'] ?? 'default') === 'image' && $clean['bg_image'] !== '' ? 'image' : 'default';
+        $isHexColor = static fn($value): bool => is_string($value) && preg_match('/^#[0-9a-fA-F]{6}$/D', $value) === 1;
+        if ($isHexColor($payload['accent_color'] ?? null)) $clean['accent_color'] = strtolower($payload['accent_color']);
+        $colors = array_values(array_filter(array_slice((array) ($payload['gradient_colors'] ?? []), 0, 4), $isHexColor));
+        if (count($colors) >= 2) $clean['gradient_colors'] = array_map('strtolower', $colors);
+
+        $settingsSanitizers = [
+            'intro_blocks' => 'lh_sanitize_intro_blocks', 'home_layout' => 'lh_sanitize_home_layout',
+            'module_switches' => 'lh_sanitize_module_switches', 'vrc_settings' => 'lh_sanitize_vrc_settings',
+            'favorability_rules' => 'lh_sanitize_favorability_rules',
+        ];
+        foreach ($settingsSanitizers as $field => $sanitize) {
+            if (is_array($payload[$field] ?? null)) $clean[$field] = $sanitize($payload[$field]);
         }
-        if (isset($payload['favorability_rules']) && is_array($payload['favorability_rules'])) {
-            $payload['favorability_rules'] = lh_sanitize_favorability_rules($payload['favorability_rules']);
+        if (is_string($payload['theme_preset'] ?? null)) $clean['theme_preset'] = lh_sanitize_theme_preset($payload['theme_preset']);
+
+        $announcement = is_array($payload['announcement'] ?? null) ? $payload['announcement'] : [];
+        $clean['announcement'] = [
+            'enabled' => !empty($announcement['enabled']),
+            'text'    => $text($announcement['text'] ?? '', 200),
+            'link'    => $url($announcement['link'] ?? '', false, true),
+        ];
+        $contact = is_array($payload['contact'] ?? null) ? $payload['contact'] : [];
+        foreach (['qq' => 40, 'wechat' => 60, 'email' => 120, 'github' => 160] as $field => $limit) {
+            if (array_key_exists($field, $contact)) $clean['contact'][$field] = $text($contact[$field], $limit);
         }
-        if (isset($payload['vrc_settings']) && is_array($payload['vrc_settings'])) {
-            $payload['vrc_settings'] = lh_sanitize_vrc_settings($payload['vrc_settings']);
+        foreach (array_slice((array) ($payload['projects'] ?? []), 0, 50) as $project) {
+            if (!is_array($project)) continue;
+            $link = $url($project['link'] ?? '', false, true);
+            $title = trim($text($project['title'] ?? '', 80));
+            if ($link === '' || $title === '') continue;
+            $clean['projects'][] = [
+                'title' => $title, 'desc' => $text($project['desc'] ?? '', 160), 'link' => $link,
+                'icon' => preg_replace('/[^a-zA-Z0-9_-]/', '', $text($project['icon'] ?? '', 30)) ?: 'link',
+            ];
         }
-        return $payload;
+        $player = is_array($payload['music_player'] ?? null) ? $payload['music_player'] : [];
+        $clean['music_player']['enabled'] = isset($player['enabled']) ? (bool) $player['enabled'] : true;
+        $clean['music_player']['mode'] = in_array($player['mode'] ?? '', ['list', 'random', 'single'], true) ? $player['mode'] : 'list';
+        foreach (array_slice((array) ($player['playlist'] ?? []), 0, 200) as $song) {
+            if (!is_array($song)) continue;
+            $media = $url($song['url'] ?? '', true);
+            if ($media === '') continue;
+            $row = [
+                'url' => $media, 'cover' => $url($song['cover'] ?? '', true),
+                'name' => $text($song['name'] ?? '未知歌曲', 120), 'artist' => $text($song['artist'] ?? '未知歌手', 120),
+            ];
+            if (isset($song['lyrics_text'])) $row['lyrics_text'] = $text($song['lyrics_text'], 30000);
+            $clean['music_player']['playlist'][] = $row;
+        }
+        return $clean;
     }
 
     if ($kind === 'photos') {
-        $cleanPhotoItem = static function ($ph): ?array {
+        $cleanPhotoItem = static function ($ph) use ($text, $url): ?array {
             if (!is_array($ph)) {
                 return null;
             }
-            $u = lh_safe_url((string) ($ph['url'] ?? ''), true);
+            $u = $url($ph['url'] ?? '', true);
             if ($u === '') {
                 return null;
             }
             $out = [
                 'url'     => $u,
-                'caption' => lh_limit_str(trim((string) ($ph['caption'] ?? '')), 200),
+                'caption' => trim($text($ph['caption'] ?? '', 200)),
             ];
             foreach (['thumbnail', 'preview_url'] as $f) {
-                $fu = trim((string) ($ph[$f] ?? ''));
-                if ($fu !== '') {
-                    $safeFu = lh_safe_url($fu, true);
-                    if ($safeFu !== '') {
-                        $out[$f] = $safeFu;
-                    }
-                }
+                $safeFu = $url($ph[$f] ?? '', true);
+                if ($safeFu !== '') $out[$f] = $safeFu;
             }
             return $out;
         };
         $cleanAlbums = [];
-        foreach ($payload as $album) {
+        foreach (array_slice($payload, 0, 100) as $album) {
             if (!is_array($album)) {
                 continue;
             }
-            $album['photos'] = array_values(array_filter(array_map($cleanPhotoItem, (array) ($album['photos'] ?? []))));
+            $album['photos'] = array_values(array_filter(array_map($cleanPhotoItem, array_slice((array) ($album['photos'] ?? []), 0, 1000))));
             $cleanTimeline = [];
-            foreach ((array) ($album['timeline'] ?? []) as $node) {
+            foreach (array_slice((array) ($album['timeline'] ?? []), 0, 300) as $node) {
                 if (!is_array($node)) {
                     continue;
                 }
-                $node['photos'] = array_values(array_filter(array_map($cleanPhotoItem, (array) ($node['photos'] ?? []))));
-                $cleanTimeline[] = $node;
+                $cleanTimeline[] = [
+                    'id' => $text($node['id'] ?? '', 80), 'date' => $text($node['date'] ?? '', 30),
+                    'title' => $text($node['title'] ?? '', 100), 'description' => $text($node['description'] ?? '', 500),
+                    'photos' => array_values(array_filter(array_map($cleanPhotoItem, array_slice((array) ($node['photos'] ?? []), 0, 1000)))),
+                ];
             }
-            $album['timeline'] = $cleanTimeline;
-            $cleanAlbums[] = $album;
+            $cleanAlbums[] = [
+                'id' => $text($album['id'] ?? '', 80), 'title' => $text($album['title'] ?? '', 100),
+                'description' => $text($album['description'] ?? '', 300), 'date' => $text($album['date'] ?? '', 30),
+                'photos' => $album['photos'], 'timeline' => $cleanTimeline,
+            ];
         }
         return $cleanAlbums;
     }
@@ -709,24 +742,97 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
                 continue;
             }
             $cleanNotes[$safeSongUrl] = [
-                'lyrics'     => lh_limit_str((string) ($note['lyrics'] ?? ''), 30000),
-                'updated_at' => (string) ($note['updated_at'] ?? gmdate('c')),
+                'lyrics'     => $text($note['lyrics'] ?? '', 30000),
+                'updated_at' => $text($note['updated_at'] ?? gmdate('c'), 80),
             ];
         }
         return $cleanNotes;
     }
 
     if ($kind === 'carousel') {
-        if (isset($payload['photo_keys']) && is_array($payload['photo_keys'])) {
-            $payload['photo_keys'] = array_values(array_filter(array_map(
-                static fn($k): string => is_string($k) ? lh_safe_url($k, true) : '',
-                $payload['photo_keys']
-            )));
+        $clean = [
+            'enabled' => !empty($payload['enabled']),
+            'source' => in_array($payload['source'] ?? '', ['all', 'albums', 'nodes', 'photos'], true) ? $payload['source'] : 'all',
+            'interval' => max(3, min(30, is_numeric($payload['interval'] ?? null) ? (int) $payload['interval'] : 6)),
+            'order' => ($payload['order'] ?? '') === 'random' ? 'random' : 'wall',
+        ];
+        foreach (['album_ids', 'node_keys', 'photo_keys'] as $field) {
+            $pattern = $field === 'album_ids' ? '/^[a-zA-Z0-9_-]{1,80}$/D' : '/^[a-f0-9]{64}$/D';
+            $keys = array_slice((array) ($payload[$field] ?? []), 0, 5000);
+            $clean[$field] = array_values(array_unique(array_filter($keys, static fn($key): bool => is_string($key) && preg_match($pattern, $key))));
         }
-        return $payload;
+        return $clean;
     }
 
-    return $payload;
+    if ($kind === 'stats') {
+        $stats = [];
+        foreach ($payload as $day => $entry) {
+            if (!is_array($entry) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', (string) $day)) {
+                continue;
+            }
+            $uv = array_slice((array) ($entry['uv'] ?? []), 0, 50000);
+            $stats[$day] = [
+                'pv' => is_numeric($entry['pv'] ?? null) ? max(0, (int) $entry['pv']) : 0,
+                'uv' => array_values(array_unique(array_filter($uv, static fn($key): bool => is_string($key) && preg_match('/^[a-f0-9]{64}$/D', $key)))),
+            ];
+        }
+        ksort($stats);
+        return array_slice($stats, -90, 90, true);
+    }
+
+    $records = [];
+    $limits = ['wall' => 5000, 'messages' => 1000, 'guest_messages' => 500, 'favorability' => 10000];
+    foreach (array_slice($payload, 0, $limits[$kind] ?? 0) as $row) {
+        if (!is_array($row)) {
+            continue;
+        }
+        if ($kind === 'favorability') {
+            $username = $text($row['username'] ?? '', 80);
+            $score = $row['score'] ?? -1;
+            if ($username !== '' && is_numeric($score) && (int) $score >= -1 && (int) $score <= 100) {
+                $records[] = ['username' => $username, 'score' => (int) $score, 'update_date' => $text($row['update_date'] ?? '', 40)];
+            }
+            continue;
+        }
+        $entry = [
+            'id' => $text($row['id'] ?? '', 120),
+            'time' => $text($row['time'] ?? '', 40),
+            'message' => $text($row['message'] ?? '', $kind === 'messages' ? 2000 : 1000),
+        ];
+        if ($entry['id'] === '') {
+            continue;
+        }
+        if ($kind === 'wall') {
+            $emojis = ['heart', 'hug', 'sparkles'];
+            $votes = [];
+            foreach (array_slice((array) ($row['votes'] ?? []), 0, 1000, true) as $key => $choices) {
+                if (is_string($key) && preg_match('/^[a-f0-9]{64}$/D', $key) && is_array($choices)) {
+                    $selected = array_values(array_intersect($emojis, $choices));
+                    if ($selected) $votes[$key] = $selected;
+                }
+            }
+            $entry += [
+                'name' => $text($row['name'] ?? '', 50),
+                'visibility' => ($row['visibility'] ?? '') === 'public' ? 'public' : 'private',
+                'status' => in_array($row['status'] ?? '', ['approved', 'rejected'], true) ? $row['status'] : 'pending',
+                'reply' => $text($row['reply'] ?? '', 1000), 'votes' => $votes,
+                'pinned' => !empty($row['pinned']), 'deleted' => !empty($row['deleted']),
+            ];
+        } else {
+            $entry['read'] = !empty($row['read']);
+            if ($kind === 'messages') {
+                $image = $text($row['image'] ?? '', 120);
+                $entry += [
+                    'name' => $text($row['name'] ?? '', 50), 'contact' => $text($row['contact'] ?? '', 254),
+                    'image' => preg_match('/^msg_[a-f0-9]+\.(?:jpe?g|png|gif|webp)$/iD', $image) ? $image : '',
+                    'reply' => $text($row['reply'] ?? '', 2000), 'reply_time' => $text($row['reply_time'] ?? '', 40),
+                    'public_reply' => !empty($row['public_reply']),
+                ];
+            }
+        }
+        $records[] = $entry;
+    }
+    return $records;
 }
 
 function lh_restore_backup_array(array $bundle): void

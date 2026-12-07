@@ -19,9 +19,10 @@ $escape = static function ($value): string { return lh_escape((string) $value); 
 $title = $post['title'] ?? '帖子暂不可用';
 $description = $post['subtitle'] ?? '这篇帖子不存在或尚未公开。';
 header('Cache-Control: no-cache');
+header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self'; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'");
 ?>
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN"<?= $introAnimEnabled ? '' : ' data-intro-off="1"' ?>>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -31,7 +32,7 @@ header('Cache-Control: no-cache');
     <meta property="og:type" content="article">
     <meta name="color-scheme" content="light">
     <meta name="theme-color" content="#ddd8f4">
-    <script>(function(r){r.classList.add("g-js");window.__globalEffectsLoaded=true;var io=<?= $introAnimEnabled ? 'false' : 'true' ?>;try{if(localStorage.getItem("gIntroOff")==="1")io=true;}catch(e){}if(io){r.classList.add("g-built","g-intro-off");}else if(!matchMedia("(prefers-reduced-motion: reduce)").matches){r.classList.add("g-intro");try{if(localStorage.getItem("gBuildDay")===new Date().toDateString())r.classList.add("g-intro-quick")}catch(e){}var g=function(){if(!r.classList.contains("g-intro-ready")&&!r.classList.contains("g-built"))r.classList.remove("g-intro","g-js")};addEventListener("load",function(){setTimeout(g,2500)});setTimeout(g,15000);}try{var d=localStorage.getItem("gScheme")==="dark";r.setAttribute("data-g-scheme",d?"dark":"light");var th=localStorage.getItem("gSiteTheme");if(th&&th!=="liquid-glass")r.setAttribute("data-g-theme",th);var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=d?"#0d0c22":"#ddd8f4"}catch(e){r.setAttribute("data-g-scheme","light")}})(document.documentElement);</script>
+    <script src="js/theme-boot.js?v=20261208-1"></script>
     <title><?= $escape($title) ?> - <?= $escape($siteName) ?></title>
     <link rel="icon" href="assets/avatar-default.svg" type="image/svg+xml">
     <link rel="manifest" href="manifest.webmanifest">
@@ -44,7 +45,7 @@ header('Cache-Control: no-cache');
     <link rel="stylesheet" href="style/experience.css?v=20261006-3">
     <link rel="stylesheet" href="style/features.css?v=20261207-4"><link rel="stylesheet" href="style/netease-player.css?v=20261012-4">
     <script src="js/site-experience.js?v=20261006-2" defer></script>
-    <script src="js/site-library.js?v=20261011-2" defer></script>
+    <script src="js/site-library.js?v=20261208-2" defer></script>
     <script src="js/site-search.js?v=20261008" defer></script>
     <script src="js/post-tools.js?v=20261207-4" defer></script>
     <script src="js/community.js?v=20261008" defer></script>

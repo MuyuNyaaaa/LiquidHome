@@ -3,6 +3,11 @@ example.com {
     root * /var/www/liquid-home/public
     encode gzip zstd
 
+    @post_media path_regexp postmedia (?i)^/uploads/post_(?:covers|images)/((?:cover|pimg)_[a-f0-9]+\.(?:jpe?g|png|gif|webp))$
+    rewrite @post_media /admin/post-media.php?file={re.postmedia.1}
+    @old_post_media path /uploads/post_covers/* /uploads/post_images/*
+    respond @old_post_media 404
+
     @blocked_uploads {
         path_regexp uploads_php (?i)^/uploads/.*\.ph(p[0-9]?|tml|ar|ps)$
     }
@@ -12,6 +17,8 @@ example.com {
     respond @hidden 404
 
     header /uploads/* Content-Security-Policy "default-src 'none'; sandbox"
+    @public_html path / /*.html
+    header @public_html Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self'; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
     header /sw.js Cache-Control "no-cache, must-revalidate"
 
     header {

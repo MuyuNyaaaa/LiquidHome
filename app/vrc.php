@@ -58,6 +58,31 @@ function lh_vrc_seconds($value, int $limit): ?int
     return max(0, min($limit, (int) $value));
 }
 
+function lh_vrc_is_public_world(string $privacy): bool
+{
+    return in_array($privacy, ['public', 'group_public'], true);
+}
+
+function lh_vrc_filtered_world_stats(array $cache): array
+{
+    // Legacy aggregates lack the privacy classification of individual visits.
+    return ($cache['_world_stats_policy'] ?? null) === 2 && is_array($cache['world_stats'] ?? null)
+        ? $cache['world_stats']
+        : [];
+}
+
+function lh_vrc_claim_nonce(array &$cache, string $key, int $expiresAt, int $now): bool
+{
+    $recent = is_array($cache['_recent_sigs'] ?? null) ? $cache['_recent_sigs'] : [];
+    $recent = array_filter($recent, static fn($expiry): bool => is_int($expiry) && $expiry >= $now);
+    if ($expiresAt < $now || isset($recent[$key])) {
+        return false;
+    }
+    $recent[$key] = $expiresAt;
+    $cache['_recent_sigs'] = $recent;
+    return true;
+}
+
 function lh_vrc_public_status(array $cache, ?int $now = null, ?array $vrcSettings = null): array
 {
     $now = $now ?? time();
@@ -93,7 +118,7 @@ function lh_vrc_public_status(array $cache, ?int $now = null, ?array $vrcSetting
     $privateLabel = lh_vrc_text((string) ($settings['private_world_label'] ?? '私密空间'), 40) ?: '私密空间';
     $showDesc = !empty($settings['show_status_desc']);
     $showDuration = !empty($settings['show_duration']);
-    $showHeatmap = !empty($settings['show_heatmap']);
+    $showHeatmap = !$stealth && !empty($settings['show_heatmap']);
     $showProfileCard = !empty($settings['show_profile_card']);
     $joinMeGlow = !empty($settings['join_me_glow']);
 
@@ -141,13 +166,12 @@ function lh_vrc_public_status(array $cache, ?int $now = null, ?array $vrcSetting
 
         $live = !$stealth && $status !== 'offline' && $status !== 'unknown' && $syncState !== 'stale';
         $privacy = strtolower(trim((string) ($source['instance_privacy'] ?? '')));
-        $isPrivateRoom = in_array($privacy, ['private', 'invite', 'invite_plus', 'friends'], true);
         if (!$live || !$showWorld) {
             $profile['world_label'] = '';
-        } elseif ($isPrivateRoom && $hidePrivate) {
-            $profile['world_label'] = $privateLabel;
-        } else {
+        } elseif (lh_vrc_is_public_world($privacy)) {
             $profile['world_label'] = lh_vrc_text($source['world_label'] ?? '', 120);
+        } else {
+            $profile['world_label'] = $hidePrivate ? $privateLabel : '';
         }
 
         $profile['status_description'] = ($live && $showDesc) ? lh_vrc_text($source['status_description'] ?? '', 180) : '';
@@ -175,7 +199,7 @@ function lh_vrc_public_status(array $cache, ?int $now = null, ?array $vrcSetting
                 $weekSeconds += $sec;
             }
         }
-        $rawWorlds = is_array($cache['world_stats'] ?? null) ? $cache['world_stats'] : [];
+        $rawWorlds = lh_vrc_filtered_world_stats($cache);
         $worldRows = [];
         foreach ($rawWorlds as $wName => $stat) {
             if (!is_string($wName) || !is_array($stat)) {
@@ -206,7 +230,7 @@ function lh_vrc_public_status(array $cache, ?int $now = null, ?array $vrcSetting
     return [
         'configured'            => $configured,
         'available'             => $profile !== null,
-        'updated_at'            => $updated !== false ? $updatedAt : '',
+        'updated_at'            => !$stealth && $updated !== false ? $updatedAt : '',
         'server_time'           => gmdate(DATE_ATOM, $now),
         'age_seconds'           => $stealth ? 0 : $age,
         'ttl_seconds'           => $ttl,

@@ -24,6 +24,8 @@ RUN { \
       echo 'post_max_size = 64M'; \
       echo 'memory_limit = 256M'; \
       echo 'expose_php = Off'; \
+      echo 'session.use_strict_mode = On'; \
+      echo 'session.use_only_cookies = On'; \
     } > /usr/local/etc/php/conf.d/liquidhome.ini
 
 WORKDIR /var/www/html

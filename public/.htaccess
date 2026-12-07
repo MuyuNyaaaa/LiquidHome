@@ -16,6 +16,8 @@ AddType application/manifest+json .webmanifest
 # ===== 禁止上传目录执行任何 PHP / 脚本 =====
 <IfModule mod_rewrite.c>
     RewriteEngine On
+    RewriteRule ^uploads/post_(?:covers|images)/((?:cover|pimg)_[a-f0-9]+\.(?:jpe?g|png|gif|webp))$ admin/post-media.php?file=$1 [END,NC]
+    RewriteRule ^uploads/post_(?:covers|images)/ - [F,END,NC]
     RewriteRule ^uploads/.*\.ph(p[0-9]?|tml|ar|ps)$ - [F,L]
 </IfModule>
 
@@ -26,6 +28,12 @@ AddType application/manifest+json .webmanifest
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
     Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
     Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
+    <If "%{REQUEST_URI} =~ m#(?:^|/)uploads/#">
+        Header always set Content-Security-Policy "default-src 'none'; sandbox"
+    </If>
+    <FilesMatch "\.(?:html|htm)$">
+        Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self'; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+    </FilesMatch>
 </IfModule>
 
 # ===== 静态资源缓存 =====

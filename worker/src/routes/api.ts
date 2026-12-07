@@ -11,6 +11,7 @@ import {
     readKind,
     updateKind,
     writeKind,
+    writeKindsAtomic,
 } from '../db';
 import {
     createSessionCookieHeader,
@@ -21,19 +22,16 @@ import {
     verifyPassword,
 } from '../auth';
 import {
+    applyContentSettings,
     getAdminContent,
     getPublicContent,
     normalizeContent,
     PostItem,
-    sanitizeHomeLayout,
-    sanitizeIntroBlocks,
-    sanitizeModuleSwitches,
-    sanitizeThemePreset,
     sanitizeVrcSettings,
-    syncPostCoversVisibility,
 } from '../content';
 import { getMailConfig, isMailReady, sendMail } from '../mail';
 import {
+    BodyReadError,
     decodeBase64DataUrl,
     detectImageType,
     formatLocalDate,
@@ -43,12 +41,17 @@ import {
     jsonResponse,
     limitStr,
     randomHex,
+    postMediaUrl,
+    readFormBody,
+    readJsonBody,
     safeUrl,
     sanitizeHtml,
     sha256Hex,
     stripImageMetadata,
+    timingSafeEqual,
     verifyOrigin,
 } from '../security';
+import { sanitizeRestoredKind } from '../restore';
 import { buildVrcPublicStatus, getVrcIngestSecret, VrcStoredState } from './vrc';
 
 interface MsgItem {
@@ -64,6 +67,16 @@ interface MsgItem {
     public_reply: boolean;
 }
 
+interface VisitStatsDay {
+    pv?: number;
+    uv_hashes?: string[];
+    uv_count?: number;
+}
+
+function uniqueVisitors(record: VisitStatsDay | undefined): number {
+    return record?.uv_count ?? (Array.isArray(record?.uv_hashes) ? record.uv_hashes.length : 0);
+}
+
 export async function handleApiRoute(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     const ct = (req.headers.get('Content-Type') || '').toLowerCase();
@@ -72,31 +85,19 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
 
     let action = url.searchParams.get('action') || '';
     if (req.method === 'POST') {
-        if (ct.includes('multipart/form-data') || ct.includes('application/x-www-form-urlencoded')) {
-            try {
-                formData = await req.formData();
+        try {
+            if (ct.includes('multipart/form-data') || ct.includes('application/x-www-form-urlencoded')) {
+                const auth = await requireAdmin(req, env);
+                if (!auth.ok) return auth.response;
+                formData = await readFormBody(req, 21 * 1024 * 1024);
                 if (!action) action = String(formData.get('action') || '');
-            } catch {
-                return jsonResponse({ success: false, message: '表单解析失败。' }, 400);
-            }
-        } else {
-            const rawText = await req.text().catch(() => '');
-            if (new TextEncoder().encode(rawText).length > 3 * 1024 * 1024) {
-                return jsonResponse({ success: false, message: '请求体积超过限制。' }, 413);
-            }
-            if (rawText.trim()) {
-                try {
-                    const parsed = JSON.parse(rawText);
-                    if (parsed && typeof parsed === 'object') {
-                        jsonBody = parsed as Record<string, unknown>;
-                        if (!action && typeof jsonBody.action === 'string') action = jsonBody.action;
-                    }
-                } catch {
-                    return jsonResponse({ success: false, message: 'JSON 格式无效。' }, 400);
-                }
             } else {
-                jsonBody = {};
+                jsonBody = await readJsonBody(req, action === 'track_visit' ? 1024 : 3 * 1024 * 1024);
+                if (!action && typeof jsonBody.action === 'string') action = jsonBody.action;
             }
+        } catch (error) {
+            if (error instanceof BodyReadError) return jsonResponse({ success: false, message: error.message }, error.status);
+            throw error;
         }
     }
 
@@ -111,6 +112,9 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
 
     if (action === 'get_replies') {
         if (req.method !== 'GET') return jsonResponse({ success: false, message: 'Method Not Allowed' }, 405);
+        if (!(await getPublicContent(env)).module_switches.contact) {
+            return jsonResponse({ success: false, message: '联系功能暂未开启。' }, 404);
+        }
         const msgs = await readKind<MsgItem[]>(env.DB, 'messages', []);
         const replies = (Array.isArray(msgs) ? msgs : [])
             .filter((m) => m && m.reply && m.public_reply)
@@ -136,23 +140,23 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
         const visitorHash = await hmacSha256Hex(`${today}|${ip}|${ua}`, secret);
         const keepAfter = formatLocalDate(Date.now() - 90 * 86400 * 1000, tz);
 
-        await updateKind<Record<string, { pv: number; uv_hashes?: string[] }>>(
+        await updateKind<Record<string, VisitStatsDay>>(
             env.DB,
             'stats',
             {},
             (stats) => {
-                const next: Record<string, { pv: number; uv_hashes?: string[] }> = {};
+                const next: Record<string, VisitStatsDay> = {};
                 for (const [d, v] of Object.entries(stats || {})) {
-                    if (d >= keepAfter && v && typeof v === 'object') next[d] = v;
+                    if (d >= keepAfter && d < today && v && typeof v === 'object') {
+                        next[d] = { pv: Number(v.pv || 0), uv_count: uniqueVisitors(v) };
+                    }
                 }
-                const dayRec = next[today] || { pv: 0, uv_hashes: [] };
-                dayRec.pv = Number(dayRec.pv || 0) + 1;
-                const hashes = Array.isArray(dayRec.uv_hashes) ? dayRec.uv_hashes : [];
-                if (hashes.length < 50000 && !hashes.includes(visitorHash)) {
+                const dayRec = stats?.[today];
+                const hashes = Array.isArray(dayRec?.uv_hashes) ? dayRec.uv_hashes.slice(0, 15_000) : [];
+                if (hashes.length < 15_000 && !hashes.includes(visitorHash)) {
                     hashes.push(visitorHash);
                 }
-                dayRec.uv_hashes = hashes;
-                next[today] = dayRec;
+                next[today] = { pv: Number(dayRec?.pv || 0) + 1, uv_hashes: hashes };
                 return next;
             },
             false
@@ -162,6 +166,9 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
 
     if (action === 'save_message') {
         if (req.method !== 'POST') return jsonResponse({ success: false, message: 'Method Not Allowed' }, 405);
+        if (!(await getPublicContent(env)).module_switches.contact) {
+            return jsonResponse({ success: false, message: '联系功能暂未开启。' }, 404);
+        }
         try {
             verifyOrigin(req);
         } catch (e) {
@@ -215,23 +222,25 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
             public_reply: false,
         };
 
-        const droppedImages: string[] = [];
-        await updateKind<MsgItem[]>(
-            env.DB,
-            'messages',
-            [],
-            (list) => {
-                const arr = Array.isArray(list) ? [item, ...list] : [item];
-                if (arr.length > 1000) {
-                    for (const old of arr.slice(1000)) {
-                        if (old?.image) droppedImages.push(old.image);
-                    }
-                    return arr.slice(0, 1000);
-                }
-                return arr;
-            },
-            false
-        );
+        let droppedImages: string[] = [];
+        let accepted = false;
+        try {
+            await updateKind<MsgItem[]>(env.DB, 'messages', [], (list) => {
+                const existing = Array.isArray(list) ? list : [];
+                const next = [item, ...existing].slice(0, 1000);
+                const imagesWithinLimit = !imageFile || next.filter((message) => message?.image).length <= 300;
+                accepted = imagesWithinLimit && new TextEncoder().encode(JSON.stringify(next)).length <= 1536 * 1024;
+                droppedImages = accepted ? existing.slice(999).map((old) => old?.image).filter(Boolean) : [];
+                return accepted ? next : existing;
+            });
+        } catch (error) {
+            if (imageFile) await env.MEDIA.delete(`private/msg_images/${imageFile}`).catch(() => {});
+            throw error;
+        }
+        if (!accepted) {
+            if (imageFile) await env.MEDIA.delete(`private/msg_images/${imageFile}`);
+            return jsonResponse({ success: false, message: '私信存储暂满，请稍后重试。' }, 429);
+        }
         for (const f of droppedImages) {
             if (/^msg_[a-f0-9]+\.(?:jpe?g|png|gif|webp)$/i.test(f)) {
                 await env.MEDIA.delete(`private/msg_images/${f}`);
@@ -264,7 +273,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
 
         if (action === 'get_overview') {
             const [stats, posts, photos, wall, guest, msgs, vrcSecret] = await Promise.all([
-                readKind<Record<string, { pv?: number; uv_hashes?: string[] }>>(env.DB, 'stats', {}),
+                readKind<Record<string, VisitStatsDay>>(env.DB, 'stats', {}),
                 readKind<PostItem[]>(env.DB, 'posts', []),
                 readKind<unknown[]>(env.DB, 'photos', []),
                 readKind<Array<{ status?: string; deleted?: boolean }>>(env.DB, 'wall', []),
@@ -277,7 +286,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
             let totalUv = 0;
             for (const v of Object.values(stats || {})) {
                 totalPv += Number(v?.pv || 0);
-                totalUv += Array.isArray(v?.uv_hashes) ? v.uv_hashes.length : 0;
+                totalUv += uniqueVisitors(v);
             }
             const todayRec = stats?.[todayKey] || { pv: 0, uv_hashes: [] };
             const series14d: Array<{ date: string; pv: number; uv: number }> = [];
@@ -287,14 +296,14 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 series14d.push({
                     date: dk,
                     pv: Number(r.pv || 0),
-                    uv: Array.isArray(r.uv_hashes) ? r.uv_hashes.length : 0,
+                    uv: uniqueVisitors(r),
                 });
             }
             return jsonResponse({
                 success: true,
                 data: {
                     today_pv: Number(todayRec.pv || 0),
-                    today_uv: Array.isArray(todayRec.uv_hashes) ? todayRec.uv_hashes.length : 0,
+                    today_uv: uniqueVisitors(todayRec),
                     total_pv: totalPv,
                     total_uv: totalUv,
                     series_14d: series14d,
@@ -329,12 +338,12 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
         }
 
         if (action === 'get_stats') {
-            const stats = await readKind<Record<string, { pv?: number; uv_hashes?: string[] }>>(env.DB, 'stats', {});
+            const stats = await readKind<Record<string, VisitStatsDay>>(env.DB, 'stats', {});
             const arr = Object.entries(stats || {})
                 .map(([date, v]) => ({
                     date,
                     pv: Number(v?.pv || 0),
-                    uv: Array.isArray(v?.uv_hashes) ? v.uv_hashes.length : 0,
+                    uv: uniqueVisitors(v),
                 }))
                 .sort((a, b) => a.date.localeCompare(b.date));
             return jsonResponse({ success: true, data: arr });
@@ -423,7 +432,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
             if (!/^backup_\d{8}_\d{6}_[a-f0-9]{8}\.json$/.test(file)) {
                 return jsonResponse({ success: false, message: '备份文件名格式无效。' }, 400);
             }
-            const payload = await getBackupPayload(env.DB, file);
+            const payload = await getBackupPayload(env, file);
             if (!payload) return jsonResponse({ success: false, message: '备份文件不存在。' }, 404);
             return new Response(payload, {
                 status: 200,
@@ -466,121 +475,23 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
     try {
         if (action === 'save_content') {
             const b = jsonBody || {};
-            const base = await getAdminContent(env);
-
-            if (typeof b.site_name === 'string') base.site_name = limitStr(b.site_name, 60) || base.site_name;
-            if (typeof b.title_prefix === 'string') base.title_prefix = limitStr(b.title_prefix, 60);
-            if (typeof b.title === 'string') base.title = limitStr(b.title, 100) || base.title;
-            if (typeof b.icp_text === 'string') base.icp_text = limitStr(b.icp_text, 120);
-            if (typeof b.intro === 'string') base.intro = limitStr(b.intro, 4000);
-            if (Array.isArray(b.intro_blocks)) base.intro_blocks = sanitizeIntroBlocks(b.intro_blocks);
-            if (typeof b.accent_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(b.accent_color.trim())) {
-                base.accent_color = b.accent_color.trim();
-            }
-            if (typeof b.theme_preset === 'string') base.theme_preset = sanitizeThemePreset(b.theme_preset);
-            if ('allow_visitor_theme' in b) base.allow_visitor_theme = Boolean(b.allow_visitor_theme);
-            if (b.module_switches && typeof b.module_switches === 'object') {
-                base.module_switches = sanitizeModuleSwitches({ ...base.module_switches, ...(b.module_switches as Record<string, unknown>) });
-            }
-            if (Array.isArray(b.home_layout)) {
-                base.home_layout = sanitizeHomeLayout(b.home_layout);
-                if (!('vrc_public' in b)) {
-                    const vrcBlock = base.home_layout.find((x) => x.id === 'vrc');
-                    if (vrcBlock) base.vrc_public = Boolean(vrcBlock.enabled);
-                }
-            }
-            if ('icp_url' in b) base.icp_url = safeUrl(b.icp_url, false, false);
-            if ('posts_enabled' in b) base.posts_enabled = Boolean(b.posts_enabled);
-            if ('project_link_confirm' in b) base.project_link_confirm = Boolean(b.project_link_confirm);
-            if ('vrc_public' in b) {
-                base.vrc_public = Boolean(b.vrc_public);
-                for (const blk of base.home_layout) {
-                    if (blk.id === 'vrc') blk.enabled = base.vrc_public;
-                }
-            }
-            if (b.vrc_settings && typeof b.vrc_settings === 'object') {
-                base.vrc_settings = sanitizeVrcSettings({ ...base.vrc_settings, ...(b.vrc_settings as Record<string, unknown>) });
-            }
-            if ('favorability_enabled' in b) base.favorability_enabled = Boolean(b.favorability_enabled);
-            if ('gradient_animate' in b) base.gradient_animate = Boolean(b.gradient_animate);
-            if (Array.isArray(b.gradient_colors)) {
-                const cols = b.gradient_colors
-                    .map((c) => String(c || '').trim())
-                    .filter((c) => /^#[0-9a-fA-F]{6}$/.test(c))
-                    .slice(0, 4);
-                if (cols.length >= 2) base.gradient_colors = cols;
-            }
-            if (b.announcement && typeof b.announcement === 'object') {
-                const a = b.announcement as Record<string, unknown>;
-                base.announcement = {
-                    enabled: Boolean(a.enabled),
-                    text: limitStr(a.text || '', 200),
-                    link: safeUrl(a.link, false, true),
-                };
-            }
-            if (Array.isArray(b.projects)) {
-                base.projects = b.projects.slice(0, 50).flatMap((p) => {
-                    if (!p || typeof p !== 'object') return [];
-                    const r = p as Record<string, unknown>;
-                    const title = limitStr(r.title || '', 80);
-                    const link = safeUrl(r.link, false, true);
-                    if (!title || !link) return [];
-                    return [{
-                        title,
-                        desc: limitStr(r.desc || '', 160),
-                        icon: limitStr(r.icon || 'link', 30) || 'link',
-                        link,
-                    }];
-                });
-            }
-            if (b.contact && typeof b.contact === 'object') {
-                const ctObj = b.contact as Record<string, unknown>;
-                base.contact = {
-                    qq: limitStr(ctObj.qq || '', 40),
-                    wechat: limitStr(ctObj.wechat || '', 60),
-                    email: limitStr(ctObj.email || '', 120),
-                    github: limitStr(ctObj.github || '', 160),
-                };
-            }
-            if (b.music_player && typeof b.music_player === 'object') {
-                const mp = b.music_player as Record<string, unknown>;
-                const mode = ['list', 'random', 'single'].includes(String(mp.mode)) ? String(mp.mode) : base.music_player.mode;
-                const playlist = Array.isArray(mp.playlist)
-                    ? mp.playlist.slice(0, 200).flatMap((s) => {
-                          if (!s || typeof s !== 'object') return [];
-                          const sr = s as Record<string, unknown>;
-                          const sUrl = safeUrl(sr.url, true, false);
-                          if (!sUrl) return [];
-                          return [{
-                              name: limitStr(sr.name || '未知歌曲', 120) || '未知歌曲',
-                              artist: limitStr(sr.artist || '未知歌手', 120) || '未知歌手',
-                              url: sUrl,
-                              cover: safeUrl(sr.cover, true, false),
-                          }];
-                      })
-                    : base.music_player.playlist;
-                base.music_player = {
-                    enabled: 'enabled' in mp ? Boolean(mp.enabled) : base.music_player.enabled,
-                    mode,
-                    playlist,
-                };
-            }
-            if (typeof b.bg_mode === 'string') {
-                if (b.bg_mode === 'default') {
-                    if (base.bg_image.startsWith('uploads/backgrounds/')) {
-                        await env.MEDIA.delete(base.bg_image);
+            let oldBackground = '';
+            const saved = await updateKind(
+                env.DB, 'content', {}, (current) => {
+                    const base = normalizeContent(current);
+                    oldBackground = '';
+                    // Media changes use their dedicated authenticated handlers.
+                    const { avatar, bg_image, bg_updated_at, favorability_rules, ...settings } = b;
+                    applyContentSettings(base, settings);
+                    if (b.bg_mode === 'default') {
+                        oldBackground = base.bg_image;
+                        base.bg_image = '';
+                        base.bg_updated_at = Math.floor(Date.now() / 1000);
                     }
-                    base.bg_mode = 'default';
-                    base.bg_image = '';
-                    base.bg_updated_at = Math.floor(Date.now() / 1000);
-                } else if (b.bg_mode === 'image') {
-                    base.bg_mode = 'image';
-                }
-            }
-            if ('bg_blur' in b) base.bg_blur = Math.max(0, Math.min(30, Math.trunc(Number(b.bg_blur) || 0)));
-            if ('bg_opacity' in b) base.bg_opacity = Math.max(0, Math.min(100, Math.trunc(Number(b.bg_opacity) || 72)));
-
-            const saved = await updateKind(env.DB, 'content', base, () => base, true, '保存站点设置前');
+                    return base;
+                }, true, '保存站点设置前'
+            );
+            if (oldBackground.startsWith('uploads/backgrounds/')) await env.MEDIA.delete(oldBackground);
             await logOperation(env, ip, session.username, 'save_content', '更新站点设置', 'ok');
             return jsonResponse({ success: true, message: '站点设置已保存。', data: saved });
         }
@@ -625,16 +536,18 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
 
         if (action === 'upload_post_cover') {
             const img = await readImageFile('cover', 8 * 1024 * 1024);
-            const relPath = `uploads/post_covers/cover_${randomHex(8)}.${img.ext}`;
-            await env.MEDIA.put(relPath, img.bytes, { httpMetadata: { contentType: img.mime } });
+            const name = `cover_${randomHex(8)}.${img.ext}`;
+            const relPath = postMediaUrl(name);
+            await env.MEDIA.put(`private/post_covers/${name}`, img.bytes, { httpMetadata: { contentType: img.mime } });
             await logOperation(env, ip, session.username, 'upload_post_cover', relPath, 'ok');
             return jsonResponse({ success: true, message: '封面图上传成功。', data: { url: relPath } });
         }
 
         if (action === 'upload_post_image') {
             const img = await readImageFile('image', 8 * 1024 * 1024);
-            const relPath = `uploads/post_images/pimg_${randomHex(8)}.${img.ext}`;
-            await env.MEDIA.put(relPath, img.bytes, { httpMetadata: { contentType: img.mime } });
+            const name = `pimg_${randomHex(8)}.${img.ext}`;
+            const relPath = postMediaUrl(name);
+            await env.MEDIA.put(`private/post_images/${name}`, img.bytes, { httpMetadata: { contentType: img.mime } });
             await logOperation(env, ip, session.username, 'upload_post_image', relPath, 'ok');
             return jsonResponse({ success: true, message: '插图上传成功。', data: { url: relPath } });
         }
@@ -659,7 +572,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
             const coverRaw = safeUrl(b.cover, true, false);
             let savedPost: PostItem | null = null;
 
-            const updatedPosts = await updateKind<PostItem[]>(
+            await updateKind<PostItem[]>(
                 env.DB,
                 'posts',
                 [],
@@ -694,7 +607,6 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 '保存文章前'
             );
 
-            await syncPostCoversVisibility(env, updatedPosts);
             await logOperation(env, ip, session.username, 'save_post', `${title} (${id})`, 'ok');
             return jsonResponse({ success: true, message: '帖子已保存。', data: savedPost });
         }
@@ -702,7 +614,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
         if (action === 'delete_post') {
             const id = String(jsonBody?.id || '');
             let found = false;
-            const nextPosts = await updateKind<PostItem[]>(
+            await updateKind<PostItem[]>(
                 env.DB,
                 'posts',
                 [],
@@ -718,7 +630,6 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 '删除文章前'
             );
             if (!found) return jsonResponse({ success: false, message: '帖子不存在。' }, 404);
-            await syncPostCoversVisibility(env, nextPosts);
             await logOperation(env, ip, session.username, 'delete_post', id, 'ok');
             return jsonResponse({ success: true, message: '帖子已删除。' });
         }
@@ -747,7 +658,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
         if (action === 'batch_update_posts_status') {
             const ids = new Set(Array.isArray(jsonBody?.ids) ? jsonBody!.ids.map(String) : []);
             const published = Boolean(jsonBody?.published);
-            const nextPosts = await updateKind<PostItem[]>(
+            await updateKind<PostItem[]>(
                 env.DB,
                 'posts',
                 [],
@@ -755,13 +666,12 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 true,
                 '批量更新文章状态前'
             );
-            await syncPostCoversVisibility(env, nextPosts);
             return jsonResponse({ success: true, message: '批量状态更新完成。' });
         }
 
         if (action === 'batch_delete_posts') {
             const ids = new Set(Array.isArray(jsonBody?.ids) ? jsonBody!.ids.map(String) : []);
-            const nextPosts = await updateKind<PostItem[]>(
+            await updateKind<PostItem[]>(
                 env.DB,
                 'posts',
                 [],
@@ -769,7 +679,6 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 true,
                 '批量删除文章前'
             );
-            await syncPostCoversVisibility(env, nextPosts);
             return jsonResponse({ success: true, message: '已批量删除所选帖子。' });
         }
 
@@ -905,7 +814,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
 
         if (action === 'export_backup') {
             const note = limitStr(jsonBody?.note || '后台手动备份', 100);
-            const data = await exportFullBackup(env.DB, note);
+            const data = await exportFullBackup(env, note);
             await logOperation(env, ip, session.username, 'export_backup', data.filename, 'ok');
             return jsonResponse({ success: true, message: '备份已生成。', data });
         }
@@ -920,7 +829,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 }
                 rawJson = await uploaded.text();
             } else if (existingFile) {
-                rawJson = (await getBackupPayload(env.DB, existingFile)) || '';
+                rawJson = (await getBackupPayload(env, existingFile)) || '';
                 if (!rawJson) return jsonResponse({ success: false, message: '指定的备份文件不存在。' }, 422);
             } else {
                 return jsonResponse({ success: false, message: '请上传备份文件或选择已有备份。' }, 422);
@@ -932,39 +841,37 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
             } catch {
                 return jsonResponse({ success: false, message: '备份文件 JSON 解析失败。' }, 422);
             }
-            if (parsed.format !== 'liquidhome-backup-v1' || !parsed.data || typeof parsed.data !== 'object') {
+            if (!parsed || parsed.format !== 'liquidhome-backup-v1' || !parsed.data || typeof parsed.data !== 'object' || Array.isArray(parsed.data)) {
                 return jsonResponse({ success: false, message: '不支持的备份文件格式。' }, 422);
             }
             const actualSum = await sha256Hex(JSON.stringify(parsed.data));
-            if (parsed.checksum && parsed.checksum !== actualSum) {
+            if (typeof parsed.checksum !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.checksum) || !timingSafeEqual(parsed.checksum, actualSum)) {
                 return jsonResponse({ success: false, message: '备份校验和（checksum）不匹配，文件可能已损坏。' }, 422);
             }
 
-            for (const kind of BACKUP_KINDS) {
-                if (!(kind in parsed.data)) continue;
+            const staged: Array<[string, unknown]> = [];
+            try {
+                for (const kind of BACKUP_KINDS) {
+                    if (Object.hasOwn(parsed.data, kind)) staged.push([kind, sanitizeRestoredKind(kind, parsed.data[kind])]);
+                }
+            } catch (error) {
+                return jsonResponse({ success: false, message: (error as Error).message }, 422);
+            }
+            if (!staged.length) return jsonResponse({ success: false, message: '备份中没有可恢复的数据。' }, 422);
+            for (const [kind] of staged) {
                 const current = await readKind<unknown>(env.DB, kind, null);
                 if (current !== null && kind !== 'stats') {
                     await insertSnapshot(env.DB, kind, current, '恢复整站备份前');
                 }
-                let val = parsed.data[kind];
-                if (kind === 'content' && val && typeof val === 'object') {
-                    val = normalizeContent(val as Record<string, unknown>);
-                } else if (kind === 'posts' && Array.isArray(val)) {
-                    val = val.map((p) => {
-                        if (!p || typeof p !== 'object') return p;
-                        const rec = p as Record<string, unknown>;
-                        return { ...rec, content: sanitizeHtml(rec.content || '') };
-                    });
-                }
-                await writeKind(env.DB, kind, val);
             }
+            await writeKindsAtomic(env.DB, staged);
             await logOperation(env, ip, session.username, 'restore_backup', existingFile || 'uploaded', 'ok');
             return jsonResponse({ success: true, message: '备份已恢复，恢复前的数据已自动存入历史快照。' });
         }
 
         if (action === 'delete_backup') {
             const file = String(jsonBody?.file || '');
-            if (!(await deleteBackup(env.DB, file))) {
+            if (!(await deleteBackup(env, file))) {
                 return jsonResponse({ success: false, message: '备份文件名无效或不存在。' }, 422);
             }
             return jsonResponse({ success: true, message: '备份文件已删除。' });

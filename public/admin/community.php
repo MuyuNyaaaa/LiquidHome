@@ -52,6 +52,10 @@ function lh_wall_public_item(array $item, string $visitor): array
 try {
     $action = (string) ($_GET['action'] ?? 'list');
     $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
+    if ((($method === 'GET' && $action === 'list') || ($method === 'POST' && in_array($action, ['submit', 'react'], true)))
+        && empty(lh_public_content()['module_switches']['community'])) {
+        lh_json_response(['success' => false, 'message' => '留言墙暂未开启。'], 404);
+    }
 
     if ($method === 'GET' && $action === 'list') {
         $visitor = lh_wall_visitor();
@@ -136,7 +140,8 @@ try {
             lh_json_response(['success' => false, 'message' => '不支持的互动表情。'], 422);
         }
         $result = null;
-        lh_update('wall', static function (array $items) use ($id, $emoji, $visitor, &$result): array {
+        $full = false;
+        lh_update('wall', static function (array $items) use ($id, $emoji, $visitor, &$result, &$full): array {
             foreach ($items as &$item) {
                 if (!is_array($item) || ($item['id'] ?? '') !== $id || ($item['visibility'] ?? '') !== 'public' || ($item['status'] ?? '') !== 'approved' || !empty($item['deleted'])) {
                     continue;
@@ -146,6 +151,10 @@ try {
                 if (in_array($emoji, $votes, true)) {
                     $votes = array_values(array_diff($votes, [$emoji]));
                 } else {
+                    if (!$votes && count((array) ($item['votes'] ?? [])) >= 1000) {
+                        $full = true;
+                        return $items;
+                    }
                     $votes[] = $emoji;
                 }
                 if ($votes) {
@@ -162,6 +171,9 @@ try {
             }
             return $items;
         });
+        if ($full) {
+            lh_json_response(['success' => false, 'message' => '留言互动存储暂满。'], 429);
+        }
         lh_json_response(['success' => true, 'data' => $result]);
     }
 
