@@ -43,3 +43,11 @@ jobs:
 
       - name: Run runtime security & E2E integration suite (SQLite + File)
         run: node scripts/ci-e2e.mjs
+
+      - name: Install Cloudflare Worker devDependencies
+        run: npm ci
+
+      - name: Typecheck & Cloudflare Workers (D1 + R2) E2E suite
+        run: |
+          npm run cf:typecheck
+          npm run cf:e2e

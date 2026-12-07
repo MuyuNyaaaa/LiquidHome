@@ -26,7 +26,7 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
     <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');var th=localStorage.getItem('gSiteTheme');if(th&&th!=='liquid-glass')r.setAttribute('data-g-theme',th);}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
     <link rel="stylesheet" href="../style/admin-glass.css?v=20261208-1">
-    <script src="assets/admin-app.js?v=20261208-1" defer></script>
+    <script src="assets/admin-app.js?v=20261208-2" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -543,17 +543,18 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
             <!-- 7. 邮件通知 -->
             <section class="lh-section" data-pane="smtp" hidden>
                 <div class="lh-card">
-                    <h2 class="lh-card-title">SMTP 发信配置</h2>
-                    <p class="lh-card-desc">密码不会在接口明文回传；也支持在部署环境的 <code>.env</code> 中通过 <code>SMTP_*</code> 变量注入。</p>
+                    <h2 class="lh-card-title" id="smtpCardTitle">SMTP 发信配置</h2>
+                    <p class="lh-card-desc" id="smtpCardDesc">密码不会在接口明文回传；也支持在部署环境的 <code>.env</code> 中通过 <code>SMTP_*</code> 变量注入。</p>
+                    <div class="lh-alert" id="cfMailAlert" hidden>当前运行在 Cloudflare 无服务器模式，已自动切换为 <strong>Resend HTTP 邮件 API</strong>（免费 3,000 封/月）。只需填写 Resend API Key 与已验证域名发件邮箱即可发送访客回复与 VRChat 告警邮件。</div>
                     <div class="lh-row" style="margin-bottom:14px;"><label class="lh-switch"><input type="checkbox" id="smtpEnabled"><span>启用邮件回复通知</span></label></div>
-                    <div class="lh-grid-3">
+                    <div class="lh-grid-3" data-smtp-only>
                         <div class="lh-field"><label>SMTP 主机</label><input class="lh-input" id="smtpHost" placeholder="smtp.example.com"></div>
                         <div class="lh-field"><label>端口</label><input class="lh-input" id="smtpPort" type="number" value="465"></div>
                         <div class="lh-field"><label>加密方式</label><select class="lh-select" id="smtpEnc"><option value="ssl">SSL (465)</option><option value="tls">STARTTLS (587)</option><option value="none">不加密</option></select></div>
                     </div>
                     <div class="lh-grid-2">
-                        <div class="lh-field"><label>SMTP 账号</label><input class="lh-input" id="smtpUser"></div>
-                        <div class="lh-field"><label>授权码 / 密码（留空不修改）</label><input class="lh-input" id="smtpPass" type="password" autocomplete="new-password" placeholder="••••••••"></div>
+                        <div class="lh-field" data-smtp-only><label>SMTP 账号</label><input class="lh-input" id="smtpUser"></div>
+                        <div class="lh-field"><label id="smtpPassLabel">授权码 / 密码（留空不修改）</label><input class="lh-input" id="smtpPass" type="password" autocomplete="new-password" placeholder="••••••••"></div>
                         <div class="lh-field"><label>发件人名称</label><input class="lh-input" id="smtpFromName"></div>
                         <div class="lh-field"><label>发件人邮箱</label><input class="lh-input" id="smtpFromEmail"></div>
                     </div>

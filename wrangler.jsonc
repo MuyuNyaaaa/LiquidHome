@@ -1,0 +1,36 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "liquid-home",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2025-12-01",
+  "build": {
+    "command": "node scripts/build-cf-assets.mjs"
+  },
+  "assets": {
+    "directory": "./.cf-assets",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": [
+      "/",
+      "/admin/*",
+      "/post.php",
+      "/uploads/*",
+      "/index.php"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "liquidhome-db"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "liquidhome-media"
+    }
+  ],
+  "vars": {
+    "APP_TIMEZONE": "Asia/Shanghai"
+  }
+}

@@ -22,3 +22,9 @@ vrc-cloud-bridge/data/
 *.bak
 .DS_Store
 Thumbs.db
+
+# Cloudflare Workers 本地构建产物与依赖
+node_modules/
+.wrangler/
+.cf-assets/
+worker/src/generated/

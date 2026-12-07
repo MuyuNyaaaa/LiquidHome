@@ -1,0 +1,17 @@
+{
+  "name": "liquid-home",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "cf:prepare": "node scripts/build-cf-assets.mjs",
+    "cf:typecheck": "node scripts/build-cf-assets.mjs && tsc --noEmit",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "wrangler deploy",
+    "cf:e2e": "node scripts/cf-e2e.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5",
+    "typescript": "^5.7",
+    "wrangler": "^4"
+  }
+}

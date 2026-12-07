@@ -203,18 +203,34 @@
         }
 
         const env = d.env || {};
-        const driverLabels = { mysql: 'MySQL / MariaDB', sqlite: 'SQLite 3', file: '本地隔离 JSON 文件' };
-        const items = [
-            ['PHP 版本', env.php_version || '--', true],
-            ['存储引擎', driverLabels[env.storage_driver] || env.storage_driver || '本地文件', true],
-            ['数据隔离 (storage/)', env.storage_isolated ? '已隔离于 Web 根外' : '警告：在 Web 根内', !!env.storage_isolated],
-            ['storage/ 可写', env.storage_writable ? '正常' : '不可写', !!env.storage_writable],
-            ['uploads/ 可写', env.uploads_writable ? '正常' : '不可写', !!env.uploads_writable],
-            ['GD 缩略图扩展', env.gd_enabled ? (env.webp_enabled ? '支持 WebP' : '支持 PNG') : '未开启', !!env.gd_enabled],
-            ['OpenSSL 扩展', env.openssl_enabled ? '正常' : '未开启', !!env.openssl_enabled],
-            ['Mbstring / Fileinfo', (env.mbstring_enabled && env.fileinfo_enabled) ? '正常' : '部分缺失', !!(env.mbstring_enabled && env.fileinfo_enabled)],
-            ['VRChat Bridge', d.vrc_secret_configured ? '已配置密钥' : '未配置密钥', true],
-        ];
+        const isCf = env.runtime === 'cloudflare';
+        const driverLabels = {
+            mysql: 'MySQL / MariaDB',
+            sqlite: 'SQLite 3',
+            file: '本地隔离 JSON 文件',
+            'cloudflare-d1': 'Cloudflare D1 (SQLite)',
+        };
+        const items = isCf
+            ? [
+                ['运行环境', 'Cloudflare Workers (Serverless)', true],
+                ['程序版本', env.app_version || '2.0.0-cf', true],
+                ['数据库引擎', driverLabels[env.storage_driver] || 'Cloudflare D1', true],
+                ['媒体存储', 'Cloudflare R2 对象存储', true],
+                ['前端缩略图/去 EXIF', '浏览器端 WebP 预处理已就绪', true],
+                ['发信通道', 'Resend HTTP 邮件 API', true],
+                ['VRChat Bridge', d.vrc_secret_configured ? '已配置密钥' : '未配置密钥', true],
+            ]
+            : [
+                ['PHP 版本', env.php_version || '--', true],
+                ['存储引擎', driverLabels[env.storage_driver] || env.storage_driver || '本地文件', true],
+                ['数据隔离 (storage/)', env.storage_isolated ? '已隔离于 Web 根外' : '警告：在 Web 根内', !!env.storage_isolated],
+                ['storage/ 可写', env.storage_writable ? '正常' : '不可写', !!env.storage_writable],
+                ['uploads/ 可写', env.uploads_writable ? '正常' : '不可写', !!env.uploads_writable],
+                ['GD 缩略图扩展', env.gd_enabled ? (env.webp_enabled ? '支持 WebP' : '支持 PNG') : '未开启', !!env.gd_enabled],
+                ['OpenSSL 扩展', env.openssl_enabled ? '正常' : '未开启', !!env.openssl_enabled],
+                ['Mbstring / Fileinfo', (env.mbstring_enabled && env.fileinfo_enabled) ? '正常' : '部分缺失', !!(env.mbstring_enabled && env.fileinfo_enabled)],
+                ['VRChat Bridge', d.vrc_secret_configured ? '已配置密钥' : '未配置密钥', true],
+            ];
         $('#envChecks').innerHTML = items.map(([label, val, ok]) =>
             `<div class="lh-env-item"><span>${esc(label)}</span><span class="lh-badge ${ok ? 'lh-badge-ok' : 'lh-badge-warn'}">${esc(val)}</span></div>`
         ).join('');
@@ -1496,13 +1512,42 @@
             renderAlbums();
         });
 
+        const makeWebpVariant = async (file, maxDim, quality) => {
+            if (/gif/i.test(file.type || '') || typeof createImageBitmap !== 'function') return null;
+            try {
+                const bmp = await createImageBitmap(file);
+                const maxSide = Math.max(bmp.width, bmp.height);
+                if (!maxSide) { bmp.close?.(); return null; }
+                const scale = Math.min(1, maxDim / maxSide);
+                const w = Math.max(1, Math.round(bmp.width * scale));
+                const h = Math.max(1, Math.round(bmp.height * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) { bmp.close?.(); return null; }
+                ctx.drawImage(bmp, 0, 0, w, h);
+                bmp.close?.();
+                const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
+                return blob && blob.size > 0 ? new File([blob], `${file.name.replace(/\.[^.]+$/, '')}.webp`, { type: 'image/webp' }) : null;
+            } catch {
+                return null;
+            }
+        };
+
         const uploadBatchToTarget = async (files, ai, ni = null) => {
             const list = Array.from(files || []).filter((f) => /^image\/(jpeg|png|gif|webp)$/i.test(f.type || ''));
             if (!list.length) return;
             const fd = new FormData();
             fd.append('action', 'upload');
             fd.append('csrf_token', csrfToken);
-            list.slice(0, 8).forEach((f) => fd.append('images[]', f));
+            for (const f of list.slice(0, 8)) {
+                fd.append('images[]', f);
+                const th = await makeWebpVariant(f, 800, 0.84);
+                const pv = await makeWebpVariant(f, 2400, 0.88);
+                fd.append('thumbs[]', th || new Blob(), th ? th.name : 'empty');
+                fd.append('previews[]', pv || new Blob(), pv ? pv.name : 'empty');
+            }
             try {
                 const res = await request('photo-wall.php', { method: 'POST', body: fd });
                 if (ni !== null) {
@@ -2476,17 +2521,32 @@
         }
     }
 
-    // ---------- 7. SMTP ----------
+    // ---------- 7. SMTP / Resend 邮件通知 ----------
     async function loadSmtp() {
         const res = await request('api.php?action=get_smtp');
         const s = res.data;
+        const isCf = s.runtime === 'cloudflare' || s.provider === 'resend';
+        state.mailRuntime = isCf ? 'cloudflare' : 'php';
+        if ($('#cfMailAlert')) $('#cfMailAlert').hidden = !isCf;
+        $$('[data-smtp-only]').forEach((el) => { el.hidden = isCf; });
+        if ($('#smtpCardTitle')) $('#smtpCardTitle').textContent = isCf ? 'Resend 邮件通知配置' : 'SMTP 发信配置';
+        if ($('#smtpCardDesc')) {
+            $('#smtpCardDesc').innerHTML = isCf
+                ? '密钥不会在接口明文回传；也支持在 Cloudflare Worker 环境变量中通过 <code>RESEND_API_KEY</code> 与 <code>RESEND_FROM_EMAIL</code> 注入。'
+                : '密码不会在接口明文回传；也支持在部署环境的 <code>.env</code> 中通过 <code>SMTP_*</code> 变量注入。';
+        }
+        if ($('#smtpPassLabel')) $('#smtpPassLabel').textContent = isCf ? 'Resend API Key（留空不修改）' : '授权码 / 密码（留空不修改）';
+        if ($('#smtpTestTo')) $('#smtpTestTo').placeholder = isCf ? '测试收件邮箱（必填或留空发到发件邮箱）' : '测试收件箱（留空只测握手登录）';
+
         $('#smtpEnabled').checked = !!s.enabled;
         $('#smtpHost').value = s.host || '';
         $('#smtpPort').value = s.port || 465;
         $('#smtpEnc').value = s.encryption || 'ssl';
         $('#smtpUser').value = s.username || '';
         $('#smtpPass').value = '';
-        $('#smtpPass').placeholder = s.has_password ? '已保存（留空则保持不变）' : '输入授权码或密码';
+        $('#smtpPass').placeholder = s.has_password
+            ? '已保存（留空则保持不变）'
+            : (isCf ? 're_xxxxxxxxxxxxxxxx' : '输入授权码或密码');
         $('#smtpFromName').value = s.from_name || '';
         $('#smtpFromEmail').value = s.from_email || '';
     }
@@ -2498,6 +2558,7 @@
                     method: 'POST',
                     json: {
                         enabled: $('#smtpEnabled').checked,
+                        provider: state.mailRuntime === 'cloudflare' ? 'resend' : 'smtp',
                         host: $('#smtpHost').value.trim(),
                         port: parseInt($('#smtpPort').value, 10) || 465,
                         encryption: $('#smtpEnc').value,
@@ -2507,7 +2568,7 @@
                         from_email: $('#smtpFromEmail').value.trim(),
                     },
                 });
-                toast('SMTP 配置已保存');
+                toast(state.mailRuntime === 'cloudflare' ? 'Resend 配置已保存' : 'SMTP 配置已保存');
                 await loadSmtp();
             } catch (e) { toast(e.message, true); }
         });
