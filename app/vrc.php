@@ -152,7 +152,14 @@ function lh_vrc_public_status(array $cache, ?int $now = null, ?array $vrcSetting
 
         $profile['status_description'] = ($live && $showDesc) ? lh_vrc_text($source['status_description'] ?? '', 180) : '';
         $profile['session_seconds'] = ($live && $showDuration) ? lh_vrc_seconds($source['session_seconds'] ?? null, 864000) : null;
-        $profile['today_seconds'] = (!$stealth && $showDuration) ? lh_vrc_seconds($source['today_seconds'] ?? null, 86400) : null;
+        if (!$stealth && $showDuration) {
+            $rawToday = lh_vrc_seconds($source['today_seconds'] ?? null, 86400);
+            $todayHistKey = date('Y-m-d', $now);
+            $todayHist = max(0, min(86400, (int) ($cache['daily_history'][$todayHistKey] ?? 0)));
+            $profile['today_seconds'] = ($rawToday === null && $todayHist === 0) ? null : max((int) ($rawToday ?? 0), $todayHist);
+        } else {
+            $profile['today_seconds'] = null;
+        }
     }
 
     $heatmap = [];

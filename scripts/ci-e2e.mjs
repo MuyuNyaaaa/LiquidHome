@@ -472,8 +472,35 @@ async function runDriverSuite(driver) {
     assert.equal((await anon.request('POST', '/admin/vrc-ingest.php?action=import_history', { body: pHist2.b, headers: pHist2.h })).status, 200);
     const afterHistSt = (await anon.request('GET', '/admin/vrc-status.php')).json().data;
     assert.ok(afterHistSt.week_seconds >= 9000, 'Heatmap week_seconds should include imported days');
+    assert.ok(afterHistSt.profile.today_seconds >= 3600, 'Imported today history should sync profile.today_seconds');
     const demoWorld = (afterHistSt.top_worlds || []).find((w) => w.name === 'Demo Hub World');
     assert.ok(demoWorld && demoWorld.visits === 4 && demoWorld.seconds === 5400, 'Repeated merge import must stay idempotent');
+
+    // Restarted bridge pushing smaller today_seconds must preserve imported today total and add positive deltas
+    const hb1 = signVrc({
+        display_name: 'DemoVrcUser',
+        status: 'active',
+        instance_privacy: 'invite_plus',
+        world_label: 'Secret Room',
+        session_seconds: 120,
+        today_seconds: 120,
+        ttl_seconds: 120,
+    }, 6);
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: hb1.b, headers: hb1.h })).status, 200);
+    const hb2 = signVrc({
+        display_name: 'DemoVrcUser',
+        status: 'active',
+        instance_privacy: 'invite_plus',
+        world_label: 'Secret Room',
+        session_seconds: 240,
+        today_seconds: 240,
+        ttl_seconds: 120,
+    }, 7);
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php', { body: hb2.b, headers: hb2.h })).status, 200);
+    const afterHbRaw = (await anon.request('GET', '/admin/vrc-status.php')).text();
+    assert.ok(!afterHbRaw.includes('_raw_bridge_today'), 'Internal delta tracker must never leak publicly');
+    const afterHbSt = JSON.parse(afterHbRaw).data;
+    assert.ok(afterHbSt.profile.today_seconds >= 3720, 'Live heartbeat delta must accumulate on top of imported today_seconds');
 
     // 8. Backup XSS sanitization + retraction + password rotation session invalidation
     const bkName = (await admin.request('POST', '/admin/api.php?action=export_backup', { json: { note: 'ci' }, headers: { 'X-CSRF-Token': csrf } })).json().data.filename;

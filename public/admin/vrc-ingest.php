@@ -354,6 +354,11 @@ if ($action === 'import_history') {
             if (!isset($prev['configured'])) {
                 $prev['configured'] = true;
             }
+            if (isset($prev['profile']) && is_array($prev['profile']) && isset($hist[$todayKey])) {
+                $prev['profile']['today_seconds'] = $mode === 'replace'
+                    ? (int) $hist[$todayKey]
+                    : max((int) ($prev['profile']['today_seconds'] ?? 0), (int) $hist[$todayKey]);
+            }
             $prev['_recent_sigs'] = $recent;
             $prev['daily_history'] = $hist;
             $prev['world_stats'] = $worldStats;
@@ -480,10 +485,22 @@ try {
             $recent = array_slice($recent, -100, null, true);
         }
 
-        // 近 60 天每日在线时长历史（用于热力图）
+        // 近 60 天每日在线时长历史（并与重启/导入后的今日累计联动）
         $hist = is_array($prev['daily_history'] ?? null) ? $prev['daily_history'] : [];
         $todayKey = date('Y-m-d', $now);
-        $hist[$todayKey] = max((int) ($hist[$todayKey] ?? 0), $todaySeconds);
+        $prevTime = !empty($prev['updated_at']) ? (int) strtotime((string) $prev['updated_at']) : 0;
+        $prevUpdatedDay = $prevTime > 0 ? date('Y-m-d', $prevTime) : '';
+        $rawBridge = is_array($prev['_raw_bridge_today'] ?? null) ? $prev['_raw_bridge_today'] : null;
+        if ($rawBridge !== null && (string) ($rawBridge['date'] ?? '') === $todayKey) {
+            $prevRaw = max(0, (int) ($rawBridge['seconds'] ?? 0));
+            $liveDelta = $todaySeconds >= $prevRaw ? min(600, $todaySeconds - $prevRaw) : min(600, $todaySeconds);
+        } else {
+            $liveDelta = ($status !== 'offline' && $prevUpdatedDay === $todayKey && $prevTime > 0 && $now >= $prevTime)
+                ? min(600, $now - $prevTime)
+                : 0;
+        }
+        $effectiveToday = min(86400, max((int) ($hist[$todayKey] ?? 0) + $liveDelta, $todaySeconds));
+        $hist[$todayKey] = $effectiveToday;
         ksort($hist);
         if (count($hist) > 60) {
             $hist = array_slice($hist, -60, null, true);
@@ -493,7 +510,6 @@ try {
         $worldStats = is_array($prev['world_stats'] ?? null) ? $prev['world_stats'] : [];
         $isPublicRoom = $status !== 'offline' && $worldLabel !== '' && in_array($instancePrivacy, ['public', 'group_public', 'friends_plus', ''], true);
         if ($isPublicRoom) {
-            $prevTime = !empty($prev['updated_at']) ? (int) strtotime((string) $prev['updated_at']) : 0;
             $delta = ($prevTime > 0 && $now >= $prevTime) ? min(600, $now - $prevTime) : 0;
             $prevWorld = is_array($prev['profile'] ?? null) ? (string) ($prev['profile']['world_label'] ?? '') : '';
             $entry = is_array($worldStats[$worldLabel] ?? null) ? $worldStats[$worldLabel] : ['visits' => 0, 'seconds' => 0];
@@ -509,6 +525,8 @@ try {
         }
 
         $next = $cache;
+        $next['profile']['today_seconds'] = $effectiveToday;
+        $next['_raw_bridge_today'] = ['date' => $todayKey, 'seconds' => $todaySeconds];
         $next['_recent_sigs'] = $recent;
         $next['daily_history'] = $hist;
         $next['world_stats'] = $worldStats;
