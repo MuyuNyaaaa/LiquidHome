@@ -2,10 +2,10 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../app/bootstrap.php';
 $post = null;
-$siteName = 'LiquidHome';
+$siteName = 'XiGua_Ohh';
 try {
     $siteContent = lh_public_content();
-    $siteName = (string) ($siteContent['site_name'] ?? 'LiquidHome');
+    $siteName = (string) ($siteContent['site_name'] ?? 'XiGua_Ohh');
     if (!empty($siteContent['posts_enabled'])) {
         foreach (lh_public_posts() as $candidate) {
             if (($candidate['id'] ?? '') === ($_GET['id'] ?? '')) { $post = $candidate; break; }
@@ -40,33 +40,34 @@ header('Cache-Control: no-cache');
     <link rel="stylesheet" href="style/pages.css?v=20261207-1">
     <link rel="stylesheet" href="style/music-player.css?v=6">
     <link rel="stylesheet" href="style/experience.css?v=20261006-3">
-    <link rel="stylesheet" href="style/features.css?v=20261207-1"><link rel="stylesheet" href="style/netease-player.css?v=20261012-4">
+    <link rel="stylesheet" href="style/features.css?v=20261207-4"><link rel="stylesheet" href="style/netease-player.css?v=20261012-4">
     <script src="js/site-experience.js?v=20261006-2" defer></script>
     <script src="js/site-library.js?v=20261011-2" defer></script>
     <script src="js/site-search.js?v=20261008" defer></script>
-    <script src="js/post-tools.js?v=20261207-1" defer></script>
+    <script src="js/post-tools.js?v=20261207-4" defer></script>
     <script src="js/community.js?v=20261008" defer></script>
     <script src="js/pwa.js?v=20261013-3" defer></script>
 
     <link rel="stylesheet" href="style/glass-tokens.css?v=1.0.0">
-    <link rel="stylesheet" href="style/glass.css?v=20261207-2">
-    <script src="js/glass.js?v=20261207-2" defer></script>
+    <link rel="stylesheet" href="style/glass.css?v=20261207-4">
+    <script src="js/glass.js?v=20261207-3" defer></script>
 </head>
 <body class="inner-page">
     <a class="skip-link" id="skipLink" href="#pageContent">跳到主要内容</a>
     <header class="xh-top-nav is-scrolled" id="topNav"><div class="xh-top-nav-inner">
-        <a class="xh-nav-brand" href="index.html" aria-label="返回首页"><span class="xh-nav-brand-text">LiquidHome</span></a>
+        <a class="xh-nav-brand" href="index.html" aria-label="返回首页"><span class="xh-nav-brand-text">XiGua_Ohh</span></a>
         <button class="xh-nav-toggle" id="topNavToggle" type="button" aria-expanded="false" aria-controls="topNavLinks" aria-label="打开导航菜单"><span></span><span></span><span></span></button>
         <nav class="xh-nav-links" id="topNavLinks" aria-label="主导航"><a class="xh-nav-link" href="index.html">首页</a><a class="xh-nav-link is-active" href="posts.html">帖子</a><a class="xh-nav-link" href="photowall.html">照片墙</a><a class="xh-nav-link" href="favorability.html">好感度查询</a><a class="xh-nav-link" href="community.html">留言墙</a><a class="xh-nav-link" href="contact.html">联系</a></nav>
     </div></header>
     <main class="page-shell" id="pageContent">
-        <article class="standalone-post feature-surface">
-            <h1><?= $escape($title) ?></h1>
+        <article class="standalone-post feature-surface" data-has-ssr-title="1">
+            <div class="standalone-post-nav"><a class="post-back-pill" href="posts.html">← 返回帖子列表</a></div>
+            <h1 class="standalone-post-ssr-title"><?= $escape($title) ?></h1>
             <p class="standalone-post-meta"><?= $escape($post['created_at'] ?? '') ?><?= $description ? ' · ' . $escape($description) : '' ?></p>
             <?php if ($post): ?>
             <div id="standalonePostContent" data-post-id="<?= $escape($post['id']) ?>"><p class="feature-empty">正在读取帖子…</p></div>
             <?php else: ?><p class="feature-empty">帖子不存在、尚未公开或已被移除。</p><?php endif; ?>
-            <a class="feature-button" href="posts.html">返回帖子列表</a>
+            <div class="standalone-post-nav" style="margin-top:26px;margin-bottom:0;"><a class="post-back-pill" href="posts.html">← 返回全部帖子</a></div>
         </article>
         <footer class="site-footer"><span class="lh-icp-slot">Powered by LiquidHome · by XiGua_Ohh</span></footer>
     </main><script src="js/top-nav.js?v=20261006" defer></script>
