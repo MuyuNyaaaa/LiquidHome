@@ -1,6 +1,8 @@
 FROM php:8.3-fpm-alpine
 
 LABEL org.opencontainers.image.title="LiquidHome" \
+      org.opencontainers.image.authors="XiGua_Ohh" \
+      org.opencontainers.image.source="https://github.com/XiGuaOhh/LiquidHome" \
       org.opencontainers.image.description="Liquid Glass Personal Homepage with isolated storage" \
       org.opencontainers.image.licenses="MIT"
 

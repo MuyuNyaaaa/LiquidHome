@@ -120,20 +120,20 @@ function lh_sanitize_vrc_settings(array $raw): array
 function lh_default_content(): array
 {
     return [
-        'site_name'         => 'LiquidHome',
+        'site_name'         => 'XiGua_Ohh',
         'title_prefix'      => '欢迎来到',
-        'title'             => '我的个人主页',
-        'intro'             => "你好，这里是我的个人主页。\n可以在这里记录日常、分享摄影作品、播放喜欢的音乐，或与访客留言互动。",
+        'title'             => 'XiGua_Ohh 的主页',
+        'intro'             => "你好，这里是 XiGua_Ohh 制作的 LiquidHome 开源个人主页默认模板。\n可以在后台自由修改昵称、简介、照片墙、音乐与互动配置。",
         'avatar'            => 'assets/avatar-default.svg',
         'accent_color'      => '#d92b55',
-        'icp_text'          => 'Powered by LiquidHome',
-        'icp_url'           => '',
+        'icp_text'          => 'Powered by LiquidHome · by XiGua_Ohh',
+        'icp_url'           => 'https://github.com/XiGuaOhh/LiquidHome',
         'projects'          => [],
         'contact'           => [
             'qq'     => '',
             'wechat' => '',
             'email'  => '',
-            'github' => '',
+            'github' => 'https://github.com/XiGuaOhh',
         ],
         'music_player'      => [
             'enabled'  => true,

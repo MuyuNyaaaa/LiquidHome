@@ -2,9 +2,10 @@
 
 [![CI](https://github.com/XiGuaOhh/LiquidHome/actions/workflows/ci.yml/badge.svg)](https://github.com/XiGuaOhh/LiquidHome/actions/workflows/ci.yml)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-GitHub_Pages-8b5cf6)](https://xiguaohh.github.io/LiquidHome/)
+[![Author: XiGua_Ohh](https://img.shields.io/badge/Author-XiGua__Ohh-d92b55)](https://github.com/XiGuaOhh)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-基于 **Liquid Glass（液态玻璃）** 设计语言的开源个人主页系统。前后台视觉 100% 同源，具备 Web 根与私有数据完全隔离的安全架构，支持 **MySQL / MariaDB 网页填账密一键建表安装**、**SQLite 3 单文件数据库** 与 **免数据库 JSON 文件** 三种存储模式，并支持 Docker Compose、1Panel / 宝塔及传统 PHP 虚拟主机部署。
+由 **XiGua_Ohh** 设计与开发，基于 **Liquid Glass（液态玻璃）** 设计语言的开源个人主页系统。前后台视觉 100% 同源，具备 Web 根与私有数据完全隔离的安全架构，支持 **MySQL / MariaDB 网页填账密一键建表安装**、**SQLite 3 单文件数据库** 与 **免数据库 JSON 文件** 三种存储模式，并支持 Docker Compose、1Panel / 宝塔及传统 PHP 虚拟主机部署。
 
 ---
 
@@ -119,4 +120,4 @@ liquid-home/
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目由 **XiGua_Ohh** 创作并基于 [MIT License](LICENSE) 开源。

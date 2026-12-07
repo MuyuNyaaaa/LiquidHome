@@ -1151,7 +1151,7 @@
      * it, the line under it, the site background (flowing gradient or an uploaded picture),
      * posts on/off and the confirm step before opening a link. The last copy is kept in
      * localStorage so a reload can build the page with it straight away. */
-    var SETTINGS_KEY = 'gSiteSettings', SITE_NAME = 'LiquidHome';
+    var SETTINGS_KEY = 'gSiteSettings', SITE_NAME = 'XiGua_Ohh';
     var SETTING_KEYS = ['site_name', 'title_prefix', 'title',
         'accent_color', 'icp_text', 'icp_url', 'announcement', 'vrc_public',
         'bg_mode', 'bg_image', 'bg_blur', 'bg_opacity', 'bg_updated_at', 'posts_enabled', 'project_link_confirm'];
@@ -1170,7 +1170,7 @@
     function applyThemeBrandSetting() {
         var s = settings || {};
         if (s.site_name) {
-            SITE_NAME = String(s.site_name).trim() || 'LiquidHome';
+            SITE_NAME = String(s.site_name).trim() || 'XiGua_Ohh';
             $$('.xh-nav-brand-text').forEach(function (el) { el.textContent = SITE_NAME; });
             if (isHome() && document.title.indexOf(' - ') === -1) document.title = SITE_NAME;
             else if (document.title.indexOf(' - ') !== -1) document.title = document.title.replace(/\s-\s[^-]+$/, ' - ' + SITE_NAME);
@@ -1186,7 +1186,7 @@
         var icpUrl = safeUrl(s.icp_url || '');
         $$('.lh-icp-slot').forEach(function (slot) {
             slot.innerHTML = '';
-            if (!icpText) { slot.textContent = 'Powered by ' + SITE_NAME; return; }
+            if (!icpText) { slot.textContent = 'Powered by LiquidHome · by XiGua_Ohh'; return; }
             if (icpUrl) {
                 var a = document.createElement('a');
                 a.href = icpUrl; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = icpText;

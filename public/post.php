@@ -68,7 +68,7 @@ header('Cache-Control: no-cache');
             <?php else: ?><p class="feature-empty">帖子不存在、尚未公开或已被移除。</p><?php endif; ?>
             <a class="feature-button" href="posts.html">返回帖子列表</a>
         </article>
-        <footer class="site-footer"><span class="lh-icp-slot">Powered by LiquidHome</span></footer>
+        <footer class="site-footer"><span class="lh-icp-slot">Powered by LiquidHome · by XiGua_Ohh</span></footer>
     </main><script src="js/top-nav.js?v=20261006" defer></script>
     <script src="js/global-shell.js?v=20261108-2" defer></script><script src="js/music-tools.js?v=20261012-4" defer></script><script src="js/global-nav.js?v=20261107-2" defer></script>
 </body>

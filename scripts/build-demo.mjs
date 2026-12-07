@@ -68,12 +68,12 @@ function buildStaticPostHtml() {
     let html = fs.readFileSync(path.join(PUBLIC_DIR, 'post.php'), 'utf8');
     html = html.replace(/^<\?php[\s\S]*?\?>\s*/i, '');
     html = html
-        .replace(/<\?=\s*\$escape\(lh_limit_str\(\$description,\s*160\)\)\s*\?>/g, 'LiquidHome 在线演示文章')
+        .replace(/<\?=\s*\$escape\(lh_limit_str\(\$description,\s*160\)\)\s*\?>/g, 'XiGua_Ohh · LiquidHome 在线演示文章')
         .replace(/<\?=\s*\$escape\(\$title\)\s*\?>/g, '文章阅读')
-        .replace(/<\?=\s*\$escape\(\$siteName\)\s*\?>/g, 'LiquidHome')
+        .replace(/<\?=\s*\$escape\(\$siteName\)\s*\?>/g, 'XiGua_Ohh')
         .replace(/<\?=\s*\$escape\(\$post\['created_at'\]\s*\?\?\s*''\)\s*\?>[\s\S]*?\?>/g, '')
         .replace(/<\?php\s+if\s*\(\$post\):\s*\?>[\s\S]*?<\?php\s+endif;\s*\?>/g, '<div id="standalonePostContent" data-post-id=""><p class="feature-empty">正在读取帖子…</p></div>');
-    html = injectHeadScript(html, 'demo-mock.js?v=1.0.0');
+    html = injectHeadScript(html, 'demo-mock.js?v=20261207-3');
     fs.writeFileSync(path.join(OUT_DIR, 'post.html'), html, 'utf8');
 }
 
@@ -86,7 +86,7 @@ function buildStaticAdminPages() {
     dash = dash.replace(/^<\?php[\s\S]*?\?>\s*/i, '');
     dash = dash
         .replace(/<\?=\s*lh_escape\(\$csrf\)\s*\?>/g, 'demo-csrf-token')
-        .replace(/<\?=\s*lh_escape\(\$siteName\)\s*\?>/g, 'LiquidHome')
+        .replace(/<\?=\s*lh_escape\(\$siteName\)\s*\?>/g, 'XiGua_Ohh')
         .replace(/<\?=\s*lh_escape\(\$avatarSrc\)\s*\?>/g, '../assets/avatar-default.svg')
         .replace(/<\?=\s*lh_escape\(\$adminUser\)\s*\?>/g, 'demo_admin')
         .replace(/<\?=\s*lh_escape\(LH_APP_VERSION\)\s*\?>/g, '1.1.0-demo')
@@ -98,7 +98,7 @@ function buildStaticAdminPages() {
             '<div class="lh-topbar-actions">',
             '<div class="lh-topbar-actions"><span class="lh-badge lh-badge-accent">沙盒演示模式 · 改动仅存在当前浏览器</span><button type="button" class="lh-btn lh-btn-sm" id="lhDemoResetBtn">重置演示数据</button>'
         );
-    dash = injectHeadScript(dash, '../demo-mock.js?v=1.0.0');
+    dash = injectHeadScript(dash, '../demo-mock.js?v=20261207-3');
     fs.writeFileSync(path.join(outAdmin, 'dashboard.html'), dash, 'utf8');
 
     // 2. admin/index.html -> 一键演示登录页
@@ -107,9 +107,9 @@ function buildStaticAdminPages() {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>后台演示入口 - LiquidHome</title>
+    <title>后台演示入口 - XiGua_Ohh · LiquidHome</title>
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
-    <script src="../demo-mock.js?v=1.0.0"></script>
+    <script src="../demo-mock.js?v=20261207-3"></script>
     <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=1.0.0">
     <link rel="stylesheet" href="../style/admin-glass.css?v=1.2.0">
@@ -119,7 +119,7 @@ function buildStaticAdminPages() {
     <main class="lh-auth-shell">
         <section class="lh-glass lh-auth-card">
             <div class="lh-auth-top">
-                <a class="lh-brand-pill" href="../index.html"><img src="../assets/avatar-default.svg" alt="LiquidHome"><span>LiquidHome</span></a>
+                <a class="lh-brand-pill" href="../index.html"><img src="../assets/avatar-default.svg" alt="XiGua_Ohh"><span>XiGua_Ohh</span></a>
                 <button type="button" class="lh-btn lh-btn-sm" id="schemeToggle">切换明暗</button>
             </div>
             <h1 class="lh-auth-title">在线演示后台</h1>
@@ -152,7 +152,7 @@ function buildDemoMockJs() {
     if (window.__lhDemoMockInstalled) return;
     window.__lhDemoMockInstalled = true;
 
-    const STORE_PREFIX = 'lh_demo_v1_';
+    const STORE_PREFIX = 'lh_demo_v2_';
     const isAdminPage = /\/admin\/(?:[^/]*)$/.test(location.pathname);
     const BASE_PREFIX = isAdminPage ? '../' : '';
 
@@ -227,16 +227,16 @@ function buildDemoMockJs() {
             sync_state: 'fresh',
             stale: false,
             profile: {
-                display_name: 'LiquidHome Demo',
+                display_name: 'XiGua_Ohh',
                 status: 'join me',
-                status_description: '在线演示 · 欢迎来找我玩',
+                status_description: 'LiquidHome 开源作者演示 · 欢迎来玩',
                 avatar_url: 'assets/avatar-default.svg',
-                bio: 'LiquidHome 开源沙盒演示账号 · 云端容器每 120 秒低频同步',
+                bio: 'LiquidHome 开源项目作者 XiGua_Ohh · 云端容器每 120 秒低频同步演示',
                 pronouns: 'they/them',
                 cover_url: '',
                 joined_date: '2024-06-01',
                 badges: [{ name: 'Early Supporter', image: 'assets/app-icon.svg' }],
-                groups: [{ name: 'LiquidHome Open Source', icon: 'assets/app-icon.svg' }],
+                groups: [{ name: 'LiquidHome by XiGua_Ohh', icon: 'assets/app-icon.svg' }],
                 world_label: 'Liquid Glass Lounge',
                 session_seconds: 2520,
                 today_seconds: 7680
@@ -675,7 +675,7 @@ function injectMockIntoRootHtmls() {
     for (const f of htmls) {
         const p = path.join(OUT_DIR, f);
         let html = fs.readFileSync(p, 'utf8');
-        html = injectHeadScript(html, 'demo-mock.js?v=1.0.0');
+        html = injectHeadScript(html, 'demo-mock.js?v=20261207-3');
         fs.writeFileSync(p, html, 'utf8');
     }
 }

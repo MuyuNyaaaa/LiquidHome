@@ -138,7 +138,7 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                     </div>
                     <div class="lh-field"><label>个人简介（支持换行）</label><textarea class="lh-textarea" id="cIntro" rows="5"></textarea></div>
                     <div class="lh-grid-2">
-                        <div class="lh-field"><label>页脚备案/版权文案</label><input class="lh-input" id="cIcpText" placeholder="例如：Powered by LiquidHome"></div>
+                        <div class="lh-field"><label>页脚备案/版权文案</label><input class="lh-input" id="cIcpText" placeholder="留空默认显示 Powered by LiquidHome · by XiGua_Ohh"></div>
                         <div class="lh-field"><label>页脚链接 URL（留空则纯文本）</label><input class="lh-input" id="cIcpUrl" placeholder="https://..."></div>
                     </div>
                     <hr class="lh-divider">

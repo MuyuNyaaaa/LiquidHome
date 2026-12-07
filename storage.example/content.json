@@ -1,31 +1,31 @@
 {
-  "site_name": "LiquidHome",
+  "site_name": "XiGua_Ohh",
   "title_prefix": "欢迎来到",
-  "title": "LiquidHome 示例主页",
-  "intro": "这是一个基于 Liquid Glass 设计的开源个人主页演示。\n支持帖子、时间线照片墙、好感度查询、公开留言墙、音乐播放与后台同步主题。\n请前往 /admin/ 登录后台修改为你自己的简介与社交链接。",
+  "title": "XiGua_Ohh 的主页",
+  "intro": "你好，这里是 XiGua_Ohh 开源的 LiquidHome 个人主页演示站。\n支持 Markdown 博客、时间线照片墙、好感度查询、公开留言墙、音乐播放与 VRChat 云端实时联动。\n前往 /admin/ 可直接体验后台沙盒，部署后可自由替换为你的个人信息。",
   "avatar": "assets/avatar-default.svg",
   "accent_color": "#d92b55",
-  "icp_text": "Powered by LiquidHome (MIT)",
-  "icp_url": "",
+  "icp_text": "Powered by LiquidHome · by XiGua_Ohh",
+  "icp_url": "https://github.com/XiGuaOhh/LiquidHome",
   "projects": [
     {
-      "title": "GitHub",
-      "desc": "查看开源项目与代码仓库",
+      "title": "GitHub · XiGua_Ohh",
+      "desc": "查看 LiquidHome 开源仓库与最新更新",
       "icon": "github",
-      "link": "https://github.com"
+      "link": "https://github.com/XiGuaOhh/LiquidHome"
     },
     {
       "title": "项目文档",
       "desc": "查看 LiquidHome 部署与安全文档",
       "icon": "link",
-      "link": "https://github.com"
+      "link": "https://github.com/XiGuaOhh/LiquidHome#readme"
     }
   ],
   "contact": {
     "qq": "",
     "wechat": "",
     "email": "hello@example.com",
-    "github": "https://github.com"
+    "github": "https://github.com/XiGuaOhh"
   },
   "music_player": {
     "enabled": true,
@@ -39,7 +39,7 @@
   "bg_updated_at": 0,
   "announcement": {
     "enabled": true,
-    "text": "欢迎体验 LiquidHome 开源演示站，点击查看部署说明",
+    "text": "欢迎体验由 XiGua_Ohh 制作的 LiquidHome 开源演示站，点击查看部署说明",
     "link": "posts.html"
   },
   "gradient_colors": ["#aa9ef2", "#b3dbf3", "#a9b3df"],

@@ -122,7 +122,7 @@ $form = [
     'db_name'        => trim((string) ($_POST['db_name'] ?? 'liquidhome')),
     'db_user'        => trim((string) ($_POST['db_user'] ?? 'root')),
     'db_prefix'      => trim((string) ($_POST['db_prefix'] ?? 'lh_')),
-    'site_name'      => trim((string) ($_POST['site_name'] ?? 'LiquidHome')),
+    'site_name'      => trim((string) ($_POST['site_name'] ?? 'XiGua_Ohh')),
     'username'       => trim((string) ($_POST['username'] ?? 'admin')),
 ];
 
@@ -148,7 +148,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         }
 
         $driver = in_array($form['storage_driver'], ['mysql', 'sqlite', 'file'], true) ? $form['storage_driver'] : 'file';
-        $siteName = lh_limit_str($form['site_name'] ?: 'LiquidHome', 60);
+        $siteName = lh_limit_str($form['site_name'] ?: 'XiGua_Ohh', 60);
         $username = lh_limit_str($form['username'], 40);
         $password = (string) ($_POST['password'] ?? '');
         $confirm  = (string) ($_POST['password_confirm'] ?? '');
