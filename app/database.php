@@ -45,6 +45,9 @@ function lh_db_config(bool $reload = false): array
     }
 
     $cfgFile = lh_db_config_path();
+    if ($reload) {
+        clearstatcache(true, $cfgFile);
+    }
     if (is_file($cfgFile)) {
         $loaded = require $cfgFile;
         if (is_array($loaded) && in_array($loaded['driver'] ?? '', ['mysql', 'sqlite', 'file'], true)) {
@@ -101,6 +104,10 @@ function lh_db_write_config(array $cfg): void
             throw new RuntimeException('无法写入数据库配置文件，请检查 storage 目录权限。');
         }
         @chmod($path, 0600);
+        clearstatcache(true, $path);
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate($path, true);
+        }
     } finally {
         if (is_file($tmp)) {
             @unlink($tmp);

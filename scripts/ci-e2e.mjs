@@ -233,7 +233,12 @@ async function runDriverSuite(driver) {
             import_demo: '1',
         },
     });
-    assert.ok([301, 302].includes(rSub.status) && (rSub.headers.get('location') || '').includes('dashboard.php'));
+    const instLoc = rSub.headers.get('location') || '';
+    const instErr = (rSub.text().match(/class="lh-alert lh-alert-err"[^>]*>([\s\S]*?)<\/div>/) || [])[1] || '';
+    assert.ok(
+        [301, 302].includes(rSub.status) && instLoc.includes('dashboard.php'),
+        `Install failed for driver=${driver}: status=${rSub.status}, location=${instLoc}, error=${instErr.trim()}`
+    );
     assert.ok(!fs.existsSync(tokenFile));
     assert.ok(fs.existsSync(path.join(STORAGE_DIR, 'install.lock')));
 

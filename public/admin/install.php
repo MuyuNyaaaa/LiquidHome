@@ -249,7 +249,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         exit;
     } catch (Throwable $e) {
         if ($wroteDbCfg && is_file(lh_db_config_path())) {
-            @unlink(lh_db_config_path());
+            $cfgPath = lh_db_config_path();
+            @unlink($cfgPath);
+            clearstatcache(true, $cfgPath);
+            if (function_exists('opcache_invalidate')) {
+                @opcache_invalidate($cfgPath, true);
+            }
         }
         $errorMsg = $e->getMessage();
     } finally {
