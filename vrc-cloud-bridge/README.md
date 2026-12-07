@@ -31,3 +31,17 @@
 > - 单次手动测试推送：`python bridge.py once`
 > - 脱敏诊断原始状态与解析结果：`python bridge.py debug`
 > - 若服务器已有代理出口：在 `.env` 中取消 `HTTPS_PROXY` 注释并填入代理地址后重建容器。
+
+---
+
+## 从本地 VRCX 一键补导近 60 天历史热力图（可选）
+
+如果电脑上平时开着 **VRCX**，可以直接运行同目录的零依赖脚本 `import_vrcx.py`（仅使用 Python 标准库），只读扫描本地 `VRCX.sqlite3`，将近 60 天每日在线时长与公开世界排行聚合后签名推送到网站（默认自动剔除私密/邀请房）：
+
+```bash
+# 1. 先本地只读预览统计结果（不上传）
+python import_vrcx.py --dry-run
+
+# 2. 确认无误后推送到网站（也可以把 LH_ENDPOINT / LH_SECRET 写入 .env 省略参数）
+python import_vrcx.py --endpoint https://你的域名/admin/vrc-ingest.php --secret 你的64位密钥
+```

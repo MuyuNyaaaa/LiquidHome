@@ -14,7 +14,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
 }
 
 $action = (string) ($_GET['action'] ?? 'status');
-if (!in_array($action, ['status', 'sync_friends', 'alert'], true)) {
+if (!in_array($action, ['status', 'sync_friends', 'alert', 'import_history'], true)) {
     lh_json_response(['success' => false, 'message' => 'Unsupported action.'], 400);
 }
 
@@ -25,7 +25,7 @@ if (strlen($secret) < 32) {
     lh_json_response(['success' => false, 'message' => 'VRChat bridge is not configured.'], 503);
 }
 
-$maxBody = $action === 'sync_friends' ? 262144 : 16384;
+$maxBody = $action === 'sync_friends' ? 262144 : ($action === 'import_history' ? 65536 : 16384);
 $contentLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
 if ($contentLength <= 0 || $contentLength > $maxBody) {
     lh_json_response(['success' => false, 'message' => 'Invalid request size.'], 413);
@@ -241,6 +241,143 @@ if ($action === 'alert') {
 
     lh_append_log('vrc_alert_' . $type, $msg . ($emailed ? '（已发送提醒邮件）' : ''));
     lh_json_response(['success' => true, 'emailed' => $emailed]);
+}
+
+// 2.5 历史热力图与世界足迹导入（如从 VRCX 本地数据库补导）
+if ($action === 'import_history') {
+    $mode = strtolower(trim((string) ($input['mode'] ?? 'merge'))) === 'replace' ? 'replace' : 'merge';
+    $now = time();
+    $minTs = $now - 90 * 86400;
+    $maxTs = $now + 86400;
+
+    $incomingDays = [];
+    if (is_array($input['daily_history'] ?? null)) {
+        foreach ($input['daily_history'] as $day => $sec) {
+            if (!is_string($day) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $day)) {
+                continue;
+            }
+            $ts = strtotime($day . ' 12:00:00');
+            if ($ts === false || $ts < $minTs || $ts > $maxTs) {
+                continue;
+            }
+            if (!is_int($sec) && !is_float($sec) && !is_numeric($sec)) {
+                continue;
+            }
+            $val = max(0, min(86400, (int) $sec));
+            if ($val > 0) {
+                $incomingDays[$day] = $val;
+            }
+        }
+    }
+
+    $incomingWorlds = [];
+    if (is_array($input['world_stats'] ?? null)) {
+        foreach ($input['world_stats'] as $wName => $row) {
+            if (count($incomingWorlds) >= 50) {
+                break;
+            }
+            if (!is_string($wName) || !is_array($row)) {
+                continue;
+            }
+            $cleanName = lh_vrc_text($wName, 120);
+            if ($cleanName === '') {
+                continue;
+            }
+            $visits = max(1, min(100000, (int) ($row['visits'] ?? 1)));
+            $seconds = max(0, min(86400000, (int) ($row['seconds'] ?? 0)));
+            $incomingWorlds[$cleanName] = [
+                'visits'  => $visits,
+                'seconds' => $seconds,
+            ];
+        }
+    }
+
+    try {
+        $duplicate = false;
+        $daysTotal = 0;
+        $worldsTotal = 0;
+        lh_update('vrc_status', static function (array $prev) use ($replayKey, $mode, $incomingDays, $incomingWorlds, $now, &$duplicate, &$daysTotal, &$worldsTotal): array {
+            $recent = is_array($prev['_recent_sigs'] ?? null) ? $prev['_recent_sigs'] : [];
+            foreach ($recent as $k => $exp) {
+                if (!is_int($exp) || $exp < $now) {
+                    unset($recent[$k]);
+                }
+            }
+            if (isset($recent[$replayKey])) {
+                $duplicate = true;
+                return $prev;
+            }
+            $recent[$replayKey] = $now + 360;
+            if (count($recent) > 120) {
+                $recent = array_slice($recent, -100, null, true);
+            }
+
+            $todayKey = date('Y-m-d', $now);
+            $prevHist = is_array($prev['daily_history'] ?? null) ? $prev['daily_history'] : [];
+            if ($mode === 'replace') {
+                $hist = $incomingDays;
+                if (isset($prevHist[$todayKey]) && (int) $prevHist[$todayKey] > (int) ($hist[$todayKey] ?? 0)) {
+                    $hist[$todayKey] = (int) $prevHist[$todayKey];
+                }
+            } else {
+                $hist = $prevHist;
+                foreach ($incomingDays as $day => $sec) {
+                    $hist[$day] = max((int) ($hist[$day] ?? 0), $sec);
+                }
+            }
+            ksort($hist);
+            if (count($hist) > 60) {
+                $hist = array_slice($hist, -60, null, true);
+            }
+
+            $prevWorlds = is_array($prev['world_stats'] ?? null) ? $prev['world_stats'] : [];
+            if ($mode === 'replace') {
+                $worldStats = $incomingWorlds;
+            } else {
+                $worldStats = $prevWorlds;
+                foreach ($incomingWorlds as $wName => $row) {
+                    $old = is_array($worldStats[$wName] ?? null) ? $worldStats[$wName] : ['visits' => 0, 'seconds' => 0];
+                    $worldStats[$wName] = [
+                        'visits'  => max((int) ($old['visits'] ?? 0), (int) $row['visits']),
+                        'seconds' => max((int) ($old['seconds'] ?? 0), (int) $row['seconds']),
+                    ];
+                }
+            }
+            if (count($worldStats) > 30) {
+                uasort($worldStats, static fn(array $a, array $b): int => (((int) ($b['seconds'] ?? 0)) <=> ((int) ($a['seconds'] ?? 0))) ?: (((int) ($b['visits'] ?? 0)) <=> ((int) ($a['visits'] ?? 0))));
+                $worldStats = array_slice($worldStats, 0, 30, true);
+            }
+
+            $daysTotal = count($hist);
+            $worldsTotal = count($worldStats);
+
+            if (!isset($prev['configured'])) {
+                $prev['configured'] = true;
+            }
+            $prev['_recent_sigs'] = $recent;
+            $prev['daily_history'] = $hist;
+            $prev['world_stats'] = $worldStats;
+            return $prev;
+        });
+
+        if ($duplicate) {
+            lh_json_response(['success' => false, 'message' => 'Replay request rejected.'], 409);
+        }
+        lh_append_log(
+            'vrc_import_history',
+            sprintf('导入 VRChat 历史足迹（模式=%s，%d 天时长，%d 个世界）', $mode, count($incomingDays), count($incomingWorlds))
+        );
+        lh_json_response([
+            'success'         => true,
+            'mode'            => $mode,
+            'days_imported'   => count($incomingDays),
+            'worlds_imported' => count($incomingWorlds),
+            'days_total'      => $daysTotal,
+            'worlds_total'    => $worldsTotal,
+        ]);
+    } catch (Throwable $e) {
+        lh_json_response(['success' => false, 'message' => 'Failed to import history.'], 500);
+    }
 }
 
 // 3. 标准实时状态推送

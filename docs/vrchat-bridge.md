@@ -58,4 +58,10 @@ LiquidHome 的首页支持展示你的 VRChat 在线状态、所在世界、今�
 - **接口地址**：`POST https://你的域名/admin/vrc-ingest.php?action=alert`
 - **请求体**：`{"type": "auth_expired", "message": "Cookie 已失效，请重新登录"}`（`type` 支持 `auth_expired`、`sync_error`、`recovered`）。开启后台 SMTP 邮件提醒开关后，同一类型每 12 小时最多自动发信一次。
 
+### 4. 从 VRCX 补导历史热力图与世界足迹（可选）
+
+- **接口地址**：`POST https://你的域名/admin/vrc-ingest.php?action=import_history`
+- **请求体**：`{"mode": "merge", "daily_history": {"2026-12-01": 7200}, "world_stats": {"Example World": {"visits": 3, "seconds": 5400}}}`
+- 仓库自带零依赖本地只读脚本 [`vrc-cloud-bridge/import_vrcx.py`](../vrc-cloud-bridge/import_vrcx.py)，支持先执行 `python import_vrcx.py --dry-run` 预览本机 VRCX 近 60 天在线时长与公开世界 Top 5（默认自动跳过私密/邀请房），再一键签名导入网站。
+
 > 安全提醒：切勿将共享密钥提交到公开代码仓库；`avatar_url`、`cover_url` 等链接仅接受合法的 `http://` 或 `https://` 地址。

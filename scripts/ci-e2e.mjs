@@ -453,6 +453,28 @@ async function runDriverSuite(driver) {
     assert.equal(importedFav.found, true);
     assert.equal(importedFav.data.score, 75);
 
+    // VRCX historical heatmap & world stats import (idempotent merge + replay protection)
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const yesterdayIso = new Date(Date.now() - 86400 * 1000).toISOString().slice(0, 10);
+    const histPayload = {
+        mode: 'merge',
+        daily_history: { [yesterdayIso]: 5400, [todayIso]: 3600 },
+        world_stats: { 'Demo Hub World': { visits: 4, seconds: 5400 } },
+    };
+    const pHist = signVrc(histPayload, 4);
+    const histRes1 = await anon.request('POST', '/admin/vrc-ingest.php?action=import_history', { body: pHist.b, headers: pHist.h });
+    assert.equal(histRes1.status, 200);
+    assert.equal(histRes1.json().days_imported, 2);
+    assert.equal(histRes1.json().worlds_imported, 1);
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php?action=import_history', { body: pHist.b, headers: pHist.h })).status, 409, 'Replayed history import must be rejected');
+
+    const pHist2 = signVrc(histPayload, 5);
+    assert.equal((await anon.request('POST', '/admin/vrc-ingest.php?action=import_history', { body: pHist2.b, headers: pHist2.h })).status, 200);
+    const afterHistSt = (await anon.request('GET', '/admin/vrc-status.php')).json().data;
+    assert.ok(afterHistSt.week_seconds >= 9000, 'Heatmap week_seconds should include imported days');
+    const demoWorld = (afterHistSt.top_worlds || []).find((w) => w.name === 'Demo Hub World');
+    assert.ok(demoWorld && demoWorld.visits === 4 && demoWorld.seconds === 5400, 'Repeated merge import must stay idempotent');
+
     // 8. Backup XSS sanitization + retraction + password rotation session invalidation
     const bkName = (await admin.request('POST', '/admin/api.php?action=export_backup', { json: { note: 'ci' }, headers: { 'X-CSRF-Token': csrf } })).json().data.filename;
     const bkPath = path.join(STORAGE_DIR, 'backups', bkName);
