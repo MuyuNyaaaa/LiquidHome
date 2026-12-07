@@ -151,14 +151,41 @@
         return 'link';
     }
 
-    /* ------------------------------------------------------------ appearance */
+    /* ------------------------------------------------------------ appearance & theme presets */
+    var THEME_META = [
+        { id: 'liquid-glass',  name: '液态玻璃', desc: '经典粉紫流光',   dot: 'linear-gradient(135deg,#aa9ef2,#d92b55)' },
+        { id: 'sakura-milk',   name: '樱雪奶霜', desc: '柔樱蜜桃粉彩',   dot: 'linear-gradient(135deg,#ffd2e4,#e64980)' },
+        { id: 'ocean-breeze',  name: '晴空海盐', desc: '冰川晴空蔚蓝',   dot: 'linear-gradient(135deg,#a6e1fa,#0284c7)' },
+        { id: 'minimal-paper', name: '极简白纸', desc: '克制杂志纸面',   dot: 'linear-gradient(135deg,#f6f6f3,#4f46e5)' },
+        { id: 'matcha-forest', name: '森系抹茶', desc: '鼠尾草治愈绿',   dot: 'linear-gradient(135deg,#c6e6cb,#2f855a)' },
+        { id: 'cyber-aurora',  name: '极光赛博', desc: '电光极光霓虹',   dot: 'linear-gradient(135deg,#22d3ee,#6366f1)' }
+    ];
+    var THEME_IDS = THEME_META.map(function (m) { return m.id; });
+    function safeThemeId(val) {
+        var v = String(val || '').trim().toLowerCase();
+        return THEME_IDS.indexOf(v) !== -1 ? v : 'liquid-glass';
+    }
     // Light unless the visitor picked dark; the system setting is not followed.
     function scheme() { return store('gScheme') === 'dark' ? 'dark' : 'light'; }
     function isDark() { return scheme() === 'dark'; }
+    function activeTheme() {
+        var s = settings || {};
+        if (s.allow_visitor_theme) {
+            var picked = store('gThemePreset');
+            if (picked && THEME_IDS.indexOf(picked) !== -1) return picked;
+        }
+        if (s.theme_preset) return safeThemeId(s.theme_preset);
+        var attr = root.getAttribute('data-g-theme');
+        if (attr && THEME_IDS.indexOf(attr) !== -1) return attr;
+        return safeThemeId(store('gSiteTheme'));
+    }
     function syncThemeColor() {
         var meta = $('meta[name="theme-color"]');
         if (!meta) { meta = document.createElement('meta'); meta.name = 'theme-color'; document.head.appendChild(meta); }
-        meta.content = isDark() ? '#0d0c22' : '#ddd8f4';
+        var th = activeTheme();
+        var lightMap = { 'sakura-milk': '#ffeef5', 'ocean-breeze': '#d7effc', 'minimal-paper': '#f6f6f3', 'matcha-forest': '#e5f0e2', 'cyber-aurora': '#dcf5fb' };
+        var darkMap = { 'sakura-milk': '#1d0c18', 'ocean-breeze': '#071422', 'minimal-paper': '#0d0e14', 'matcha-forest': '#0b1912', 'cyber-aurora': '#060919' };
+        meta.content = isDark() ? (darkMap[th] || '#0d0c22') : (lightMap[th] || '#ddd8f4');
     }
     function setScheme(value) {
         value = value === 'dark' ? 'dark' : 'light';
@@ -187,10 +214,36 @@
     /* ------------------------------------------------------------ flowing background (WebGL)
      * Rendered at a quarter of the screen size and scaled up: the gradient is soft,
      * so this looks the same and costs almost nothing. 30 fps, paused when hidden. */
-    var PALETTE = {
-        light: [[0.663, 0.612, 0.949], [0.706, 0.863, 0.957], [0.937, 0.922, 0.969], [0.957, 0.910, 0.945], [0.655, 0.694, 0.871], [1, 1, 1]],
-        dark: [[0.27, 0.18, 0.68], [0.08, 0.32, 0.70], [0.03, 0.035, 0.10], [0.40, 0.14, 0.50], [0.025, 0.07, 0.18], [0.20, 0.28, 0.70]]
+    var THEME_PALETTES = {
+        'liquid-glass': {
+            light: [[0.663, 0.612, 0.949], [0.706, 0.863, 0.957], [0.937, 0.922, 0.969], [0.957, 0.910, 0.945], [0.655, 0.694, 0.871], [1, 1, 1]],
+            dark: [[0.27, 0.18, 0.68], [0.08, 0.32, 0.70], [0.03, 0.035, 0.10], [0.40, 0.14, 0.50], [0.025, 0.07, 0.18], [0.20, 0.28, 0.70]]
+        },
+        'sakura-milk': {
+            light: [[0.996, 0.824, 0.894], [0.996, 0.914, 0.839], [1.0, 0.969, 0.980], [0.969, 0.835, 0.918], [0.988, 0.910, 0.949], [1, 1, 1]],
+            dark: [[0.48, 0.14, 0.32], [0.41, 0.16, 0.40], [0.09, 0.04, 0.08], [0.55, 0.19, 0.36], [0.11, 0.05, 0.10], [0.45, 0.20, 0.38]]
+        },
+        'ocean-breeze': {
+            light: [[0.651, 0.882, 0.980], [0.722, 0.949, 0.902], [0.937, 0.973, 0.992], [0.816, 0.918, 0.988], [0.745, 0.847, 0.965], [1, 1, 1]],
+            dark: [[0.05, 0.29, 0.47], [0.05, 0.35, 0.41], [0.02, 0.06, 0.11], [0.08, 0.24, 0.44], [0.03, 0.08, 0.15], [0.12, 0.44, 0.66]]
+        },
+        'minimal-paper': {
+            light: [[0.955, 0.955, 0.945], [0.935, 0.940, 0.955], [0.972, 0.972, 0.962], [0.948, 0.945, 0.938], [0.942, 0.942, 0.932], [1, 1, 1]],
+            dark: [[0.08, 0.09, 0.13], [0.09, 0.11, 0.16], [0.05, 0.055, 0.08], [0.07, 0.08, 0.11], [0.055, 0.06, 0.09], [0.14, 0.16, 0.25]]
+        },
+        'matcha-forest': {
+            light: [[0.776, 0.902, 0.796], [0.925, 0.890, 0.769], [0.957, 0.961, 0.933], [0.847, 0.929, 0.835], [0.878, 0.922, 0.863], [1, 1, 1]],
+            dark: [[0.11, 0.30, 0.20], [0.23, 0.27, 0.13], [0.03, 0.07, 0.05], [0.14, 0.32, 0.22], [0.04, 0.09, 0.07], [0.20, 0.42, 0.28]]
+        },
+        'cyber-aurora': {
+            light: [[0.533, 0.910, 0.961], [0.788, 0.655, 1.0], [0.933, 0.949, 1.0], [0.600, 0.776, 0.973], [0.863, 0.902, 0.984], [1, 1, 1]],
+            dark: [[0.06, 0.30, 0.42], [0.29, 0.12, 0.48], [0.02, 0.03, 0.09], [0.05, 0.24, 0.35], [0.03, 0.05, 0.13], [0.13, 0.56, 0.68]]
+        }
     };
+    function currentPalette() {
+        var pack = THEME_PALETTES[activeTheme()] || THEME_PALETTES['liquid-glass'];
+        return isDark() ? pack.dark : pack.light;
+    }
     var FRAG = [
         'precision mediump float;',
         'uniform vec2 r; uniform float t; uniform vec3 a; uniform vec3 b; uniform vec3 c; uniform vec3 d; uniform vec3 e; uniform vec3 h;',
@@ -238,7 +291,7 @@
         gl.enableVertexAttribArray(loc);
         gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
         var U = {}; ['r', 't', 'a', 'b', 'c', 'd', 'e', 'h'].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
-        var colors = (isDark() ? PALETTE.dark : PALETTE.light).map(function (c) { return c.slice(); });
+        var colors = currentPalette().map(function (c) { return c.slice(); });
         var from = null, to = null, mixStart = 0;
         var raf = 0, last = 0, start = performance.now(), live = false, lost = false;
         // Sized from the layer itself, which is as tall as the screen with the browser bars hidden,
@@ -282,7 +335,7 @@
         document.addEventListener('visibilitychange', function () { if (!document.hidden) kick(); });
         document.addEventListener('gappearance', function () {
             from = colors.map(function (c) { return c.slice(); });
-            to = isDark() ? PALETTE.dark : PALETTE.light;
+            to = currentPalette();
             mixStart = performance.now();
             kick();
         });
@@ -1153,10 +1206,24 @@
      * localStorage so a reload can build the page with it straight away. */
     var SETTINGS_KEY = 'gSiteSettings', SITE_NAME = 'XiGua_Ohh';
     var SETTING_KEYS = ['site_name', 'title_prefix', 'title',
-        'accent_color', 'icp_text', 'icp_url', 'announcement', 'vrc_public',
-        'bg_mode', 'bg_image', 'bg_blur', 'bg_opacity', 'bg_updated_at', 'posts_enabled', 'project_link_confirm'];
+        'accent_color', 'theme_preset', 'allow_visitor_theme', 'icp_text', 'icp_url', 'announcement', 'vrc_public',
+        'bg_mode', 'bg_image', 'bg_blur', 'bg_opacity', 'bg_updated_at', 'posts_enabled', 'favorability_enabled',
+        'project_link_confirm', 'home_layout', 'module_switches'];
     var settings = (function () { try { var v = JSON.parse(store(SETTINGS_KEY) || 'null'); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } })();
     var pendingHero = false;
+    function getHomeLayoutItem(id) {
+        var list = settings && Array.isArray(settings.home_layout) ? settings.home_layout : null;
+        if (!list) return null;
+        for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === id) return list[i];
+        return null;
+    }
+    function isBlockEnabled(id) {
+        if (id === 'vrc' && settings && settings.vrc_public === false) return false;
+        if (id === 'posts' && settings && settings.posts_enabled === false) return false;
+        var item = getHomeLayoutItem(id);
+        if (item) return item.enabled !== false;
+        return id === 'posts' ? false : true;
+    }
     function takeSettings(c) {
         if (!c || typeof c !== 'object') return;
         var next = {};
@@ -1167,6 +1234,40 @@
         store(SETTINGS_KEY, JSON.stringify(next));
         applySettings();
     }
+    function applyThemePreset() {
+        var th = activeTheme();
+        var prev = root.getAttribute('data-g-theme');
+        if (th === 'liquid-glass') root.removeAttribute('data-g-theme');
+        else root.setAttribute('data-g-theme', th);
+        store('gSiteTheme', th === 'liquid-glass' ? null : th);
+        syncThemeColor();
+        syncThemePicker();
+        if (prev !== (th === 'liquid-glass' ? null : th)) {
+            document.dispatchEvent(new CustomEvent('gappearance'));
+        }
+    }
+    function setVisitorTheme(id) {
+        var th = safeThemeId(id);
+        store('gThemePreset', th);
+        applyThemePreset();
+        var meta = THEME_META.find(function (m) { return m.id === th; });
+        toast('主题：' + (meta ? meta.name : th), true);
+    }
+    function syncThemePicker() {
+        var wrap = document.getElementById('gThemePickerWrap');
+        if (!wrap) return;
+        var allow = !!(settings && settings.allow_visitor_theme);
+        wrap.hidden = !allow;
+        if (!allow) {
+            var pop = $('.g-theme-popover', wrap);
+            if (pop) pop.classList.remove('is-open');
+            return;
+        }
+        var cur = activeTheme();
+        $$('.g-theme-opt', wrap).forEach(function (btn) {
+            btn.classList.toggle('is-active', btn.dataset.themeId === cur);
+        });
+    }
     function applyThemeBrandSetting() {
         var s = settings || {};
         if (s.site_name) {
@@ -1175,12 +1276,19 @@
             if (isHome() && document.title.indexOf(' - ') === -1) document.title = SITE_NAME;
             else if (document.title.indexOf(' - ') !== -1) document.title = document.title.replace(/\s-\s[^-]+$/, ' - ' + SITE_NAME);
         }
+        var curTheme = activeTheme();
+        var adminTheme = safeThemeId(s.theme_preset);
         var hex = String(s.accent_color || '').trim();
-        if (/^#[0-9a-f]{6}$/i.test(hex)) {
+        // Only apply custom admin accent override when visitor is viewing the admin-selected preset
+        if (/^#[0-9a-f]{6}$/i.test(hex) && curTheme === adminTheme && !(curTheme !== 'liquid-glass' && hex.toLowerCase() === '#d92b55')) {
             var r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
             root.style.setProperty('--g-accent', hex);
             root.style.setProperty('--g-accent-solid', hex);
             root.style.setProperty('--g-accent-rgb', r + ', ' + g + ', ' + b);
+        } else {
+            root.style.removeProperty('--g-accent');
+            root.style.removeProperty('--g-accent-solid');
+            root.style.removeProperty('--g-accent-rgb');
         }
         var icpText = String(s.icp_text || '').trim();
         var icpUrl = safeUrl(s.icp_url || '');
@@ -1196,12 +1304,45 @@
             }
         });
     }
+    function applyModuleSwitches() {
+        var s = settings || {};
+        var ms = (s.module_switches && typeof s.module_switches === 'object') ? s.module_switches : {};
+        var flags = {
+            'posts.html': s.posts_enabled !== false,
+            'photowall.html': ms.photowall !== false,
+            'favorability.html': s.favorability_enabled !== false,
+            'community.html': ms.community !== false,
+            'contact.html': ms.contact !== false
+        };
+        Object.keys(flags).forEach(function (href) {
+            var on = flags[href];
+            $$('.xh-nav-link[href="' + href + '"]').forEach(function (a) {
+                if (!on) a.style.setProperty('display', 'none', 'important');
+                else a.style.removeProperty('display');
+            });
+        });
+        root.classList.toggle('g-posts-off', !flags['posts.html']);
+        root.classList.toggle('g-quick-note-off', ms.quick_note === false);
+        var heroPhotoBtn = $('.g-actions a[href="photowall.html"]');
+        if (heroPhotoBtn) heroPhotoBtn.hidden = !flags['photowall.html'];
+        var heroWallBtn = $('.g-actions a[href="community.html"]');
+        if (heroWallBtn) heroWallBtn.hidden = !flags['community.html'];
+        var note = $('.g-posts-note');
+        if (!flags['posts.html'] && $('.posts-grid') && !note) {
+            note = document.createElement('p');
+            note.className = 'g-posts-note g-glass';
+            note.textContent = '帖子暂时关闭了，过段时间再来看看吧。';
+            $('.posts-grid').insertAdjacentElement('beforebegin', note);
+        } else if (flags['posts.html'] && note) note.remove();
+        placeHl(null, true);
+    }
     function applySettings() {
         if (!settings) return;
+        applyThemePreset();
         applyThemeBrandSetting();
         applyBackgroundSetting();
-        applyPostsSetting();
-        if (isHome()) applyHeroSetting();
+        applyModuleSwitches();
+        if (isHome()) { applyHeroSetting(); applyHomeLayout(); }
     }
     function heroTexts() {
         var s = settings || {};
@@ -1263,20 +1404,8 @@
         img.onerror = function () { if (layer.dataset.src === src) { layer.remove(); root.classList.remove('g-bg-image'); } };
         img.src = src;
     }
-    // 帖子开关: when posts are switched off the nav entry goes and the posts page says so.
-    function applyPostsSetting() {
-        var off = !!settings && settings.posts_enabled === false;
-        root.classList.toggle('g-posts-off', off);
-        $$('.xh-nav-link[href="posts.html"]').forEach(function (a) { if (off) a.style.setProperty('display', 'none', 'important'); else a.style.removeProperty('display'); });
-        var note = $('.g-posts-note');
-        if (off && $('.posts-grid') && !note) {
-            note = document.createElement('p');
-            note.className = 'g-posts-note g-glass';
-            note.textContent = '帖子暂时关闭了，过段时间再来看看吧。';
-            $('.posts-grid').insertAdjacentElement('beforebegin', note);
-        } else if (!off && note) note.remove();
-        placeHl(null, true);
-    }
+    // 栏目开关由 applyModuleSwitches() 统一接管（保留此空白函数名防止旧引用报错）
+    function applyPostsSetting() { applyModuleSwitches(); }
     // 项目链接跳转确认: ask before leaving the site from the links card.
     function confirmLink(link) {
         var href = link.href, label = (($('b', link) || {}).textContent || '').trim(), host = '';
@@ -1331,6 +1460,44 @@
             }
             var tools = document.createElement('div');
             tools.className = 'g-tools';
+
+            var pickerWrap = document.createElement('div');
+            pickerWrap.className = 'g-theme-wrap';
+            pickerWrap.id = 'gThemePickerWrap';
+            pickerWrap.hidden = !(settings && settings.allow_visitor_theme);
+            var pickerBtn = document.createElement('button');
+            pickerBtn.type = 'button'; pickerBtn.className = 'g-icon-btn'; pickerBtn.id = 'gThemePickerBtn';
+            pickerBtn.setAttribute('aria-label', '切换主题风格');
+            pickerBtn.setAttribute('aria-expanded', 'false');
+            pickerBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>';
+            var popover = document.createElement('div');
+            popover.className = 'g-theme-popover';
+            popover.setAttribute('role', 'menu');
+            popover.innerHTML = '<div class="g-theme-popover-title">选择界面主题</div>' + THEME_META.map(function (m) {
+                return '<button type="button" class="g-theme-opt" data-theme-id="' + esc(m.id) + '" role="menuitem"><span class="g-theme-dot" style="background:' + m.dot + '"></span><span>' + esc(m.name) + '</span><small>' + esc(m.desc) + '</small></button>';
+            }).join('');
+            pickerBtn.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                var open = !popover.classList.contains('is-open');
+                popover.classList.toggle('is-open', open);
+                pickerBtn.setAttribute('aria-expanded', String(open));
+            });
+            popover.addEventListener('click', function (ev) {
+                var opt = ev.target.closest && ev.target.closest('.g-theme-opt');
+                if (!opt) return;
+                setVisitorTheme(opt.dataset.themeId);
+                popover.classList.remove('is-open');
+                pickerBtn.setAttribute('aria-expanded', 'false');
+            });
+            document.addEventListener('click', function (ev) {
+                if (!pickerWrap.contains(ev.target)) {
+                    popover.classList.remove('is-open');
+                    pickerBtn.setAttribute('aria-expanded', 'false');
+                }
+            });
+            pickerWrap.append(pickerBtn, popover);
+            tools.appendChild(pickerWrap);
+
             var theme = document.createElement('button');
             theme.type = 'button'; theme.id = 'gTheme'; theme.className = 'g-icon-btn';
             theme.addEventListener('click', function () {
@@ -1340,8 +1507,9 @@
             });
             tools.appendChild(theme);
             inner.appendChild(tools);
-            document.addEventListener('gappearance', syncThemeButton);
+            document.addEventListener('gappearance', function () { syncThemeButton(); syncThemePicker(); applyThemeBrandSetting(); });
             syncThemeButton();
+            syncThemePicker();
             window.addEventListener('resize', function () { placeHl(null, true); });
             // Move the bubble the moment a link is pressed, before the page arrives.
             document.addEventListener('click', function (e) {
@@ -1533,6 +1701,169 @@
             return '<section class="g-about-block">' + html + '</section>';
         }).join('');
     }
+    function formatBioInline(line) {
+        var re = /(\*\*[^*]+?\*\*|==[^=]+?==|\[[^\]\n]+\]\([^\s)]+\)|https?:\/\/[^\s<>"'\u3000]+)/g;
+        var out = '';
+        var last = 0;
+        var m;
+        var trailRe = /[.,;:!?)\]\}，。；！？）】》]+$/;
+        var relRe = /^(?:\/)?[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*(?:[?#][^\s]*)?$/;
+        while ((m = re.exec(line)) !== null) {
+            if (m.index > last) out += esc(line.slice(last, m.index));
+            var tok = m[0];
+            if (tok.indexOf('**') === 0) {
+                out += '<strong>' + esc(tok.slice(2, -2)) + '</strong>';
+            } else if (tok.indexOf('==') === 0) {
+                out += '<mark class="g-bio-hl">' + esc(tok.slice(2, -2)) + '</mark>';
+            } else if (tok.charAt(0) === '[') {
+                var sep = tok.indexOf('](');
+                var label = tok.slice(1, sep);
+                var rawUrl = tok.slice(sep + 2, -1).trim();
+                if (/^https?:\/\//i.test(rawUrl)) {
+                    var u1 = safeUrl(rawUrl, false);
+                    out += u1 ? '<a href="' + esc(u1) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + '</a>' : esc(tok);
+                } else if (relRe.test(rawUrl) && rawUrl.indexOf('..') === -1 && safeUrl(rawUrl, false)) {
+                    out += '<a href="' + esc(rawUrl) + '">' + esc(label) + '</a>';
+                } else {
+                    out += esc(tok);
+                }
+            } else {
+                var clean = tok.replace(trailRe, '');
+                var trailing = tok.slice(clean.length);
+                var u2 = safeUrl(clean, false);
+                out += (u2 ? '<a href="' + esc(u2) + '" target="_blank" rel="noopener noreferrer">' + esc(clean) + '</a>' : esc(clean)) + esc(trailing);
+            }
+            last = m.index + tok.length;
+        }
+        if (last < line.length) out += esc(line.slice(last));
+        return out;
+    }
+    function formatBioParagraphs(text) {
+        var lines = String(text || '').replace(/\r/g, '').split('\n');
+        var html = lines.map(function (l) { return l.trim(); }).filter(Boolean)
+            .map(function (l) { return '<p>' + formatBioInline(l) + '</p>'; }).join('');
+        return html || '<p></p>';
+    }
+    function renderIntroBlocks(blocks, fallbackText) {
+        var box = $('#gIntro');
+        if (!box) return;
+        var active = Array.isArray(blocks) ? blocks.filter(function (b) { return b && b.enabled !== false; }) : [];
+        if (!active.length) {
+            box.classList.remove('g-bio-blocks');
+            renderIntro(fallbackText);
+            return;
+        }
+        box.classList.add('g-bio-blocks');
+        box.innerHTML = active.map(function (b) {
+            var titleHtml = b.title ? '<h3 class="g-bio-title">' + esc(b.title) + '</h3>' : '';
+            var body = '';
+            if (b.type === 'text') {
+                body = '<div class="g-bio-text">' + formatBioParagraphs(b.content) + '</div>';
+            } else if (b.type === 'tags') {
+                var tone = ['accent', 'blue', 'green', 'amber', 'neutral'].indexOf(b.tone) !== -1 ? b.tone : 'accent';
+                var items = Array.isArray(b.items) ? b.items : [];
+                body = '<div class="g-bio-tags">' + items.map(function (t) {
+                    return '<span class="g-bio-tag tone-' + tone + '">' + esc(t) + '</span>';
+                }).join('') + '</div>';
+            } else if (b.type === 'kv') {
+                var kvs = Array.isArray(b.items) ? b.items : [];
+                body = '<div class="g-bio-kv">' + kvs.map(function (kv) {
+                    return '<div class="g-bio-kv-item"><small>' + esc(kv.label || '') + '</small><b>' + esc(kv.value || '') + '</b></div>';
+                }).join('') + '</div>';
+            } else if (b.type === 'quote') {
+                body = '<blockquote class="g-bio-quote"><p>' + esc(b.content || '') + '</p>' +
+                    (b.author ? '<footer>— ' + esc(b.author) + '</footer>' : '') + '</blockquote>';
+            } else if (b.type === 'stats') {
+                var sts = Array.isArray(b.items) ? b.items : [];
+                body = '<div class="g-bio-stats">' + sts.map(function (st) {
+                    var pct = typeof st.percent === 'number' ? clamp(st.percent, 0, 100) : null;
+                    return '<div class="g-bio-stat"><div class="g-bio-stat-head"><span>' + esc(st.label || '') + '</span><strong>' + esc(st.value || '') + '</strong></div>' +
+                        (pct !== null ? '<div class="g-bio-bar"><i style="width:' + pct + '%"></i></div>' : '') + '</div>';
+                }).join('') + '</div>';
+            } else if (b.type === 'callout') {
+                var cTone = ['accent', 'info', 'warn'].indexOf(b.tone) !== -1 ? b.tone : 'accent';
+                var ico = cTone === 'warn' ? '⚠️' : (cTone === 'info' ? '💡' : '✨');
+                body = '<div class="g-bio-callout tone-' + cTone + '"><span class="g-bio-callout-ico" aria-hidden="true">' + ico + '</span>' +
+                    '<div class="g-bio-callout-body">' + (b.title ? '<strong>' + esc(b.title) + '</strong>' : '') + formatBioParagraphs(b.content) + '</div></div>';
+                titleHtml = '';
+            }
+            if (!body) return '';
+            return '<section class="g-bio-block">' + titleHtml + body + '</section>';
+        }).join('');
+    }
+    var homePostsLoaded = false;
+    function loadHomePosts() {
+        var box = $('#gHomePosts'), card = $('#gHomePostsCard');
+        if (!box || !card) return;
+        if (!isBlockEnabled('posts')) { card.hidden = true; return; }
+        if (homePostsLoaded) return;
+        homePostsLoaded = true;
+        getJson('admin/public-content.php?action=posts').then(function (res) {
+            if (!home.alive) return;
+            var posts = res && res.success && Array.isArray(res.data) ? res.data : [];
+            if (!posts.length || !isBlockEnabled('posts')) { card.hidden = true; return; }
+            posts.sort(function (a, b) {
+                if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+                return (Date.parse(String(b.created_at || '').replace(' ', 'T')) || 0) - (Date.parse(String(a.created_at || '').replace(' ', 'T')) || 0);
+            });
+            window.__lhPostsCache = posts;
+            box.innerHTML = posts.slice(0, 4).map(function (p) {
+                var cat = p.category || (p.post_type === 'moment' ? '轻动态' : p.post_type === 'note' ? '笔记' : '文章');
+                var sub = p.subtitle || String(p.content || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+                return '<button type="button" class="g-home-post-item" data-home-post-id="' + esc(p.id) + '">' +
+                    '<div class="g-home-post-top"><span class="g-home-post-cat">' + esc(cat) + '</span><span>' + esc(String(p.created_at || '').slice(0, 10)) + '</span></div>' +
+                    '<b>' + esc(p.title || '无标题') + '</b>' +
+                    (sub ? '<p>' + esc(sub) + '</p>' : '') +
+                    '</button>';
+            }).join('');
+            $$('[data-home-post-id]', box).forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var pid = btn.getAttribute('data-home-post-id');
+                    var found = posts.find(function (x) { return String(x.id) === String(pid); });
+                    if (found && window.PostTools && window.PostTools.open) {
+                        window.PostTools.open(found);
+                    } else {
+                        var entry = window.__lhDemoMockInstalled ? 'post.html' : 'post.php';
+                        location.href = entry + '?id=' + encodeURIComponent(pid);
+                    }
+                });
+            });
+            card.hidden = false;
+            reveal();
+        }).catch(function () { if (card) card.hidden = true; });
+    }
+    function applyHomeLayout() {
+        var grid = $('.g-grid');
+        if (!grid) return;
+        var list = (settings && Array.isArray(settings.home_layout) && settings.home_layout.length)
+            ? settings.home_layout
+            : [
+                { id: 'about', enabled: true, span: 2, title: '关于我' },
+                { id: 'vrc', enabled: true, span: 1, title: 'VRChat' },
+                { id: 'photos', enabled: true, span: 3, title: '照片' },
+                { id: 'posts', enabled: false, span: 3, title: '最新动态' },
+                { id: 'links', enabled: true, span: 1, title: '在别处找到我' },
+                { id: 'contact', enabled: true, span: 2, title: '联系我' }
+            ];
+        list.forEach(function (item, idx) {
+            if (!item || !item.id) return;
+            var card = $('[data-home-block="' + item.id + '"]', grid);
+            if (!card) return;
+            card.style.order = String(idx + 1);
+            if (item.span === 1 || item.span === 2 || item.span === 3) {
+                card.setAttribute('data-span', String(item.span));
+            }
+            var h2 = $('.g-card-head h2', card);
+            if (h2 && item.title) h2.textContent = item.title;
+            var on = isBlockEnabled(item.id);
+            if (item.id === 'about' || item.id === 'contact' || item.id === 'vrc') {
+                card.hidden = !on;
+            } else if (!on) {
+                card.hidden = true;
+            }
+        });
+        if (isBlockEnabled('posts')) loadHomePosts();
+    }
     function renderLinks(projects) {
         var list = $('#gLinks');
         if (!list) return;
@@ -1548,7 +1879,7 @@
                 '<div><b>' + esc(item.title || host) + '</b><small>' + esc(item.desc || host) + '</small></div>' + icon(I.arrow, 'g-ico g-go') + '</a></li>';
         }).filter(Boolean);
         var card = list.closest('.g-card');
-        if (card) card.hidden = !items.length;
+        if (card) card.hidden = !items.length || !isBlockEnabled('links');
         list.innerHTML = items.join('');
     }
     function renderContact(contact) {
@@ -1565,7 +1896,10 @@
             var gh = /^https?:/i.test(contact.github) ? safeUrl(contact.github) : 'https://github.com/' + encodeURIComponent(String(contact.github).replace(/^@/, ''));
             if (gh) row(I.github, 'GitHub', esc(String(contact.github).replace(/^https?:\/\/(www\.)?github\.com\//i, '')), '<a class="g-mini" href="' + esc(gh) + '" target="_blank" rel="noopener noreferrer">打开</a>', 'linear-gradient(180deg,#4a4f57,#24292f)');
         }
-        rows.push('<div class="g-contact-cta"><span>想说点什么？留言墙每条我都会看。</span><a class="g-btn g-btn-primary g-btn-sm" href="community.html" data-global-navigation>去留言墙</a></div>');
+        var ms = (settings && settings.module_switches && typeof settings.module_switches === 'object') ? settings.module_switches : {};
+        if (ms.community !== false) {
+            rows.push('<div class="g-contact-cta"><span>想说点什么？留言墙每条我都会看。</span><a class="g-btn g-btn-primary g-btn-sm" href="community.html" data-global-navigation>去留言墙</a></div>');
+        }
         box.innerHTML = rows.join('');
     }
     function renderContent(c) {
@@ -1573,9 +1907,10 @@
         takeSettings(c);
         var avatar = c.avatar && safeUrl(c.avatar, true);
         if (avatar) { var img = $('#gAvatar'); if (img && img.src !== avatar) img.src = avatar; }
-        renderIntro(c.intro);
+        renderIntroBlocks(c.intro_blocks, c.intro);
         renderLinks(c.projects);
         renderContact(c.contact);
+        applyHomeLayout();
         var ribbon = $('#gRibbon'), ann = c.announcement || {};
         if (ribbon) {
             ribbon.hidden = !(ann.enabled && ann.text);
@@ -1696,7 +2031,7 @@
     }
 
     function renderVrcHome(d) {
-        var pubOff = settings && settings.vrc_public === false;
+        var pubOff = !isBlockEnabled('vrc');
         var st = vrcState(d), p = d && d.profile || {}, disp = (d && d.display) || {};
         var me = $('#gMeStatus');
         var joinGlow = !pubOff && st.key === 'join-me' && disp.join_me_glow !== false;
@@ -1851,7 +2186,8 @@
             if (!home.alive) return;
             var data = result && result.data || {};
             var photos = (Array.isArray(data.photos) ? data.photos : []).filter(function (p) { return p && safeUrl(p.url, true) && /^photowall\.html\?album=/.test(p.link); });
-            if (!data.enabled || !photos.length) { card.hidden = true; return; }
+            if (!isBlockEnabled('photos') || !data.enabled || !photos.length) { card.hidden = true; return; }
+            card.hidden = false;
             if (data.order === 'random') for (var i = photos.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = photos[i]; photos[i] = photos[j]; photos[j] = t; }
             strip.innerHTML = photos.slice(0, 16).map(function (p) {
                 var label = meaningful(p.caption) || p.node_title || p.album_title || '照片';
@@ -1874,7 +2210,9 @@
         if (!isHome()) return;
         stopHome();
         home.alive = true;
+        homePostsLoaded = false;
         applyHeroSetting();
+        applyHomeLayout();
         heroTitle();
         liquid($('.g-me'), { radius: 999 });
         $$('.g-actions .g-btn:not(.g-btn-primary)').forEach(function (b) { liquid(b, { radius: 999 }); });
@@ -2376,7 +2714,9 @@
         if (started) return;
         started = true;
         root.setAttribute('data-g-scheme', scheme());
-        syncThemeColor();
+        applyThemePreset();
+        applyThemeBrandSetting();
+        applyModuleSwitches();
         background();
         buildBar();
         bindMusic();
@@ -2392,7 +2732,7 @@
         if (waitFirst) setTimeout(go, 800); else go();
     }
 
-    window.GlassUI = { toast: toast, setScheme: setScheme, Spring: Spring };
+    window.GlassUI = { toast: toast, setScheme: setScheme, setThemePreset: setVisitorTheme, Spring: Spring };
     window.SiteTransition = transition;
     // Wait for DOMContentLoaded so top-nav.js and site-search.js have set up the nav first.
     if (document.readyState === 'complete') start();

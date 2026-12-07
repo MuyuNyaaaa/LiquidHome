@@ -23,10 +23,10 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
     <meta name="csrf-token" content="<?= lh_escape($csrf) ?>">
     <title>管理控制台 - <?= lh_escape($siteName) ?></title>
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
-    <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
-    <link rel="stylesheet" href="../style/glass-tokens.css?v=1.0.0">
-    <link rel="stylesheet" href="../style/admin-glass.css?v=1.2.0">
-    <script src="assets/admin-app.js?v=1.2.0" defer></script>
+    <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');var th=localStorage.getItem('gSiteTheme');if(th&&th!=='liquid-glass')r.setAttribute('data-g-theme',th);}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
+    <link rel="stylesheet" href="../style/glass-tokens.css?v=20261207-5">
+    <link rel="stylesheet" href="../style/admin-glass.css?v=20261207-5">
+    <script src="assets/admin-app.js?v=20261207-5" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -123,20 +123,48 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
             <section class="lh-section" data-pane="site" hidden>
                 <div class="lh-tabs" data-subtabs="site">
                     <button type="button" class="lh-tab is-active" data-subtab="site-base">基础信息与简介</button>
-                    <button type="button" class="lh-tab" data-subtab="site-appearance">外观与背景</button>
+                    <button type="button" class="lh-tab" data-subtab="site-layout">首页布局与板块</button>
+                    <button type="button" class="lh-tab" data-subtab="site-appearance">外观与主题</button>
                     <button type="button" class="lh-tab" data-subtab="site-projects">友链与联系</button>
                     <button type="button" class="lh-tab" data-subtab="site-carousel">首页照片轮播</button>
                 </div>
 
                 <div class="lh-card" data-subpane="site-base">
-                    <h2 class="lh-card-title">站点基础信息</h2>
-                    <p class="lh-card-desc">控制网页标题、Hero 欢迎语、公告条、页脚备案文案与个人简介。</p>
+                    <h2 class="lh-card-title">站点基础信息与多元化简介</h2>
+                    <p class="lh-card-desc">控制网页标题、Hero 欢迎语、公告条与页脚文案；个人简介支持积木块可视化自由拼装，也兼容传统纯文本。</p>
                     <div class="lh-grid-3">
                         <div class="lh-field"><label>站点名称（导航与标题）</label><input class="lh-input" id="cSiteName" maxlength="60"></div>
                         <div class="lh-field"><label>主标题前缀</label><input class="lh-input" id="cTitlePrefix" maxlength="60"></div>
                         <div class="lh-field"><label>主标题</label><input class="lh-input" id="cTitle" maxlength="100"></div>
                     </div>
-                    <div class="lh-field"><label>个人简介（支持换行）</label><textarea class="lh-textarea" id="cIntro" rows="5"></textarea></div>
+
+                    <div class="lh-bio-builder">
+                        <div class="lh-row" style="justify-content:space-between;margin-bottom:8px;">
+                            <div>
+                                <strong style="font-size:14px;">个人简介积木块</strong>
+                                <span id="bioModeHint" style="font-size:12px;color:var(--g-text-2);margin-left:8px;"></span>
+                            </div>
+                            <div class="lh-row" style="gap:6px;">
+                                <button type="button" class="lh-btn lh-btn-sm" id="splitPlainIntroBtn">从下方纯文本一键拆分为积木</button>
+                                <button type="button" class="lh-btn lh-btn-sm lh-btn-danger" id="clearBioBlocksBtn">清空积木切回纯文本</button>
+                            </div>
+                        </div>
+                        <div class="lh-bio-toolbar" id="bioAddToolbar">
+                            <button type="button" class="lh-btn lh-btn-sm" data-bio-add="text">+ 富文本段落</button>
+                            <button type="button" class="lh-btn lh-btn-sm" data-bio-add="tags">+ 彩韵标签组</button>
+                            <button type="button" class="lh-btn lh-btn-sm" data-bio-add="kv">+ 属性资料卡</button>
+                            <button type="button" class="lh-btn lh-btn-sm" data-bio-add="quote">+ 语录 / 座右铭</button>
+                            <button type="button" class="lh-btn lh-btn-sm" data-bio-add="stats">+ 数值 / 进度条</button>
+                            <button type="button" class="lh-btn lh-btn-sm" data-bio-add="callout">+ 须知 / 提示卡</button>
+                        </div>
+                        <div class="lh-list" id="bioBlocksList"></div>
+                    </div>
+
+                    <div class="lh-field" style="margin-top:14px;">
+                        <label>纯文本个人简介（未添加积木块时前台按此渲染，支持空行分段与 / 分隔标签）</label>
+                        <textarea class="lh-textarea" id="cIntro" rows="5"></textarea>
+                    </div>
+
                     <div class="lh-grid-2">
                         <div class="lh-field"><label>页脚备案/版权文案</label><input class="lh-input" id="cIcpText" placeholder="留空默认显示 Powered by LiquidHome · by XiGua_Ohh"></div>
                         <div class="lh-field"><label>页脚链接 URL（留空则纯文本）</label><input class="lh-input" id="cIcpUrl" placeholder="https://..."></div>
@@ -144,30 +172,60 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                     <hr class="lh-divider">
                     <div class="lh-row" style="margin-bottom:12px;">
                         <label class="lh-switch"><input type="checkbox" id="cAnnounceEnabled"><span>开启顶部公告条</span></label>
-                        <label class="lh-switch"><input type="checkbox" id="cPostsEnabled"><span>启用帖子栏目</span></label>
-                        <label class="lh-switch"><input type="checkbox" id="cLinkConfirm"><span>外链跳转前二次确认</span></label>
-                        <label class="lh-switch"><input type="checkbox" id="cVrcPublic"><span>公开展示 VRChat 状态</span></label>
-                        <label class="lh-switch"><input type="checkbox" id="cFavPublic"><span>启用公开好感度查询</span></label>
+                        <span style="font-size:12.5px;color:var(--g-text-2);">需要调整页面/板块开关或排序请前往上方「首页布局与板块」标签页</span>
                     </div>
                     <div class="lh-grid-2">
                         <div class="lh-field"><label>公告内容</label><input class="lh-input" id="cAnnounceText" maxlength="200"></div>
                         <div class="lh-field"><label>公告跳转链接（可选）</label><input class="lh-input" id="cAnnounceLink"></div>
                     </div>
-                    <button type="button" class="lh-btn lh-btn-primary" id="saveSiteBaseBtn">保存基础信息</button>
+                    <button type="button" class="lh-btn lh-btn-primary" id="saveSiteBaseBtn">保存基础信息与简介</button>
+                </div>
+
+                <div class="lh-card" data-subpane="site-layout" hidden>
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:6px;">
+                        <h2 class="lh-card-title" style="margin:0;">首页 Bento 板块自由编排</h2>
+                        <button type="button" class="lh-btn lh-btn-sm" id="resetHomeLayoutBtn">恢复默认布局</button>
+                    </div>
+                    <p class="lh-card-desc">自由控制首页各板块的显示开关、前后顺序、所占列宽（3 列网格下 1 栏=三分之一、2 栏=三分之二、3 栏=整行通栏）及标题文案。</p>
+                    <div class="lh-list" id="homeLayoutList"></div>
+
+                    <hr class="lh-divider">
+                    <h3 class="lh-card-title" style="font-size:16px;">全站栏目与功能模块开关</h3>
+                    <p class="lh-card-desc">关闭对应栏目后，前台顶部导航与对应快捷入口会自动隐藏。</p>
+                    <div class="lh-vrc-switch-grid" style="margin-bottom:16px;">
+                        <label class="lh-switch"><input type="checkbox" id="cPostsEnabled"><span>启用帖子与动态栏目</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="mPhotowallEnabled"><span>启用照片墙栏目</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="cFavPublic"><span>启用公开好感度查询</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="mCommunityEnabled"><span>启用公开留言墙栏目</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="mContactEnabled"><span>启用联系我栏目</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="cVrcPublic"><span>公开展示 VRChat 状态</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="mQuickNoteEnabled"><span>显示右下角快速留言悬浮球</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="cLinkConfirm"><span>外链跳转前二次确认</span></label>
+                    </div>
+                    <button type="button" class="lh-btn lh-btn-primary" id="saveSiteLayoutBtn">保存布局与栏目开关</button>
                 </div>
 
                 <div class="lh-card" data-subpane="site-appearance" hidden>
-                    <h2 class="lh-card-title">头像、主题色与前台背景</h2>
-                    <p class="lh-card-desc">更换背景图或头像时会自动清理服务器上的旧图片文件，不留垃圾冗余。</p>
+                    <h2 class="lh-card-title">头像、主题风格与前台背景</h2>
+                    <p class="lh-card-desc">内置 6 套主流审美主题（均适配浅色/深色双模式），点击即可实时预览并保存；更换头像或背景图会自动清理服务器旧图。</p>
                     <div class="lh-row" style="margin-bottom:18px;">
                         <img id="avatarPreview" src="<?= lh_escape($avatarSrc) ?>" alt="头像预览" style="width:68px;height:68px;border-radius:50%;object-fit:cover;border:2px solid var(--g-rim);">
                         <input type="file" id="avatarFile" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
                         <button type="button" class="lh-btn" id="uploadAvatarBtn">上传新头像</button>
                         <button type="button" class="lh-btn lh-btn-danger" id="resetAvatarBtn">恢复默认头像</button>
                     </div>
+
+                    <div class="lh-field">
+                        <label>选择整体界面主题（浅色 / 深色均已同步适配）</label>
+                        <div class="lh-theme-grid" id="themePresetGrid"></div>
+                    </div>
+                    <div class="lh-row" style="margin-bottom:14px;">
+                        <label class="lh-switch"><input type="checkbox" id="cAllowVisitorTheme"><span>允许访客在前台顶部自行切换尝试这 6 套主题</span></label>
+                    </div>
+
                     <div class="lh-grid-3">
-                        <div class="lh-field"><label>主题强调色</label><input class="lh-input" id="cAccentColor" type="color" value="#d92b55" style="height:44px;padding:4px;"></div>
-                        <div class="lh-field"><label>背景模式</label><select class="lh-select" id="bgMode"><option value="default">默认 Liquid Glass 流动粉彩</option><option value="image">自定义背景图片</option></select></div>
+                        <div class="lh-field"><label>主题强调色（切换主题时会自动匹配推荐色，也可微调）</label><input class="lh-input" id="cAccentColor" type="color" value="#d92b55" style="height:44px;padding:4px;"></div>
+                        <div class="lh-field"><label>背景模式</label><select class="lh-select" id="bgMode"><option value="default">跟随当前主题动态流动背景</option><option value="image">自定义背景图片</option></select></div>
                         <div class="lh-field"><label>自定义背景 URL（或下方上传）</label><input class="lh-input" id="bgImageUrl" placeholder="https://..."></div>
                     </div>
                     <div class="lh-grid-2">
@@ -178,8 +236,8 @@ $adminUser = (string) ($_SESSION['lh_admin_user'] ?? 'admin');
                         <input type="file" id="bgFile" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
                         <button type="button" class="lh-btn" id="pickBgFileBtn">选择本地背景图</button>
                         <span id="bgFileName" style="font-size:13px;color:var(--g-text-2);"></span>
-                        <button type="button" class="lh-btn lh-btn-primary" id="saveBgBtn">保存背景与主题色</button>
-                        <button type="button" class="lh-btn lh-btn-danger" id="resetBgBtn">恢复默认背景</button>
+                        <button type="button" class="lh-btn lh-btn-primary" id="saveBgBtn">保存主题与背景设置</button>
+                        <button type="button" class="lh-btn lh-btn-danger" id="resetBgBtn">恢复默认流动背景</button>
                     </div>
                 </div>
 

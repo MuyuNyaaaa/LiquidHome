@@ -113,3 +113,225 @@
         linear-gradient(180deg, #120f2e 0%, #090a1a 50%, #0a0c1f 100%);
     color-scheme: dark;
 }
+
+/* =====================================================================
+   Theme Presets (5 Extra Mainstream Themes · Light & Dark Pairs)
+   ===================================================================== */
+
+/* 1. 樱雪奶霜 Sakura Milk */
+:root[data-g-theme="sakura-milk"] {
+    --g-text: #2a1824;
+    --g-text-2: rgba(58, 30, 48, .66);
+    --g-text-3: rgba(58, 30, 48, .44);
+    --g-glass: rgba(255, 248, 251, .58);
+    --g-glass-strong: rgba(255, 249, 252, .82);
+    --g-sheen: rgba(255, 255, 255, .44);
+    --g-rim: rgba(255, 255, 255, .95);
+    --g-edge: rgba(255, 224, 236, .78);
+    --g-hair: rgba(160, 58, 102, .11);
+    --g-fill: rgba(255, 240, 246, .62);
+    --g-fill-2: rgba(255, 255, 255, .86);
+    --g-accent: #e64980;
+    --g-accent-solid: #e64980;
+    --g-accent-rgb: 230, 73, 128;
+    --g-r-xl: 34px;
+    --g-r-lg: 30px;
+    --g-r: 22px;
+    --g-bg-fallback:
+        radial-gradient(60% 50% at 18% 8%, #ffd2e4 0%, transparent 72%),
+        radial-gradient(55% 48% at 88% 12%, #ffe9d6 0%, transparent 72%),
+        radial-gradient(65% 50% at 50% 100%, #f7d5ea 0%, transparent 72%),
+        linear-gradient(180deg, #ffeef5 0%, #fff7fa 50%, #fce8f2 100%);
+}
+:root[data-g-scheme="dark"][data-g-theme="sakura-milk"] {
+    --g-text: #fff3f8;
+    --g-text-2: rgba(255, 226, 239, .76);
+    --g-text-3: rgba(255, 210, 230, .5);
+    --g-glass: rgba(52, 22, 42, .48);
+    --g-glass-strong: rgba(34, 16, 30, .86);
+    --g-edge: rgba(255, 178, 212, .16);
+    --g-hair: rgba(255, 188, 220, .12);
+    --g-fill: rgba(255, 190, 220, .09);
+    --g-fill-2: rgba(255, 190, 220, .18);
+    --g-accent: #ff8cb6;
+    --g-accent-solid: #e64980;
+    --g-accent-rgb: 255, 140, 182;
+    --g-bg-fallback:
+        radial-gradient(55% 45% at 15% 5%, #7c2452 0%, transparent 70%),
+        radial-gradient(50% 45% at 88% 12%, #682866 0%, transparent 70%),
+        linear-gradient(180deg, #1d0c18 0%, #120912 55%, #190d1b 100%);
+}
+
+/* 2. 晴空海盐 Ocean Breeze */
+:root[data-g-theme="ocean-breeze"] {
+    --g-text: #0d1d2e;
+    --g-text-2: rgba(16, 42, 68, .66);
+    --g-text-3: rgba(16, 42, 68, .44);
+    --g-glass: rgba(244, 251, 255, .56);
+    --g-glass-strong: rgba(248, 252, 255, .82);
+    --g-edge: rgba(210, 238, 255, .75);
+    --g-hair: rgba(14, 92, 140, .11);
+    --g-fill: rgba(232, 246, 255, .6);
+    --g-fill-2: rgba(255, 255, 255, .86);
+    --g-accent: #0284c7;
+    --g-accent-solid: #0284c7;
+    --g-accent-rgb: 2, 132, 199;
+    --g-bg-fallback:
+        radial-gradient(60% 50% at 16% 6%, #a6e1fa 0%, transparent 70%),
+        radial-gradient(55% 45% at 88% 12%, #b8f2e6 0%, transparent 70%),
+        radial-gradient(70% 50% at 50% 100%, #bed8f6 0%, transparent 70%),
+        linear-gradient(180deg, #d7effc 0%, #eff8fd 52%, #d9ebfa 100%);
+}
+:root[data-g-scheme="dark"][data-g-theme="ocean-breeze"] {
+    --g-text: #eef8ff;
+    --g-text-2: rgba(210, 236, 255, .76);
+    --g-text-3: rgba(190, 224, 248, .5);
+    --g-glass: rgba(16, 36, 58, .52);
+    --g-glass-strong: rgba(12, 24, 44, .88);
+    --g-edge: rgba(130, 212, 255, .18);
+    --g-hair: rgba(140, 210, 255, .12);
+    --g-fill: rgba(140, 215, 255, .09);
+    --g-fill-2: rgba(140, 215, 255, .18);
+    --g-accent: #38bdf8;
+    --g-accent-solid: #0284c7;
+    --g-accent-rgb: 56, 189, 248;
+    --g-bg-fallback:
+        radial-gradient(55% 45% at 12% 4%, #0d4b78 0%, transparent 70%),
+        radial-gradient(50% 45% at 90% 12%, #0c5968 0%, transparent 70%),
+        linear-gradient(180deg, #071422 0%, #050d1a 55%, #071828 100%);
+}
+
+/* 3. 极简白纸 Minimal Paper (Notion / Apple Editorial) */
+:root[data-g-theme="minimal-paper"] {
+    --g-text: #14151a;
+    --g-text-2: rgba(28, 30, 38, .66);
+    --g-text-3: rgba(28, 30, 38, .44);
+    --g-glass: rgba(255, 255, 255, .94);
+    --g-glass-strong: rgba(255, 255, 255, .98);
+    --g-sheen: rgba(255, 255, 255, .6);
+    --g-rim: rgba(255, 255, 255, 1);
+    --g-edge: rgba(20, 22, 34, .1);
+    --g-hair: rgba(20, 22, 34, .09);
+    --g-fill: rgba(20, 22, 34, .045);
+    --g-fill-2: rgba(20, 22, 34, .085);
+    --g-shadow: 0 1px 2px rgba(15, 18, 30, .05), 0 8px 24px rgba(15, 18, 30, .06);
+    --g-shadow-lg: 0 4px 12px rgba(15, 18, 30, .07), 0 22px 54px rgba(15, 18, 30, .12);
+    --g-lq-tint: rgba(255, 255, 255, .86);
+    --g-lq-soft: rgba(255, 255, 255, .94);
+    --g-lq-nav: rgba(255, 255, 255, .88);
+    --g-lq-shadow: 0 1px 2px rgba(15, 18, 30, .05), 0 8px 22px rgba(15, 18, 30, .06);
+    --g-accent: #4f46e5;
+    --g-accent-solid: #4f46e5;
+    --g-accent-rgb: 79, 70, 229;
+    --g-r-xl: 22px;
+    --g-r-lg: 18px;
+    --g-r: 14px;
+    --g-bg-fallback: linear-gradient(180deg, #f6f6f3 0%, #f1f1ee 100%);
+}
+:root[data-g-scheme="dark"][data-g-theme="minimal-paper"] {
+    --g-text: #f3f4f8;
+    --g-text-2: rgba(232, 235, 245, .72);
+    --g-text-3: rgba(220, 224, 240, .48);
+    --g-glass: rgba(23, 25, 34, .92);
+    --g-glass-strong: rgba(20, 22, 30, .97);
+    --g-sheen: rgba(255, 255, 255, .04);
+    --g-rim: rgba(255, 255, 255, .12);
+    --g-edge: rgba(255, 255, 255, .1);
+    --g-hair: rgba(255, 255, 255, .09);
+    --g-fill: rgba(255, 255, 255, .065);
+    --g-fill-2: rgba(255, 255, 255, .12);
+    --g-lq-tint: rgba(23, 25, 34, .88);
+    --g-lq-soft: rgba(30, 32, 44, .92);
+    --g-lq-nav: rgba(20, 22, 30, .86);
+    --g-lq-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 12px 30px rgba(0, 0, 0, .35);
+    --g-accent: #818cf8;
+    --g-accent-solid: #6366f1;
+    --g-accent-rgb: 129, 140, 248;
+    --g-bg-fallback: linear-gradient(180deg, #0d0e14 0%, #11131b 100%);
+}
+
+/* 4. 森系抹茶 Matcha Forest */
+:root[data-g-theme="matcha-forest"] {
+    --g-text: #16241c;
+    --g-text-2: rgba(28, 48, 36, .66);
+    --g-text-3: rgba(28, 48, 36, .45);
+    --g-glass: rgba(250, 252, 247, .62);
+    --g-glass-strong: rgba(252, 253, 249, .86);
+    --g-edge: rgba(212, 232, 214, .78);
+    --g-hair: rgba(40, 96, 58, .11);
+    --g-fill: rgba(232, 244, 233, .62);
+    --g-fill-2: rgba(255, 255, 255, .86);
+    --g-accent: #2f855a;
+    --g-accent-solid: #2f855a;
+    --g-accent-rgb: 47, 133, 90;
+    --g-bg-fallback:
+        radial-gradient(60% 50% at 14% 6%, #c6e6cb 0%, transparent 70%),
+        radial-gradient(55% 45% at 88% 12%, #ece3c4 0%, transparent 70%),
+        radial-gradient(70% 50% at 50% 100%, #cfe0cb 0%, transparent 70%),
+        linear-gradient(180deg, #e5f0e2 0%, #f4f5ee 52%, #e0ebdc 100%);
+}
+:root[data-g-scheme="dark"][data-g-theme="matcha-forest"] {
+    --g-text: #eef7f0;
+    --g-text-2: rgba(216, 236, 220, .75);
+    --g-text-3: rgba(196, 222, 202, .48);
+    --g-glass: rgba(18, 36, 26, .56);
+    --g-glass-strong: rgba(14, 26, 20, .88);
+    --g-edge: rgba(132, 208, 158, .17);
+    --g-hair: rgba(140, 210, 165, .12);
+    --g-fill: rgba(140, 210, 165, .09);
+    --g-fill-2: rgba(140, 210, 165, .17);
+    --g-accent: #4ade80;
+    --g-accent-solid: #2f855a;
+    --g-accent-rgb: 74, 222, 128;
+    --g-bg-fallback:
+        radial-gradient(55% 45% at 14% 4%, #1b4d32 0%, transparent 70%),
+        radial-gradient(50% 45% at 90% 12%, #3a4622 0%, transparent 70%),
+        linear-gradient(180deg, #0b1912 0%, #07110c 55%, #0b1811 100%);
+}
+
+/* 5. 极光赛博 Cyber Aurora */
+:root[data-g-theme="cyber-aurora"] {
+    --g-text: #0f1629;
+    --g-text-2: rgba(22, 32, 62, .68);
+    --g-text-3: rgba(22, 32, 62, .46);
+    --g-glass: rgba(242, 248, 255, .54);
+    --g-glass-strong: rgba(246, 250, 255, .84);
+    --g-edge: rgba(110, 216, 248, .55);
+    --g-hair: rgba(14, 116, 144, .14);
+    --g-fill: rgba(222, 244, 255, .58);
+    --g-fill-2: rgba(255, 255, 255, .86);
+    --g-accent: #0891b2;
+    --g-accent-solid: #0891b2;
+    --g-accent-rgb: 8, 145, 178;
+    --g-r-xl: 26px;
+    --g-r-lg: 22px;
+    --g-bg-fallback:
+        radial-gradient(58% 48% at 15% 6%, #88e8f5 0%, transparent 70%),
+        radial-gradient(52% 46% at 88% 12%, #c9a7ff 0%, transparent 70%),
+        radial-gradient(70% 50% at 50% 100%, #99c6f8 0%, transparent 70%),
+        linear-gradient(180deg, #dcf5fb 0%, #eef2ff 50%, #dce6fb 100%);
+}
+:root[data-g-scheme="dark"][data-g-theme="cyber-aurora"] {
+    --g-text: #ecfeff;
+    --g-text-2: rgba(207, 245, 255, .78);
+    --g-text-3: rgba(168, 224, 245, .52);
+    --g-glass: rgba(12, 18, 42, .62);
+    --g-glass-strong: rgba(10, 14, 34, .92);
+    --g-edge: rgba(34, 211, 238, .28);
+    --g-hair: rgba(56, 189, 248, .16);
+    --g-fill: rgba(34, 211, 238, .1);
+    --g-fill-2: rgba(34, 211, 238, .2);
+    --g-lq-shadow:
+        inset 0 0 2px 1px rgba(34, 211, 238, .22),
+        inset 0 1px 0 rgba(255, 255, 255, .18),
+        0 8px 28px rgba(0, 0, 14, .48),
+        0 0 36px rgba(34, 211, 238, .1);
+    --g-accent: #22d3ee;
+    --g-accent-solid: #0891b2;
+    --g-accent-rgb: 34, 211, 238;
+    --g-bg-fallback:
+        radial-gradient(55% 45% at 14% 4%, #0f4c6c 0%, transparent 70%),
+        radial-gradient(50% 45% at 88% 12%, #4a1e7a 0%, transparent 70%),
+        radial-gradient(60% 45% at 50% 95%, #0c3d59 0%, transparent 70%),
+        linear-gradient(180deg, #060919 0%, #050714 55%, #070d20 100%);
+}

@@ -245,6 +245,17 @@ async function runDriverSuite(driver) {
         json: {
             announcement: { enabled: false, text: 'HiddenDraftAnnounce', link: 'posts.html' },
             music_player: { enabled: false, mode: 'list', playlist: [{ name: 'SecretSong', artist: 'A', url: 'https://example.com/s.mp3' }] },
+            theme_preset: 'sakura-milk',
+            allow_visitor_theme: true,
+            intro_blocks: [
+                { id: 'b1', type: 'kv', enabled: true, title: '档案', items: [{ label: 'Tag<script>', value: 'Val' }] },
+                { id: 'b2', type: 'unknown_bad_type', enabled: true, content: 'dropme' },
+            ],
+            home_layout: [
+                { id: 'posts', enabled: true, span: 2, title: '最新文章' },
+                { id: 'about', enabled: true, span: 3, title: '简介' },
+            ],
+            module_switches: { photowall: true, community: false, contact: true, quick_note: false },
         },
         headers: { 'X-CSRF-Token': csrf },
     });
@@ -253,6 +264,14 @@ async function runDriverSuite(driver) {
     assert.equal(pubContent.announcement.text, '', 'Disabled announcement text must not be exposed publicly');
     assert.equal(pubContent.music_player.playlist.length, 0, 'Disabled music playlist URLs must not be exposed publicly');
     assert.ok(!('subtitle_prefix' in pubContent) && !('subtitle_name' in pubContent) && !('pixel_text' in pubContent), 'Deprecated hero fields must be removed');
+    assert.equal(pubContent.theme_preset, 'sakura-milk');
+    assert.equal(pubContent.allow_visitor_theme, true);
+    assert.equal(pubContent.intro_blocks.length, 1, 'Invalid intro block type must be stripped');
+    assert.equal(pubContent.home_layout.length, 6, 'Sanitized home_layout must backfill all 6 sections');
+    assert.equal(pubContent.home_layout[0].id, 'posts');
+    assert.equal(pubContent.home_layout[0].span, 2);
+    assert.equal(pubContent.module_switches.quick_note, false);
+    assert.equal(pubContent.module_switches.community, false);
     const admContent = (await admin.request('GET', '/admin/api.php?action=get_admin_content')).json().data;
     assert.equal(admContent.announcement.text, 'HiddenDraftAnnounce');
     assert.equal(admContent.announcement.link, 'posts.html');
@@ -454,8 +473,15 @@ async function runDriverSuite(driver) {
     assert.equal(importedFav.data.score, 75);
 
     // VRCX historical heatmap & world stats import (idempotent merge + replay protection)
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const yesterdayIso = new Date(Date.now() - 86400 * 1000).toISOString().slice(0, 10);
+    const appTz = process.env.APP_TIMEZONE || 'Asia/Shanghai';
+    const formatAppDate = (ms) => new Intl.DateTimeFormat('en-CA', {
+        timeZone: appTz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(new Date(ms));
+    const todayIso = formatAppDate(Date.now());
+    const yesterdayIso = formatAppDate(Date.now() - 86400 * 1000);
     const histPayload = {
         mode: 'merge',
         daily_history: { [yesterdayIso]: 5400, [todayIso]: 3600 },

@@ -389,10 +389,33 @@ try {
                 if (isset($body['intro'])) {
                     $base['intro'] = lh_limit_str((string) $body['intro'], 4000);
                 }
+                if (isset($body['intro_blocks']) && is_array($body['intro_blocks'])) {
+                    $base['intro_blocks'] = lh_sanitize_intro_blocks($body['intro_blocks']);
+                }
                 if (isset($body['accent_color'])) {
                     $color = trim((string) $body['accent_color']);
                     if (preg_match('/^#[0-9a-fA-F]{6}$/', $color)) {
                         $base['accent_color'] = strtolower($color);
+                    }
+                }
+                if (isset($body['theme_preset'])) {
+                    $base['theme_preset'] = lh_sanitize_theme_preset($body['theme_preset']);
+                }
+                if (isset($body['allow_visitor_theme'])) {
+                    $base['allow_visitor_theme'] = (bool) $body['allow_visitor_theme'];
+                }
+                if (isset($body['module_switches']) && is_array($body['module_switches'])) {
+                    $base['module_switches'] = lh_sanitize_module_switches(array_merge(
+                        is_array($base['module_switches'] ?? null) ? $base['module_switches'] : lh_default_module_switches(),
+                        $body['module_switches']
+                    ));
+                }
+                if (isset($body['home_layout']) && is_array($body['home_layout'])) {
+                    $base['home_layout'] = lh_sanitize_home_layout($body['home_layout']);
+                    foreach ($base['home_layout'] as $hlRow) {
+                        if (($hlRow['id'] ?? '') === 'vrc' && !isset($body['vrc_public'])) {
+                            $base['vrc_public'] = !empty($hlRow['enabled']);
+                        }
                     }
                 }
                 if (isset($body['icp_url'])) {
@@ -406,6 +429,16 @@ try {
                 }
                 if (isset($body['vrc_public'])) {
                     $base['vrc_public'] = (bool) $body['vrc_public'];
+                    if (!isset($body['home_layout'])) {
+                        $hl = lh_sanitize_home_layout($base['home_layout'] ?? null);
+                        foreach ($hl as &$hlRow) {
+                            if ($hlRow['id'] === 'vrc') {
+                                $hlRow['enabled'] = (bool) $body['vrc_public'];
+                            }
+                        }
+                        unset($hlRow);
+                        $base['home_layout'] = $hl;
+                    }
                 }
                 if (isset($body['vrc_settings']) && is_array($body['vrc_settings'])) {
                     $mergedVrc = array_merge(

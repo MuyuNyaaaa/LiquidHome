@@ -28,13 +28,15 @@
             try {
                 var d = localStorage.getItem('gScheme') === 'dark';
                 r.setAttribute('data-g-scheme', d ? 'dark' : 'light');
+                var th = localStorage.getItem('gSiteTheme');
+                if (th && th !== 'liquid-glass') r.setAttribute('data-g-theme', th);
                 document.querySelector('meta[name="theme-color"]').content = d ? '#0d0c22' : '#ddd8f4';
             } catch (e) { r.setAttribute('data-g-scheme', 'light'); }
         })(document.documentElement);
     </script>
     <link rel="stylesheet" href="style/features.css?v=20261207-4">
-    <link rel="stylesheet" href="style/glass-tokens.css?v=1.0.0">
-    <link rel="stylesheet" href="style/glass.css?v=20261207-4">
+    <link rel="stylesheet" href="style/glass-tokens.css?v=20261207-5">
+    <link rel="stylesheet" href="style/glass.css?v=20261207-5">
     <link rel="icon" href="assets/avatar-default.svg" type="image/svg+xml">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="assets/app-icon.svg">
@@ -44,7 +46,7 @@
     <script src="js/post-tools.js?v=20261207-4" defer></script>
     <script src="js/community.js?v=20261008" defer></script>
     <script src="js/pwa.js?v=20261013-3" defer></script>
-    <script src="js/glass.js?v=20261207-3" defer></script>
+    <script src="js/glass.js?v=20261207-5" defer></script>
 </head>
 <body class="g-home-page">
     <a class="skip-link" id="skipLink" href="#pageContent">跳到主要内容</a>
@@ -83,12 +85,12 @@
         </section>
 
         <div class="g-wrap g-grid">
-            <article class="g-card g-glass g-about" data-g-reveal aria-labelledby="gAboutTitle">
+            <article class="g-card g-glass g-about" data-home-block="about" data-g-reveal aria-labelledby="gAboutTitle">
                 <div class="g-card-head"><h2 id="gAboutTitle">关于我</h2></div>
                 <div class="g-lines" id="gIntro"><p>正在读取…</p></div>
             </article>
 
-            <article class="g-card g-glass g-status" id="gStatus" data-state="unknown" data-g-reveal style="--d:.08s" aria-labelledby="gStatusTitle">
+            <article class="g-card g-glass g-status" id="gStatus" data-home-block="vrc" data-state="unknown" data-g-reveal style="--d:.08s" aria-labelledby="gStatusTitle">
                 <div class="g-card-head"><h2 id="gStatusTitle">VRChat</h2><span class="g-aside g-live">实时</span></div>
                 <div class="g-status-state"><span class="g-dot"></span><span id="gState">连接中</span></div>
                 <div class="g-status-desc" id="gDesc"></div>
@@ -102,7 +104,7 @@
                 </div>
             </article>
 
-            <article class="g-card g-glass g-photos" data-g-reveal aria-labelledby="gPhotosTitle">
+            <article class="g-card g-glass g-photos" data-home-block="photos" data-g-reveal aria-labelledby="gPhotosTitle">
                 <div class="g-card-head">
                     <h2 id="gPhotosTitle">照片</h2>
                     <div class="g-head-tools">
@@ -116,12 +118,17 @@
                 <div class="g-strip" id="gStrip"></div>
             </article>
 
-            <article class="g-card g-glass g-links-card" data-g-reveal aria-labelledby="gLinksTitle">
+            <article class="g-card g-glass g-posts-card" id="gHomePostsCard" data-home-block="posts" data-g-reveal hidden aria-labelledby="gHomePostsTitle">
+                <div class="g-card-head"><h2 id="gHomePostsTitle">最新动态</h2><a href="posts.html" data-global-navigation>全部</a></div>
+                <div class="g-home-posts" id="gHomePosts"></div>
+            </article>
+
+            <article class="g-card g-glass g-links-card" data-home-block="links" data-g-reveal aria-labelledby="gLinksTitle">
                 <div class="g-card-head"><h2 id="gLinksTitle">在别处找到我</h2></div>
                 <ul class="g-links" id="gLinks"></ul>
             </article>
 
-            <article class="g-card g-glass g-contact" data-g-reveal style="--d:.08s" aria-labelledby="gContactTitle">
+            <article class="g-card g-glass g-contact" data-home-block="contact" data-g-reveal style="--d:.08s" aria-labelledby="gContactTitle">
                 <div class="g-card-head"><h2 id="gContactTitle">联系我</h2></div>
                 <div class="g-contact-list" id="gContact"></div>
             </article>

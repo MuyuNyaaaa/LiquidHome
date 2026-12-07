@@ -111,8 +111,8 @@ function buildStaticAdminPages() {
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
     <script src="../demo-mock.js?v=20261207-3"></script>
     <script>(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
-    <link rel="stylesheet" href="../style/glass-tokens.css?v=1.0.0">
-    <link rel="stylesheet" href="../style/admin-glass.css?v=1.2.0">
+    <link rel="stylesheet" href="../style/glass-tokens.css?v=20261207-5">
+    <link rel="stylesheet" href="../style/admin-glass.css?v=20261207-5">
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -152,7 +152,7 @@ function buildDemoMockJs() {
     if (window.__lhDemoMockInstalled) return;
     window.__lhDemoMockInstalled = true;
 
-    const STORE_PREFIX = 'lh_demo_v2_';
+    const STORE_PREFIX = 'lh_demo_v3_';
     const isAdminPage = /\/admin\/(?:[^/]*)$/.test(location.pathname);
     const BASE_PREFIX = isAdminPage ? '../' : '';
 

@@ -117,6 +117,184 @@ function lh_sanitize_vrc_settings(array $raw): array
     return $out;
 }
 
+function lh_theme_presets(): array
+{
+    return ['liquid-glass', 'sakura-milk', 'ocean-breeze', 'minimal-paper', 'matcha-forest', 'cyber-aurora'];
+}
+
+function lh_sanitize_theme_preset($value): string
+{
+    $v = strtolower(trim((string) $value));
+    return in_array($v, lh_theme_presets(), true) ? $v : 'liquid-glass';
+}
+
+function lh_default_home_layout(): array
+{
+    return [
+        ['id' => 'about',   'enabled' => true,  'span' => 2, 'title' => '关于我'],
+        ['id' => 'vrc',     'enabled' => true,  'span' => 1, 'title' => 'VRChat'],
+        ['id' => 'photos',  'enabled' => true,  'span' => 3, 'title' => '照片'],
+        ['id' => 'posts',   'enabled' => false, 'span' => 3, 'title' => '最新动态'],
+        ['id' => 'links',   'enabled' => true,  'span' => 1, 'title' => '在别处找到我'],
+        ['id' => 'contact', 'enabled' => true,  'span' => 2, 'title' => '联系我'],
+    ];
+}
+
+function lh_sanitize_home_layout($raw): array
+{
+    $defaults = lh_default_home_layout();
+    $defMap = [];
+    foreach ($defaults as $item) {
+        $defMap[$item['id']] = $item;
+    }
+    $out = [];
+    $seen = [];
+    if (is_array($raw)) {
+        foreach (array_slice($raw, 0, 12) as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $id = strtolower(trim((string) ($item['id'] ?? '')));
+            if (!isset($defMap[$id]) || isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $def = $defMap[$id];
+            $span = (int) ($item['span'] ?? $def['span']);
+            if (!in_array($span, [1, 2, 3], true)) {
+                $span = $def['span'];
+            }
+            $title = lh_limit_str(trim((string) ($item['title'] ?? '')), 40);
+            $out[] = [
+                'id'      => $id,
+                'enabled' => array_key_exists('enabled', $item) ? !empty($item['enabled']) : $def['enabled'],
+                'span'    => $span,
+                'title'   => $title !== '' ? $title : $def['title'],
+            ];
+        }
+    }
+    foreach ($defaults as $def) {
+        if (!isset($seen[$def['id']])) {
+            $out[] = $def;
+        }
+    }
+    return $out;
+}
+
+function lh_default_module_switches(): array
+{
+    return [
+        'photowall'  => true,
+        'community'  => true,
+        'contact'    => true,
+        'quick_note' => true,
+    ];
+}
+
+function lh_sanitize_module_switches($raw): array
+{
+    $def = lh_default_module_switches();
+    if (!is_array($raw)) {
+        return $def;
+    }
+    $out = $def;
+    foreach ($def as $k => $v) {
+        if (array_key_exists($k, $raw)) {
+            $out[$k] = !empty($raw[$k]);
+        }
+    }
+    return $out;
+}
+
+function lh_sanitize_intro_blocks($raw): array
+{
+    if (!is_array($raw)) {
+        return [];
+    }
+    $allowedTypes = ['text', 'tags', 'kv', 'quote', 'stats', 'callout'];
+    $allowedTagTones = ['accent', 'blue', 'green', 'amber', 'neutral'];
+    $allowedCalloutTones = ['accent', 'info', 'warn'];
+    $out = [];
+    foreach (array_slice($raw, 0, 24) as $idx => $blk) {
+        if (!is_array($blk)) {
+            continue;
+        }
+        $type = strtolower(trim((string) ($blk['type'] ?? '')));
+        if (!in_array($type, $allowedTypes, true)) {
+            continue;
+        }
+        $rawId = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($blk['id'] ?? '')) ?? '';
+        $id = $rawId !== '' ? lh_limit_str($rawId, 32) : ('bio_' . ($idx + 1));
+        $enabled = array_key_exists('enabled', $blk) ? !empty($blk['enabled']) : true;
+        $title = lh_limit_str(trim((string) ($blk['title'] ?? '')), 60);
+
+        $row = [
+            'id'      => $id,
+            'type'    => $type,
+            'enabled' => $enabled,
+            'title'   => $title,
+        ];
+
+        if ($type === 'text') {
+            $row['content'] = lh_limit_str(trim(str_replace("\r\n", "\n", (string) ($blk['content'] ?? ''))), 1500);
+        } elseif ($type === 'tags') {
+            $tone = strtolower(trim((string) ($blk['tone'] ?? 'accent')));
+            $row['tone'] = in_array($tone, $allowedTagTones, true) ? $tone : 'accent';
+            $items = [];
+            foreach (array_slice((array) ($blk['items'] ?? []), 0, 24) as $tag) {
+                if (!is_string($tag) && !is_numeric($tag)) {
+                    continue;
+                }
+                $clean = lh_limit_str(trim((string) $tag), 30);
+                if ($clean !== '') {
+                    $items[] = $clean;
+                }
+            }
+            $row['items'] = $items;
+        } elseif ($type === 'kv') {
+            $items = [];
+            foreach (array_slice((array) ($blk['items'] ?? []), 0, 16) as $kv) {
+                if (!is_array($kv)) {
+                    continue;
+                }
+                $k = lh_limit_str(trim((string) ($kv['label'] ?? '')), 30);
+                $v = lh_limit_str(trim((string) ($kv['value'] ?? '')), 80);
+                if ($k !== '' || $v !== '') {
+                    $items[] = ['label' => $k, 'value' => $v];
+                }
+            }
+            $row['items'] = $items;
+        } elseif ($type === 'quote') {
+            $row['content'] = lh_limit_str(trim(str_replace("\r\n", "\n", (string) ($blk['content'] ?? ''))), 400);
+            $row['author'] = lh_limit_str(trim((string) ($blk['author'] ?? '')), 60);
+        } elseif ($type === 'stats') {
+            $items = [];
+            foreach (array_slice((array) ($blk['items'] ?? []), 0, 12) as $st) {
+                if (!is_array($st)) {
+                    continue;
+                }
+                $lbl = lh_limit_str(trim((string) ($st['label'] ?? '')), 30);
+                $val = lh_limit_str(trim((string) ($st['value'] ?? '')), 30);
+                $pctRaw = $st['percent'] ?? null;
+                $pct = null;
+                if (is_int($pctRaw) || is_float($pctRaw) || (is_string($pctRaw) && preg_match('/^\d+$/', trim($pctRaw)))) {
+                    $pct = max(0, min(100, (int) $pctRaw));
+                }
+                if ($lbl !== '' || $val !== '') {
+                    $items[] = ['label' => $lbl, 'value' => $val, 'percent' => $pct];
+                }
+            }
+            $row['items'] = $items;
+        } elseif ($type === 'callout') {
+            $tone = strtolower(trim((string) ($blk['tone'] ?? 'accent')));
+            $row['tone'] = in_array($tone, $allowedCalloutTones, true) ? $tone : 'accent';
+            $row['content'] = lh_limit_str(trim(str_replace("\r\n", "\n", (string) ($blk['content'] ?? ''))), 1000);
+        }
+        $out[] = $row;
+    }
+    return $out;
+}
+
 function lh_default_content(): array
 {
     return [
@@ -124,8 +302,11 @@ function lh_default_content(): array
         'title_prefix'      => '欢迎来到',
         'title'             => 'XiGua_Ohh 的主页',
         'intro'             => "你好，这里是 XiGua_Ohh 制作的 LiquidHome 开源个人主页默认模板。\n可以在后台自由修改昵称、简介、照片墙、音乐与互动配置。",
+        'intro_blocks'      => [],
         'avatar'            => 'assets/avatar-default.svg',
         'accent_color'      => '#d92b55',
+        'theme_preset'        => 'liquid-glass',
+        'allow_visitor_theme' => false,
         'icp_text'          => 'Powered by LiquidHome · by XiGua_Ohh',
         'icp_url'           => 'https://github.com/XiGuaOhh/LiquidHome',
         'projects'          => [],
@@ -158,6 +339,8 @@ function lh_default_content(): array
         'vrc_settings'         => lh_default_vrc_settings(),
         'favorability_enabled' => false,
         'favorability_rules'   => lh_default_favorability_rules(),
+        'home_layout'          => lh_default_home_layout(),
+        'module_switches'      => lh_default_module_switches(),
     ];
 }
 
@@ -176,6 +359,20 @@ function lh_admin_content(): array
     $content['vrc_settings'] = lh_sanitize_vrc_settings(
         is_array($stored['vrc_settings'] ?? null) ? $stored['vrc_settings'] : []
     );
+    $content['theme_preset'] = lh_sanitize_theme_preset($stored['theme_preset'] ?? ($content['theme_preset'] ?? 'liquid-glass'));
+    $content['allow_visitor_theme'] = !empty($content['allow_visitor_theme']);
+    $content['intro_blocks'] = lh_sanitize_intro_blocks($stored['intro_blocks'] ?? []);
+    $content['home_layout'] = lh_sanitize_home_layout($stored['home_layout'] ?? null);
+    // 保持顶层 vrc_public 与 home_layout 中 vrc 板块的一致性（仅在未显式配置 home_layout 时同步 vrc_public）
+    if (!isset($stored['home_layout']) && isset($stored['vrc_public'])) {
+        foreach ($content['home_layout'] as &$hlItem) {
+            if ($hlItem['id'] === 'vrc') {
+                $hlItem['enabled'] = !empty($stored['vrc_public']);
+            }
+        }
+        unset($hlItem);
+    }
+    $content['module_switches'] = lh_sanitize_module_switches($stored['module_switches'] ?? null);
     return $content;
 }
 

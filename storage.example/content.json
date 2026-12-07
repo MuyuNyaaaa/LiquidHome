@@ -5,6 +5,63 @@
   "intro": "你好，这里是 XiGua_Ohh 开源的 LiquidHome 个人主页演示站。\n支持 Markdown 博客、时间线照片墙、好感度查询、公开留言墙、音乐播放与 VRChat 云端实时联动。\n前往 /admin/ 可直接体验后台沙盒，部署后可自由替换为你的个人信息。",
   "avatar": "assets/avatar-default.svg",
   "accent_color": "#d92b55",
+  "theme_preset": "liquid-glass",
+  "allow_visitor_theme": true,
+  "intro_blocks": [
+    {
+      "id": "bio_quote",
+      "type": "quote",
+      "enabled": true,
+      "title": "",
+      "content": "把喜欢的日常与灵感，收进一块块通透的液态玻璃里。",
+      "author": "XiGua_Ohh"
+    },
+    {
+      "id": "bio_text",
+      "type": "text",
+      "enabled": true,
+      "title": "关于本站",
+      "content": "你好，这里是 **XiGua_Ohh** 开源的 ==LiquidHome== 个人主页演示站。\n支持 Markdown 长文与轻动态、时间线照片墙、好感度查询、公开留言墙与 VRChat 云端状态联动。"
+    },
+    {
+      "id": "bio_kv",
+      "type": "kv",
+      "enabled": true,
+      "title": "基本档案",
+      "items": [
+        { "label": "作者", "value": "XiGua_Ohh" },
+        { "label": "架构", "value": "PHP 8.3 + 三存储引擎" },
+        { "label": "部署方式", "value": "1Panel / Docker / 虚拟主机" },
+        { "label": "开源协议", "value": "MIT License" }
+      ]
+    },
+    {
+      "id": "bio_tags",
+      "type": "tags",
+      "enabled": true,
+      "title": "内置特性",
+      "tone": "accent",
+      "items": ["Liquid Glass", "6 套精品主题", "积木式简介", "VRChat 监控", "Markdown 博客"]
+    },
+    {
+      "id": "bio_stats",
+      "type": "stats",
+      "enabled": true,
+      "title": "开源特性指标",
+      "items": [
+        { "label": "日夜双模式与多主题适配", "value": "6 套主题", "percent": 100 },
+        { "label": "Bento 首页自由排版", "value": "支持排序/开关", "percent": 95 }
+      ]
+    },
+    {
+      "id": "bio_note",
+      "type": "callout",
+      "enabled": true,
+      "title": "交互小提示",
+      "tone": "info",
+      "content": "演示站已开启顶部主题切换按钮，可以点击右上角调色盘实时试玩 6 套不同审美主题，或前往 [在线管理后台](admin/index.html) 体验积木简介编辑与首页板块排序。"
+    }
+  ],
   "icp_text": "Powered by LiquidHome · by XiGua_Ohh",
   "icp_url": "https://github.com/XiGuaOhh/LiquidHome",
   "projects": [
@@ -62,6 +119,20 @@
     "alert_email_to": ""
   },
   "favorability_enabled": true,
+  "module_switches": {
+    "photowall": true,
+    "community": true,
+    "contact": true,
+    "quick_note": true
+  },
+  "home_layout": [
+    { "id": "about", "enabled": true, "span": 2, "title": "关于我" },
+    { "id": "vrc", "enabled": true, "span": 1, "title": "VRChat" },
+    { "id": "posts", "enabled": true, "span": 3, "title": "最新动态" },
+    { "id": "photos", "enabled": true, "span": 3, "title": "照片" },
+    { "id": "links", "enabled": true, "span": 1, "title": "在别处找到我" },
+    { "id": "contact", "enabled": true, "span": 2, "title": "联系我" }
+  ],
   "favorability_rules": {
     "tiers": [
       { "min": 90, "label": "特别在意", "message": "特别珍视的挚友！" },

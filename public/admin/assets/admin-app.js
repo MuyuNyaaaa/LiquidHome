@@ -6,6 +6,9 @@
 
     const state = {
         content: null,
+        introBlocks: [],
+        homeLayout: [],
+        themePreset: 'liquid-glass',
         posts: [],
         albums: [],
         albumsDirty: false,
@@ -238,16 +241,34 @@
         $('#cTitlePrefix').value = c.title_prefix || '';
         $('#cTitle').value = c.title || '';
         $('#cIntro').value = c.intro || '';
+        state.introBlocks = Array.isArray(c.intro_blocks) ? structuredClone(c.intro_blocks) : [];
+        renderBioBlocks();
+
         $('#cIcpText').value = c.icp_text || '';
         $('#cIcpUrl').value = c.icp_url || '';
         $('#cAnnounceEnabled').checked = !!(c.announcement && c.announcement.enabled);
         $('#cAnnounceText').value = (c.announcement && c.announcement.text) || '';
         $('#cAnnounceLink').value = (c.announcement && c.announcement.link) || '';
-        $('#cPostsEnabled').checked = c.posts_enabled !== false;
-        $('#cLinkConfirm').checked = c.project_link_confirm !== false;
-        if ($('#cVrcPublic')) $('#cVrcPublic').checked = c.vrc_public !== false;
-        if ($('#cFavPublic')) $('#cFavPublic').checked = c.favorability_enabled !== false;
 
+        state.homeLayout = Array.isArray(c.home_layout) && c.home_layout.length
+            ? structuredClone(c.home_layout)
+            : structuredClone(DEFAULT_HOME_LAYOUT);
+        renderHomeLayoutList();
+
+        const ms = (c.module_switches && typeof c.module_switches === 'object') ? c.module_switches : {};
+        $('#cPostsEnabled').checked = c.posts_enabled !== false;
+        $('#mPhotowallEnabled').checked = ms.photowall !== false;
+        if ($('#cFavPublic')) $('#cFavPublic').checked = c.favorability_enabled !== false;
+        $('#mCommunityEnabled').checked = ms.community !== false;
+        $('#mContactEnabled').checked = ms.contact !== false;
+        if ($('#cVrcPublic')) $('#cVrcPublic').checked = c.vrc_public !== false;
+        $('#mQuickNoteEnabled').checked = ms.quick_note !== false;
+        $('#cLinkConfirm').checked = c.project_link_confirm !== false;
+
+        state.themePreset = THEME_PRESETS.some((t) => t.id === c.theme_preset) ? c.theme_preset : 'liquid-glass';
+        applyAdminThemePreview(state.themePreset, true);
+        renderThemePresetGrid();
+        if ($('#cAllowVisitorTheme')) $('#cAllowVisitorTheme').checked = !!c.allow_visitor_theme;
         $('#cAccentColor').value = /^#[0-9a-f]{6}$/i.test(c.accent_color || '') ? c.accent_color : '#d92b55';
         $('#bgMode').value = c.bg_mode === 'image' ? 'image' : 'default';
         $('#bgImageUrl').value = c.bg_image || '';
@@ -275,6 +296,242 @@
             : '<span style="color:var(--g-text-2);font-size:13px;">请先在「照片墙管理」中添加相册</span>';
     }
 
+    const THEME_PRESETS = [
+        { id: 'liquid-glass',  name: '液态玻璃（经典）', desc: '粉紫天蓝通透流光玻璃', accent: '#d92b55', swatch: 'linear-gradient(135deg,#aa9ef2,#b3dbf3 60%,#d92b55)' },
+        { id: 'sakura-milk',   name: '樱雪奶霜',         desc: '柔樱蜜桃圆润二次元风', accent: '#e64980', swatch: 'linear-gradient(135deg,#ffd2e4,#ffe9d6 60%,#e64980)' },
+        { id: 'ocean-breeze',  name: '晴空海盐',         desc: '冰川蔚蓝清爽质感',     accent: '#0284c7', swatch: 'linear-gradient(135deg,#a6e1fa,#b8f2e6 60%,#0284c7)' },
+        { id: 'minimal-paper', name: '极简白纸',         desc: 'Notion / Apple 杂志极简', accent: '#4f46e5', swatch: 'linear-gradient(135deg,#f6f6f3,#e5e7eb 60%,#4f46e5)' },
+        { id: 'matcha-forest', name: '森系抹茶',         desc: '鼠尾草绿燕麦米白治愈', accent: '#2f855a', swatch: 'linear-gradient(135deg,#c6e6cb,#ece3c4 60%,#2f855a)' },
+        { id: 'cyber-aurora',  name: '极光赛博',         desc: '极光紫青霓虹微光描边', accent: '#0891b2', swatch: 'linear-gradient(135deg,#22d3ee,#818cf8 60%,#0f172a)' },
+    ];
+
+    const DEFAULT_HOME_LAYOUT = [
+        { id: 'about',   enabled: true,  span: 2, title: '关于我' },
+        { id: 'vrc',     enabled: true,  span: 1, title: 'VRChat' },
+        { id: 'photos',  enabled: true,  span: 3, title: '照片' },
+        { id: 'posts',   enabled: false, span: 3, title: '最新动态' },
+        { id: 'links',   enabled: true,  span: 1, title: '在别处找到我' },
+        { id: 'contact', enabled: true,  span: 2, title: '联系我' },
+    ];
+    const LAYOUT_LABELS = {
+        about: '关于我',
+        vrc: 'VRChat 状态',
+        photos: '照片轮播',
+        posts: '最新动态',
+        links: '在别处找到我',
+        contact: '联系我',
+    };
+    const BIO_TYPE_LABELS = {
+        text: '富文本段落',
+        tags: '彩韵标签组',
+        kv: '属性资料卡',
+        quote: '语录 / 座右铭',
+        stats: '数值 / 进度条',
+        callout: '须知 / 提示卡',
+    };
+
+    function applyAdminThemePreview(presetId, syncStorage = false) {
+        const root = document.documentElement;
+        if (!presetId || presetId === 'liquid-glass') root.removeAttribute('data-g-theme');
+        else root.setAttribute('data-g-theme', presetId);
+        if (syncStorage) {
+            try {
+                if (!presetId || presetId === 'liquid-glass') localStorage.removeItem('gSiteTheme');
+                else localStorage.setItem('gSiteTheme', presetId);
+            } catch (e) {}
+        }
+    }
+
+    function renderThemePresetGrid() {
+        const grid = $('#themePresetGrid');
+        if (!grid) return;
+        grid.innerHTML = THEME_PRESETS.map((t) => `
+            <button type="button" class="lh-theme-card ${state.themePreset === t.id ? 'is-active' : ''}" data-theme-preset="${esc(t.id)}">
+                <div class="lh-theme-swatch" style="background:${t.swatch};"></div>
+                <strong>${esc(t.name)}</strong>
+                <span>${esc(t.desc)}</span>
+            </button>
+        `).join('');
+    }
+
+    function makeDefaultBioBlock(type) {
+        const id = 'bio_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
+        if (type === 'tags') return { id, type: 'tags', enabled: true, title: '标签与爱好', tone: 'accent', items: ['示例标签 A', '示例标签 B'] };
+        if (type === 'kv') return { id, type: 'kv', enabled: true, title: '基本档案', items: [{ label: '常用称呼 / ID', value: '' }, { label: '活跃时段', value: '' }] };
+        if (type === 'quote') return { id, type: 'quote', enabled: true, title: '', content: '写下一句喜欢的签名或座右铭…', author: '' };
+        if (type === 'stats') return { id, type: 'stats', enabled: true, title: '个人偏好指标', items: [{ label: '示例项目', value: '85%', percent: 85 }] };
+        if (type === 'callout') return { id, type: 'callout', enabled: true, title: '访客小提示', tone: 'info', content: '这里适合放访客须知、好感度说明或置顶提醒。' };
+        return { id, type: 'text', enabled: true, title: '', content: '' };
+    }
+
+    function splitPlainIntroToBlocks(rawText) {
+        const blocks = [[]];
+        String(rawText || '').replace(/\r/g, '').split('\n').forEach((line) => {
+            const t = line.trim();
+            if (t) blocks[blocks.length - 1].push(t);
+            else if (blocks[blocks.length - 1].length) blocks.push([]);
+        });
+        const nonEmpty = blocks.filter((b) => b.length);
+        const result = [];
+        nonEmpty.forEach((grp, idx) => {
+            const id = 'bio_split_' + (idx + 1) + '_' + Date.now().toString(36).slice(-3);
+            let title = '';
+            let start = 0;
+            const first = grp[0];
+            if (grp.length > 1 && Array.from(first).length <= 12 && !/[，。！？!?,.；;：:\/|｜、=]/.test(first)) {
+                title = first;
+                start = 1;
+            }
+            const rest = grp.slice(start);
+            const tagLineRe = /^[^：:，。！？!?；;]{1,48}$/;
+            if (rest.length === 1 && tagLineRe.test(rest[0]) && /\s*[\/|｜、]\s*/.test(rest[0])) {
+                const items = rest[0].split(/\s*[\/|｜、]\s*/).map((s) => s.trim()).filter(Boolean).slice(0, 24);
+                if (items.length >= 2 && items.length <= 8) {
+                    result.push({ id, type: 'tags', enabled: true, title, tone: 'accent', items });
+                    return;
+                }
+            }
+            const joined = rest.join('\n');
+            if ((title + joined).includes('好感度') || rest.filter((l) => l.includes('=')).length >= 2) {
+                result.push({ id, type: 'callout', enabled: true, title: title || '访客须知', tone: 'info', content: joined });
+                return;
+            }
+            const kvLines = rest.filter((l) => /^[^：:]{1,20}[：:].{1,60}$/.test(l));
+            if (rest.length >= 2 && kvLines.length === rest.length) {
+                result.push({
+                    id,
+                    type: 'kv',
+                    enabled: true,
+                    title: title || '基本信息',
+                    items: rest.map((l) => {
+                        const m = l.match(/^([^：:]+)[：:]\s*(.+)$/);
+                        return { label: m ? m[1].trim() : '', value: m ? m[2].trim() : l };
+                    }),
+                });
+                return;
+            }
+            result.push({ id, type: 'text', enabled: true, title, content: joined });
+        });
+        return result;
+    }
+
+    function renderBioBlocks() {
+        const list = $('#bioBlocksList');
+        const hint = $('#bioModeHint');
+        if (!list) return;
+        const blocks = state.introBlocks || [];
+        if (hint) {
+            hint.textContent = blocks.length
+                ? `当前已配置 ${blocks.length} 个积木块（前台优先展示积木内容）`
+                : '当前尚未添加积木块，前台按下方「纯文本个人简介」渲染';
+        }
+        if (!blocks.length) {
+            list.innerHTML = '<div class="lh-empty">还没有积木块，点击上方按钮添加，或点右上角「从下方纯文本一键拆分」即可秒转换！</div>';
+            return;
+        }
+        list.innerHTML = blocks.map((b, i) => {
+            const typeName = BIO_TYPE_LABELS[b.type] || b.type;
+            let bodyHtml = '';
+            if (b.type === 'text') {
+                bodyHtml = `<textarea class="lh-textarea bio-field" data-bio-k="content" rows="3" placeholder="支持换行、**加粗**、==高亮==、[链接文字](https://...) 与裸网址自动可点">${esc(b.content || '')}</textarea>`;
+            } else if (b.type === 'tags') {
+                const tone = b.tone || 'accent';
+                bodyHtml = `
+                    <div class="lh-grid-2">
+                        <div class="lh-field" style="margin:0;"><label>标签列表（用逗号或 / 分隔）</label><input class="lh-input bio-tags-input" value="${esc((b.items || []).join(', '))}" placeholder="例：MTF, 猫猫控, VRChat"></div>
+                        <div class="lh-field" style="margin:0;"><label>胶囊配色</label>
+                            <select class="lh-select bio-field" data-bio-k="tone">
+                                <option value="accent" ${tone === 'accent' ? 'selected' : ''}>主题强调色</option>
+                                <option value="blue" ${tone === 'blue' ? 'selected' : ''}>晴空蓝</option>
+                                <option value="green" ${tone === 'green' ? 'selected' : ''}>青草绿</option>
+                                <option value="amber" ${tone === 'amber' ? 'selected' : ''}>暖琥珀</option>
+                                <option value="neutral" ${tone === 'neutral' ? 'selected' : ''}>极简中性灰</option>
+                            </select>
+                        </div>
+                    </div>`;
+            } else if (b.type === 'kv') {
+                const items = Array.isArray(b.items) ? b.items : [];
+                bodyHtml = `
+                    <div class="lh-bio-sublist">
+                        ${items.map((kv, ki) => `
+                            <div class="lh-bio-subrow" data-sub-idx="${ki}">
+                                <input class="lh-input bio-kv-k" placeholder="标签（如：擅长方向）" value="${esc(kv.label || '')}">
+                                <input class="lh-input bio-kv-v" placeholder="内容（如：前端设计）" value="${esc(kv.value || '')}">
+                                <button type="button" class="lh-btn lh-btn-sm lh-btn-danger bio-sub-del">删</button>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <div><button type="button" class="lh-btn lh-btn-sm bio-sub-add">+ 添加一行资料</button></div>`;
+            } else if (b.type === 'quote') {
+                bodyHtml = `
+                    <div class="lh-grid-2">
+                        <input class="lh-input bio-field" data-bio-k="content" placeholder="签名或语录正文" value="${esc(b.content || '')}">
+                        <input class="lh-input bio-field" data-bio-k="author" placeholder="出处/署名（可选）" value="${esc(b.author || '')}">
+                    </div>`;
+            } else if (b.type === 'stats') {
+                const items = Array.isArray(b.items) ? b.items : [];
+                bodyHtml = `
+                    <div class="lh-bio-sublist">
+                        ${items.map((st, si) => `
+                            <div class="lh-bio-subrow is-stats" data-sub-idx="${si}">
+                                <input class="lh-input bio-st-k" placeholder="指标名" value="${esc(st.label || '')}">
+                                <input class="lh-input bio-st-v" placeholder="显示值（如 99%）" value="${esc(st.value || '')}">
+                                <input class="lh-input bio-st-p" type="number" min="0" max="100" placeholder="进度0-100" value="${st.percent != null ? esc(st.percent) : ''}">
+                                <button type="button" class="lh-btn lh-btn-sm lh-btn-danger bio-sub-del">删</button>
+                            </div>
+                        `).join('')}
+                    </div>
+                    <div><button type="button" class="lh-btn lh-btn-sm bio-sub-add">+ 添加一条数值</button></div>`;
+            } else if (b.type === 'callout') {
+                const tone = b.tone || 'accent';
+                bodyHtml = `
+                    <div class="lh-row" style="margin-bottom:6px;">
+                        <select class="lh-select bio-field" data-bio-k="tone" style="width:160px;">
+                            <option value="accent" ${tone === 'accent' ? 'selected' : ''}>主题高亮样式 ✨</option>
+                            <option value="info" ${tone === 'info' ? 'selected' : ''}>柔和提示样式 💡</option>
+                            <option value="warn" ${tone === 'warn' ? 'selected' : ''}>醒目提醒样式 ⚠️</option>
+                        </select>
+                    </div>
+                    <textarea class="lh-textarea bio-field" data-bio-k="content" rows="3" placeholder="须知/规则内容，支持换行与链接">${esc(b.content || '')}</textarea>`;
+            }
+            return `
+                <div class="lh-bio-item ${b.enabled === false ? 'is-disabled' : ''}" data-bio-idx="${i}">
+                    <div class="lh-bio-head">
+                        <label class="lh-switch"><input type="checkbox" class="bio-enable" ${b.enabled !== false ? 'checked' : ''}><span>启用</span></label>
+                        <span class="lh-badge lh-badge-accent">${esc(typeName)}</span>
+                        <input class="lh-input bio-field" data-bio-k="title" placeholder="模块小标题（可选）" value="${esc(b.title || '')}" style="flex:1;min-width:140px;">
+                        <button type="button" class="lh-btn lh-btn-sm bio-up" ${i === 0 ? 'disabled' : ''}>↑</button>
+                        <button type="button" class="lh-btn lh-btn-sm bio-down" ${i === blocks.length - 1 ? 'disabled' : ''}>↓</button>
+                        <button type="button" class="lh-btn lh-btn-sm lh-btn-danger bio-del">删除</button>
+                    </div>
+                    ${bodyHtml}
+                </div>
+            `;
+        }).join('');
+    }
+
+    function renderHomeLayoutList() {
+        const list = $('#homeLayoutList');
+        if (!list) return;
+        const rows = state.homeLayout || [];
+        list.innerHTML = rows.map((row, idx) => `
+            <div class="lh-layout-row" data-layout-idx="${idx}">
+                <label class="lh-switch"><input type="checkbox" class="hl-enable" ${row.enabled !== false ? 'checked' : ''}><span>显示</span></label>
+                <span class="lh-badge">${esc(LAYOUT_LABELS[row.id] || row.id)}</span>
+                <input class="lh-input hl-title" maxlength="40" value="${esc(row.title || LAYOUT_LABELS[row.id] || '')}" placeholder="前台卡片标题">
+                <select class="lh-select hl-span">
+                    <option value="1" ${Number(row.span) === 1 ? 'selected' : ''}>占 1 栏（窄卡）</option>
+                    <option value="2" ${Number(row.span) === 2 ? 'selected' : ''}>占 2 栏（中宽）</option>
+                    <option value="3" ${Number(row.span) === 3 ? 'selected' : ''}>占 3 栏（通栏）</option>
+                </select>
+                <div class="lh-row" style="gap:6px;">
+                    <button type="button" class="lh-btn lh-btn-sm hl-up" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                    <button type="button" class="lh-btn lh-btn-sm hl-down" ${idx === rows.length - 1 ? 'disabled' : ''}>↓</button>
+                </div>
+            </div>
+        `).join('');
+    }
+
     function renderProjects(list) {
         const wrap = $('#projectsList');
         if (!list.length) {
@@ -295,6 +552,155 @@
     }
 
     function bindSiteEvents() {
+        $('#bioAddToolbar')?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-bio-add]');
+            if (!btn) return;
+            state.introBlocks.push(makeDefaultBioBlock(btn.getAttribute('data-bio-add')));
+            renderBioBlocks();
+        });
+        $('#splitPlainIntroBtn')?.addEventListener('click', () => {
+            const txt = $('#cIntro').value.trim();
+            if (!txt) return toast('下方纯文本个人简介为空', true);
+            if (state.introBlocks.length && !confirm('当前已有积木块，确认用纯文本重新拆分替换吗？')) return;
+            state.introBlocks = splitPlainIntroToBlocks(txt);
+            renderBioBlocks();
+            toast(`已智能拆分为 ${state.introBlocks.length} 个积木块，请确认后保存`);
+        });
+        $('#clearBioBlocksBtn')?.addEventListener('click', () => {
+            if (!state.introBlocks.length) return;
+            if (!confirm('确定清空全部积木块并切回纯文本个人简介吗？')) return;
+            state.introBlocks = [];
+            renderBioBlocks();
+            toast('已清空积木，请点击下方「保存基础信息与简介」生效');
+        });
+        $('#bioBlocksList')?.addEventListener('input', (e) => {
+            const card = e.target.closest('[data-bio-idx]');
+            if (!card) return;
+            const b = state.introBlocks[Number(card.dataset.bioIdx)];
+            if (!b) return;
+            if (e.target.classList.contains('bio-field')) {
+                b[e.target.dataset.bioK] = e.target.value;
+            } else if (e.target.classList.contains('bio-tags-input')) {
+                b.items = e.target.value.split(/[,，\/|｜、]/).map((s) => s.trim()).filter(Boolean).slice(0, 24);
+            } else {
+                const sub = e.target.closest('[data-sub-idx]');
+                if (!sub || !Array.isArray(b.items)) return;
+                const row = b.items[Number(sub.dataset.subIdx)];
+                if (!row) return;
+                if (e.target.classList.contains('bio-kv-k') || e.target.classList.contains('bio-st-k')) row.label = e.target.value;
+                if (e.target.classList.contains('bio-kv-v') || e.target.classList.contains('bio-st-v')) row.value = e.target.value;
+                if (e.target.classList.contains('bio-st-p')) {
+                    const v = e.target.value.trim();
+                    row.percent = v === '' ? null : Math.max(0, Math.min(100, Number(v) || 0));
+                }
+            }
+        });
+        $('#bioBlocksList')?.addEventListener('change', (e) => {
+            const card = e.target.closest('[data-bio-idx]');
+            if (!card) return;
+            const b = state.introBlocks[Number(card.dataset.bioIdx)];
+            if (!b) return;
+            if (e.target.classList.contains('bio-enable')) {
+                b.enabled = e.target.checked;
+                card.classList.toggle('is-disabled', !b.enabled);
+            } else if (e.target.classList.contains('bio-field')) {
+                b[e.target.dataset.bioK] = e.target.value;
+            }
+        });
+        $('#bioBlocksList')?.addEventListener('click', (e) => {
+            const card = e.target.closest('[data-bio-idx]');
+            if (!card) return;
+            const idx = Number(card.dataset.bioIdx);
+            const b = state.introBlocks[idx];
+            if (!b) return;
+            if (e.target.classList.contains('bio-up') && idx > 0) {
+                [state.introBlocks[idx - 1], state.introBlocks[idx]] = [state.introBlocks[idx], state.introBlocks[idx - 1]];
+                renderBioBlocks();
+            } else if (e.target.classList.contains('bio-down') && idx < state.introBlocks.length - 1) {
+                [state.introBlocks[idx + 1], state.introBlocks[idx]] = [state.introBlocks[idx], state.introBlocks[idx + 1]];
+                renderBioBlocks();
+            } else if (e.target.classList.contains('bio-del')) {
+                state.introBlocks.splice(idx, 1);
+                renderBioBlocks();
+            } else if (e.target.classList.contains('bio-sub-add')) {
+                b.items = Array.isArray(b.items) ? b.items : [];
+                b.items.push(b.type === 'stats' ? { label: '', value: '', percent: 80 } : { label: '', value: '' });
+                renderBioBlocks();
+            } else if (e.target.classList.contains('bio-sub-del')) {
+                const sub = e.target.closest('[data-sub-idx]');
+                if (sub && Array.isArray(b.items)) {
+                    b.items.splice(Number(sub.dataset.subIdx), 1);
+                    renderBioBlocks();
+                }
+            }
+        });
+
+        $('#homeLayoutList')?.addEventListener('change', (e) => {
+            const rowEl = e.target.closest('[data-layout-idx]');
+            if (!rowEl) return;
+            const item = state.homeLayout[Number(rowEl.dataset.layoutIdx)];
+            if (!item) return;
+            if (e.target.classList.contains('hl-enable')) item.enabled = e.target.checked;
+            else if (e.target.classList.contains('hl-span')) item.span = Number(e.target.value) || 1;
+            else if (e.target.classList.contains('hl-title')) item.title = e.target.value.trim();
+        });
+        $('#homeLayoutList')?.addEventListener('input', (e) => {
+            const rowEl = e.target.closest('[data-layout-idx]');
+            if (!rowEl || !e.target.classList.contains('hl-title')) return;
+            const item = state.homeLayout[Number(rowEl.dataset.layoutIdx)];
+            if (item) item.title = e.target.value.trim();
+        });
+        $('#homeLayoutList')?.addEventListener('click', (e) => {
+            const rowEl = e.target.closest('[data-layout-idx]');
+            if (!rowEl) return;
+            const idx = Number(rowEl.dataset.layoutIdx);
+            if (e.target.classList.contains('hl-up') && idx > 0) {
+                [state.homeLayout[idx - 1], state.homeLayout[idx]] = [state.homeLayout[idx], state.homeLayout[idx - 1]];
+                renderHomeLayoutList();
+            } else if (e.target.classList.contains('hl-down') && idx < state.homeLayout.length - 1) {
+                [state.homeLayout[idx + 1], state.homeLayout[idx]] = [state.homeLayout[idx], state.homeLayout[idx + 1]];
+                renderHomeLayoutList();
+            }
+        });
+        $('#resetHomeLayoutBtn')?.addEventListener('click', () => {
+            state.homeLayout = structuredClone(DEFAULT_HOME_LAYOUT);
+            renderHomeLayoutList();
+            toast('已恢复默认布局，记得点击「保存布局与栏目开关」');
+        });
+        $('#saveSiteLayoutBtn')?.addEventListener('click', async () => {
+            try {
+                await request('api.php?action=save_content', {
+                    method: 'POST',
+                    json: {
+                        home_layout: state.homeLayout,
+                        posts_enabled: $('#cPostsEnabled').checked,
+                        project_link_confirm: $('#cLinkConfirm').checked,
+                        vrc_public: $('#cVrcPublic') ? $('#cVrcPublic').checked : true,
+                        favorability_enabled: $('#cFavPublic') ? $('#cFavPublic').checked : true,
+                        module_switches: {
+                            photowall: $('#mPhotowallEnabled').checked,
+                            community: $('#mCommunityEnabled').checked,
+                            contact: $('#mContactEnabled').checked,
+                            quick_note: $('#mQuickNoteEnabled').checked,
+                        },
+                    },
+                });
+                toast('首页布局与栏目开关已保存');
+                await loadSiteAndCarousel();
+            } catch (e) { toast(e.message, true); }
+        });
+
+        $('#themePresetGrid')?.addEventListener('click', (e) => {
+            const card = e.target.closest('[data-theme-preset]');
+            if (!card) return;
+            const id = card.getAttribute('data-theme-preset');
+            state.themePreset = id;
+            applyAdminThemePreview(id, false);
+            const meta = THEME_PRESETS.find((t) => t.id === id);
+            if (meta) $('#cAccentColor').value = meta.accent;
+            renderThemePresetGrid();
+        });
+
         $('#bgBlur').addEventListener('input', () => { $('#bgBlurVal').textContent = $('#bgBlur').value; });
         $('#bgOpacity').addEventListener('input', () => { $('#bgOpacityVal').textContent = $('#bgOpacity').value; });
         $('#carSource').addEventListener('change', () => {
@@ -310,12 +716,9 @@
                         title_prefix: $('#cTitlePrefix').value.trim(),
                         title: $('#cTitle').value.trim(),
                         intro: $('#cIntro').value,
+                        intro_blocks: state.introBlocks,
                         icp_text: $('#cIcpText').value.trim(),
                         icp_url: $('#cIcpUrl').value.trim(),
-                        posts_enabled: $('#cPostsEnabled').checked,
-                        project_link_confirm: $('#cLinkConfirm').checked,
-                        vrc_public: $('#cVrcPublic') ? $('#cVrcPublic').checked : true,
-                        favorability_enabled: $('#cFavPublic') ? $('#cFavPublic').checked : true,
                         announcement: {
                             enabled: $('#cAnnounceEnabled').checked,
                             text: $('#cAnnounceText').value.trim(),
@@ -323,7 +726,7 @@
                         },
                     },
                 });
-                toast('站点基础信息已保存');
+                toast('站点基础信息与简介已保存');
                 await loadSiteAndCarousel();
             } catch (e) { toast(e.message, true); }
         });
@@ -366,8 +769,13 @@
             try {
                 await request('api.php?action=save_content', {
                     method: 'POST',
-                    json: { accent_color: $('#cAccentColor').value },
+                    json: {
+                        theme_preset: state.themePreset,
+                        allow_visitor_theme: $('#cAllowVisitorTheme') ? $('#cAllowVisitorTheme').checked : false,
+                        accent_color: $('#cAccentColor').value,
+                    },
                 });
+                applyAdminThemePreview(state.themePreset, true);
                 const fd = new FormData();
                 fd.append('csrf_token', csrfToken);
                 fd.append('mode', $('#bgMode').value);
