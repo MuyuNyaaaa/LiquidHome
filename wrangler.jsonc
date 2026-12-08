@@ -30,6 +30,7 @@
       "bucket_name": "liquidhome-media"
     }
   ],
+  "keep_vars": true,
   "vars": {
     "APP_TIMEZONE": "Asia/Shanghai"
   }

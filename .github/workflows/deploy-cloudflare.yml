@@ -57,4 +57,4 @@ jobs:
           if [ -n "$CF_ACCOUNT_ID_OPT" ]; then
             export CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT_ID_OPT"
           fi
-          npx wrangler deploy
+          npx wrangler deploy --keep-vars
