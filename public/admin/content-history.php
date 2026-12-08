@@ -23,11 +23,13 @@ function lh_history_summary(string $kind, array $data): string
         return count($data) . ' 本相册 · ' . $photos . ' 张照片';
     }
     $units = [
-        'posts'        => ' 篇帖子',
-        'content'      => ' 项站点配置',
-        'wall'         => ' 条留言',
-        'music'        => ' 首歌曲歌词',
-        'favorability' => ' 条好感度记录',
+        'posts'          => ' 篇帖子',
+        'content'        => ' 项站点配置',
+        'wall'           => ' 条留言',
+        'music'          => ' 首歌曲歌词',
+        'favorability'   => ' 条好感度记录',
+        'messages'       => ' 条联系私信',
+        'guest_messages' => ' 条快速留言',
     ];
     return count($data) . ($units[$kind] ?? ' 项');
 }
@@ -51,7 +53,7 @@ try {
             $titles = [];
             foreach ($version['data'] as $entry) {
                 if (is_array($entry)) {
-                    $name = $entry['title'] ?? $entry['name'] ?? $entry['username'] ?? null;
+                    $name = $entry['title'] ?? $entry['name'] ?? $entry['username'] ?? $entry['message'] ?? $entry['id'] ?? null;
                     if ($name) {
                         $titles[] = lh_limit_str((string) $name, 100);
                     }

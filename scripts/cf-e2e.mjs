@@ -417,7 +417,7 @@ async function main() {
         fdSvg.append('csrf_token', csrf);
         assert.equal((await admin.request('POST', '/admin/api.php?action=upload_avatar', { body: fdSvg })).status, 422);
 
-        // 5. 照片墙上传 + 保存 + 轮播
+        // 5. 照片墙上传 + 保存 + 删除后回滚保留 R2 文件 + 轮播
         const fdPw = new FormData();
         fdPw.append('action', 'upload');
         fdPw.append('csrf_token', csrf);
@@ -430,6 +430,17 @@ async function main() {
             headers: { 'X-CSRF-Token': csrf },
         });
         assert.equal((await anon.request('GET', '/' + pwUp.data[0].url)).status, 200);
+        await admin.request('POST', '/admin/photo-wall.php', {
+            json: { albums: [{ id: 'alb1', title: 'R2相册', date: '2026-12-08', description: '', photos: [], timeline: [] }] },
+            headers: { 'X-CSRF-Token': csrf },
+        });
+        const cfPwHist = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+        const cfPwSnap = cfPwHist.find((h) => h.kind === 'photos');
+        assert.ok(cfPwSnap);
+        assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+            json: { id: cfPwSnap.id }, headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        assert.equal((await anon.request('GET', '/' + pwUp.data[0].url)).status, 200, 'Photo wall rollback must not hit deleted R2 objects');
 
         // 6. 留言墙 + 联系私密图 + 悄悄话 + 好感度
         const wallInit = (await anon.request('GET', '/admin/community.php?action=list')).json();
@@ -527,6 +538,61 @@ async function main() {
         restore.append('file', bkRes.data.filename);
         restore.append('csrf_token', csrf);
         assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: restore })).status, 200);
+
+        // 10. Issue 1 (lh_posts 分表 + >256KB R2 大快照) & Issue 4 (messages/guest_messages 快照全链路)
+        const bigPad = 'BigPostBlock_'.repeat(13000); // ~169 KB
+        assert.equal((await admin.request('POST', '/admin/api.php?action=save_post', {
+            json: { id: 'cf_big_1', title: 'Big Post 1', format: 'markdown', content_md: bigPad + 'V1', content: `<p>${bigPad}V1</p>`, published: true },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=save_post', {
+            json: { id: 'cf_big_2', title: 'Big Post 2', format: 'markdown', content_md: bigPad + 'V1', content: `<p>${bigPad}V1</p>`, published: true },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=save_post', {
+            json: { id: 'cf_big_1', title: 'Big Post 1 Updated', format: 'markdown', content_md: 'ShortV2', content: '<p>ShortV2</p>', published: true },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        const allPostsCf = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
+        assert.ok(allPostsCf.some((p) => p.id === 'cf_big_1') && allPostsCf.some((p) => p.id === 'cf_big_2'));
+
+        const histListBig = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+        const bigPostSnap = histListBig.find((h) => h.kind === 'posts' && h.bytes > 256 * 1024);
+        assert.ok(bigPostSnap, 'Large posts snapshot >256 KB must be recorded');
+        assert.equal((await admin.request('GET', `/admin/content-history.php?action=preview&id=${bigPostSnap.id}`)).status, 200);
+        const bigDl = await admin.request('GET', `/admin/content-history.php?action=download&id=${bigPostSnap.id}`);
+        assert.equal(bigDl.status, 200);
+        assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+            json: { id: bigPostSnap.id }, headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        const restoredBig1 = (await admin.request('GET', '/admin/api.php?action=get_post&id=cf_big_1')).json().data;
+        assert.ok(restoredBig1.content_md.endsWith('V1') && restoredBig1.content_md.length > 160000);
+
+        await admin.request('POST', '/admin/api.php?action=save_content', {
+            json: { module_switches: { quick_note: true, contact: true, photowall: true } },
+            headers: { 'X-CSRF-Token': csrf },
+        });
+        assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', {
+            json: { message: 'CfSnapGuest', website: '' },
+        })).status, 200);
+        const bkRes2 = (await admin.request('POST', '/admin/api.php?action=export_backup', {
+            json: { note: 'cf_msg_snap' }, headers: { 'X-CSRF-Token': csrf },
+        })).json();
+        const restore2 = new FormData();
+        restore2.append('file', bkRes2.data.filename);
+        restore2.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: restore2 })).status, 200);
+        const histMsgs = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+        const cfMsgSnap = histMsgs.find((h) => h.kind === 'messages');
+        const cfGuestSnap = histMsgs.find((h) => h.kind === 'guest_messages');
+        assert.ok(cfMsgSnap && cfGuestSnap, 'CF backup restore must emit listable messages & guest_messages snapshots');
+        for (const snap of [cfMsgSnap, cfGuestSnap]) {
+            assert.equal((await admin.request('GET', `/admin/content-history.php?action=preview&id=${snap.id}`)).status, 200);
+            assert.equal((await admin.request('GET', `/admin/content-history.php?action=download&id=${snap.id}`)).status, 200);
+            assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+                json: { id: snap.id }, headers: { 'X-CSRF-Token': csrf },
+            })).status, 200);
+        }
 
         console.log('[cf-e2e] ALL CLOUDFLARE WORKERS + D1 + R2 E2E SUITES PASSED!');
     } finally {

@@ -592,7 +592,13 @@ function buildDemoMockJs() {
             }
             if (action === 'save_post') {
                 const posts = await getStore('posts');
-                const rec = Object.assign({ id: body.id || ('post_' + Date.now()), created_at: '2026-12-06 12:00:00' }, body, { content: sanitizeHtmlBasic(body.content || '') });
+                const rawId = typeof body.id === 'string' ? body.id.trim() : '';
+                const postId = rawId || ('post_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+                const rec = Object.assign(
+                    { created_at: '2026-12-06 12:00:00' },
+                    body,
+                    { id: postId, content: sanitizeHtmlBasic(body.content || '') }
+                );
                 const idx = posts.findIndex((p) => p.id === rec.id);
                 if (idx >= 0) posts[idx] = rec; else posts.unshift(rec);
                 setStore('posts', posts);

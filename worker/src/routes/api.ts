@@ -1,15 +1,21 @@
-import { AdminConfig, BACKUP_KINDS, Env } from '../types';
+import { AdminConfig, ALLOWED_SNAPSHOT_KINDS, BACKUP_KINDS, Env } from '../types';
 import {
+    batchDeletePosts,
+    batchUpdatePostsStatus,
     checkRateLimit,
     deleteBackup,
+    deletePostById,
     exportFullBackup,
     getAppSecret,
     getBackupPayload,
+    getPostById,
     insertSnapshot,
     listBackups,
     logOperation,
     readKind,
+    togglePostPin,
     updateKind,
+    upsertPost,
     writeKind,
     writeKindsAtomic,
 } from '../db';
@@ -361,8 +367,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
 
         if (action === 'get_post') {
             const id = url.searchParams.get('id') || '';
-            const posts = await readKind<PostItem[]>(env.DB, 'posts', []);
-            const found = (Array.isArray(posts) ? posts : []).find((p) => p && p.id === id);
+            const found = await getPostById(env.DB, id);
             if (!found) return jsonResponse({ success: false, message: '帖子不存在。' }, 404);
             return jsonResponse({ success: true, data: found });
         }
@@ -489,7 +494,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                         base.bg_updated_at = Math.floor(Date.now() / 1000);
                     }
                     return base;
-                }, true, '保存站点设置前'
+                }, true, '保存站点设置前', env.MEDIA
             );
             if (oldBackground.startsWith('uploads/backgrounds/')) await env.MEDIA.delete(oldBackground);
             await logOperation(env, ip, session.username, 'save_content', '更新站点设置', 'ok');
@@ -505,7 +510,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 await env.MEDIA.delete(prev.avatar);
             }
             prev.avatar = relPath;
-            await updateKind(env.DB, 'content', prev, () => prev, true, '更换头像前');
+            await updateKind(env.DB, 'content', prev, () => prev, true, '更换头像前', env.MEDIA);
             await logOperation(env, ip, session.username, 'upload_avatar', relPath, 'ok');
             return jsonResponse({ success: true, message: '头像已更新。', data: { avatar: relPath } });
         }
@@ -516,7 +521,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 await env.MEDIA.delete(prev.avatar);
             }
             prev.avatar = 'assets/avatar-default.svg';
-            await updateKind(env.DB, 'content', prev, () => prev, true, '恢复默认头像前');
+            await updateKind(env.DB, 'content', prev, () => prev, true, '恢复默认头像前', env.MEDIA);
             await logOperation(env, ip, session.username, 'delete_avatar', '恢复默认头像', 'ok');
             return jsonResponse({ success: true, message: '已恢复默认头像。', data: { avatar: 'assets/avatar-default.svg' } });
         }
@@ -529,7 +534,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
             prev.bg_mode = 'default';
             prev.bg_image = '';
             prev.bg_updated_at = Math.floor(Date.now() / 1000);
-            await updateKind(env.DB, 'content', prev, () => prev, true, '恢复默认背景前');
+            await updateKind(env.DB, 'content', prev, () => prev, true, '恢复默认背景前', env.MEDIA);
             await logOperation(env, ip, session.username, 'delete_bg', '恢复默认背景', 'ok');
             return jsonResponse({ success: true, message: '已恢复默认背景。' });
         }
@@ -570,42 +575,27 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 }
             }
             const coverRaw = safeUrl(b.cover, true, false);
-            let savedPost: PostItem | null = null;
-
-            await updateKind<PostItem[]>(
-                env.DB,
-                'posts',
-                [],
-                (posts) => {
-                    const list = Array.isArray(posts) ? [...posts] : [];
-                    const idx = list.findIndex((p) => p && p.id === id);
-                    const prevCreated = idx >= 0 && list[idx]?.created_at ? list[idx].created_at : nowStr;
-                    savedPost = {
-                        id,
-                        title,
-                        subtitle: limitStr(b.subtitle || '', 250),
-                        category: limitStr(b.category || '默认', 40) || '默认',
-                        post_type: postType,
-                        format,
-                        content_md: format === 'markdown' ? limitStr(b.content_md || '', 200000) : '',
-                        content: sanitizeHtml(b.content || ''),
-                        cover: coverRaw,
-                        created_at: prevCreated,
-                        updated_at: nowStr,
-                        published: Boolean(b.published),
-                        pinned: Boolean(b.pinned),
-                        tags,
-                        novel_mode: Boolean(b.novel_mode),
-                        chars_per_page: Math.max(300, Math.min(10000, Math.trunc(Number(b.chars_per_page || 1800)))),
-                        scheduled_at: limitStr(b.scheduled_at || '', 40),
-                    };
-                    if (idx >= 0) list[idx] = savedPost;
-                    else list.unshift(savedPost);
-                    return list;
-                },
-                true,
-                '保存文章前'
-            );
+            const existingPost = await getPostById(env.DB, id);
+            const savedPost: PostItem = {
+                id,
+                title,
+                subtitle: limitStr(b.subtitle || '', 250),
+                category: limitStr(b.category || '默认', 40) || '默认',
+                post_type: postType,
+                format,
+                content_md: format === 'markdown' ? limitStr(b.content_md || '', 200000) : '',
+                content: sanitizeHtml(b.content || ''),
+                cover: coverRaw,
+                created_at: existingPost?.created_at || nowStr,
+                updated_at: nowStr,
+                published: Boolean(b.published),
+                pinned: Boolean(b.pinned),
+                tags,
+                novel_mode: Boolean(b.novel_mode),
+                chars_per_page: Math.max(300, Math.min(10000, Math.trunc(Number(b.chars_per_page || 1800)))),
+                scheduled_at: limitStr(b.scheduled_at || '', 40),
+            };
+            await upsertPost(env, savedPost, '保存文章前');
 
             await logOperation(env, ip, session.username, 'save_post', `${title} (${id})`, 'ok');
             return jsonResponse({ success: true, message: '帖子已保存。', data: savedPost });
@@ -613,22 +603,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
 
         if (action === 'delete_post') {
             const id = String(jsonBody?.id || '');
-            let found = false;
-            await updateKind<PostItem[]>(
-                env.DB,
-                'posts',
-                [],
-                (posts) =>
-                    (Array.isArray(posts) ? posts : []).filter((p) => {
-                        if (p && p.id === id) {
-                            found = true;
-                            return false;
-                        }
-                        return true;
-                    }),
-                true,
-                '删除文章前'
-            );
+            const found = await deletePostById(env, id, '删除文章前');
             if (!found) return jsonResponse({ success: false, message: '帖子不存在。' }, 404);
             await logOperation(env, ip, session.username, 'delete_post', id, 'ok');
             return jsonResponse({ success: true, message: '帖子已删除。' });
@@ -636,21 +611,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
 
         if (action === 'toggle_pin') {
             const id = String(jsonBody?.id || '');
-            let found = false;
-            await updateKind<PostItem[]>(
-                env.DB,
-                'posts',
-                [],
-                (posts) =>
-                    (Array.isArray(posts) ? posts : []).map((p) => {
-                        if (p && p.id === id) {
-                            found = true;
-                            return { ...p, pinned: !p.pinned };
-                        }
-                        return p;
-                    }),
-                false
-            );
+            const found = await togglePostPin(env, id);
             if (!found) return jsonResponse({ success: false, message: '帖子不存在。' }, 404);
             return jsonResponse({ success: true, message: '置顶状态已更新。' });
         }
@@ -658,27 +619,13 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
         if (action === 'batch_update_posts_status') {
             const ids = new Set(Array.isArray(jsonBody?.ids) ? jsonBody!.ids.map(String) : []);
             const published = Boolean(jsonBody?.published);
-            await updateKind<PostItem[]>(
-                env.DB,
-                'posts',
-                [],
-                (posts) => (Array.isArray(posts) ? posts : []).map((p) => (p && ids.has(p.id) ? { ...p, published } : p)),
-                true,
-                '批量更新文章状态前'
-            );
+            await batchUpdatePostsStatus(env, ids, published, '批量更新文章状态前');
             return jsonResponse({ success: true, message: '批量状态更新完成。' });
         }
 
         if (action === 'batch_delete_posts') {
             const ids = new Set(Array.isArray(jsonBody?.ids) ? jsonBody!.ids.map(String) : []);
-            await updateKind<PostItem[]>(
-                env.DB,
-                'posts',
-                [],
-                (posts) => (Array.isArray(posts) ? posts : []).filter((p) => !(p && ids.has(p.id))),
-                true,
-                '批量删除文章前'
-            );
+            await batchDeletePosts(env, ids, '批量删除文章前');
             return jsonResponse({ success: true, message: '已批量删除所选帖子。' });
         }
 
@@ -859,9 +806,10 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
             }
             if (!staged.length) return jsonResponse({ success: false, message: '备份中没有可恢复的数据。' }, 422);
             for (const [kind] of staged) {
+                if (!(ALLOWED_SNAPSHOT_KINDS as readonly string[]).includes(kind)) continue;
                 const current = await readKind<unknown>(env.DB, kind, null);
-                if (current !== null && kind !== 'stats') {
-                    await insertSnapshot(env.DB, kind, current, '恢复整站备份前');
+                if (current !== null) {
+                    await insertSnapshot(env, kind, current, '恢复整站备份前');
                 }
             }
             await writeKindsAtomic(env.DB, staged);
@@ -974,7 +922,8 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                             return list;
                         },
                         true,
-                        '从 VRChat 导入好友前'
+                        '从 VRChat 导入好友前',
+                        env.MEDIA
                     );
                     await updateKind<VrcStoredState>(env.DB, 'vrc_status', {}, (prev) => {
                         prev._pending_friends = (prev._pending_friends || []).filter(

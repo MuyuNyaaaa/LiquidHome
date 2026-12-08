@@ -7,6 +7,7 @@ import {
     listHistory,
     logOperation,
     readKind,
+    replaceAllPosts,
     updateKind,
     writeKind,
 } from '../db';
@@ -17,6 +18,7 @@ import {
     getMusicTracks,
     getPublicContent,
     getPublicPosts,
+    PostItem,
     sanitizeFavorabilityRules,
 } from '../content';
 import {
@@ -365,9 +367,9 @@ export async function handlePhotoWall(req: Request, env: Env): Promise<Response>
         });
     }
 
-    await updateKind(env.DB, 'photos', [], () => cleanAlbums, true, '保存照片墙前');
+    await updateKind(env.DB, 'photos', [], () => cleanAlbums, true, '保存照片墙前', env.MEDIA);
 
-    // 清理 R2 中不再被引用的照片文件（2 小时内的临时未保存文件保留）
+    // 清理 R2 中既不被当前相册引用、也不被任意有效历史快照引用的旧文件（2 小时内的临时未保存文件保留）
     const referenced = new Set<string>();
     const collect = (ph: PhotoItem) => {
         for (const key of [ph.url, ph.thumbnail, ph.preview_url]) {
@@ -378,13 +380,35 @@ export async function handlePhotoWall(req: Request, env: Env): Promise<Response>
         alb.photos.forEach(collect);
         (alb.timeline || []).forEach((n) => n.photos.forEach(collect));
     }
-    const cutoff = Date.now() - 2 * 3600 * 1000;
-    const listed = await env.MEDIA.list({ prefix: 'uploads/photo_wall/' });
-    for (const obj of listed.objects) {
-        if (!referenced.has(obj.key) && obj.uploaded.getTime() < cutoff) {
-            await env.MEDIA.delete(obj.key);
+    const snapRows = await env.DB
+        .prepare("SELECT id FROM lh_history WHERE kind = 'photos' ORDER BY created_unix DESC LIMIT 40")
+        .all<{ id: string }>();
+    for (const row of snapRows.results || []) {
+        try {
+            const snapEntry = await getHistoryEntry(env, row.id);
+            if (snapEntry && Array.isArray(snapEntry.data)) {
+                for (const alb of snapEntry.data as AlbumItem[]) {
+                    (Array.isArray(alb?.photos) ? alb.photos : []).forEach(collect);
+                    (Array.isArray(alb?.timeline) ? alb.timeline : []).forEach((n) => {
+                        (Array.isArray(n?.photos) ? n.photos : []).forEach(collect);
+                    });
+                }
+            }
+        } catch {
+            // 忽略单个损坏快照，避免阻断正常保存
         }
     }
+    const cutoff = Date.now() - 2 * 3600 * 1000;
+    let cursor: string | undefined;
+    do {
+        const listed = await env.MEDIA.list({ prefix: 'uploads/photo_wall/', cursor });
+        for (const obj of listed.objects) {
+            if (!referenced.has(obj.key) && obj.uploaded.getTime() < cutoff) {
+                await env.MEDIA.delete(obj.key);
+            }
+        }
+        cursor = listed.truncated ? listed.cursor : undefined;
+    } while (cursor);
 
     await logOperation(env, getClientIpAddress(req), auth.session.username, 'save_photo_wall', `${cleanAlbums.length} 本相册`, 'ok');
     return jsonResponse({ success: true, message: '照片墙已保存。', data: cleanAlbums });
@@ -449,7 +473,7 @@ export async function handleSaveBackground(req: Request, env: Env): Promise<Resp
         bg_blur: prev.bg_blur,
         bg_opacity: prev.bg_opacity,
         bg_updated_at: prev.bg_updated_at,
-    }), true, '更新背景设置前');
+    }), true, '更新背景设置前', env.MEDIA);
     if (oldBg && oldBg !== bgImage && oldBg.startsWith('uploads/backgrounds/')) {
         await env.MEDIA.delete(oldBg);
     }
@@ -516,7 +540,7 @@ export async function handleHomeCarousel(req: Request, env: Env): Promise<Respon
         }
     }
 
-    await updateKind(env.DB, 'carousel', defaultCarouselSettings(), () => next, true, '更新首页轮播前');
+    await updateKind(env.DB, 'carousel', defaultCarouselSettings(), () => next, true, '更新首页轮播前', env.MEDIA);
     return jsonResponse({ success: true, message: '首页轮播已保存。', data: next });
 }
 
@@ -739,7 +763,8 @@ export async function handleCommunity(req: Request, env: Env): Promise<Response>
                 });
             },
             true,
-            '审核留言墙前'
+            '审核留言墙前',
+            env.MEDIA
         );
         if (!found) return jsonResponse({ success: false, message: '留言不存在。' }, 404);
         if (errorMsg) return jsonResponse({ success: false, message: errorMsg }, 422);
@@ -917,7 +942,7 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
 
     if (action === 'save_rules') {
         const cleanRules = sanitizeFavorabilityRules(body.rules && typeof body.rules === 'object' ? body.rules : body);
-        await updateKind(env.DB, 'content', {}, (current) => ({ ...current, favorability_rules: cleanRules }), true, '修改好感度寄语前');
+        await updateKind(env.DB, 'content', {}, (current) => ({ ...current, favorability_rules: cleanRules }), true, '修改好感度寄语前', env.MEDIA);
         return jsonResponse({ success: true, message: '好感度分段寄语已保存。', data: cleanRules });
     }
 
@@ -941,7 +966,8 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
                 });
             },
             true,
-            '批量删除好感度记录前'
+            '批量删除好感度记录前',
+            env.MEDIA
         );
         return jsonResponse({ success: true, deleted, data: updated });
     }
@@ -968,7 +994,8 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
                 });
             },
             true,
-            '批量修改好感度前'
+            '批量修改好感度前',
+            env.MEDIA
         );
         return jsonResponse({ success: true, updated: updatedCount, data: updated });
     }
@@ -1007,7 +1034,8 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
                 return arr;
             },
             true,
-            '保存好感度记录前'
+            '保存好感度记录前',
+            env.MEDIA
         );
         if (conflict) return jsonResponse({ success: false, message: '目标用户名已存在。' }, 422);
         return jsonResponse({ success: true, data: updated });
@@ -1031,7 +1059,8 @@ export async function handleFavorability(req: Request, env: Env): Promise<Respon
                 });
             },
             true,
-            '删除好感度记录前'
+            '删除好感度记录前',
+            env.MEDIA
         );
         if (!found) return jsonResponse({ success: false, message: '记录不存在。' }, 422);
         return jsonResponse({ success: true, data: updated });
@@ -1065,7 +1094,8 @@ export async function handleMusicLibrary(req: Request, env: Env): Promise<Respon
         {},
         (m) => ({ ...(m || {}), [targetUrl]: { lyrics, updated_at: new Date().toISOString() } }),
         true,
-        '保存歌词前'
+        '保存歌词前',
+        env.MEDIA
     );
     return jsonResponse({ success: true, message: '歌词已保存。' });
 }
@@ -1478,7 +1508,7 @@ export async function handleContentHistory(req: Request, env: Env): Promise<Resp
             });
         }
         const id = url.searchParams.get('id') || '';
-        const entry = await getHistoryEntry(env.DB, id);
+        const entry = await getHistoryEntry(env, id);
         if (!entry) return jsonResponse({ success: false, message: '快照不存在或参数无效。' }, 404);
 
         if (action === 'download') {
@@ -1496,7 +1526,10 @@ export async function handleContentHistory(req: Request, env: Env): Promise<Resp
             const current = await readKind<unknown>(env.DB, entry.kind, {});
             const countEntries = (v: unknown) => (Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : 0));
             const titles = Array.isArray(entry.data)
-                ? entry.data.slice(0, 20).map((x: Record<string, unknown>) => String(x?.title || x?.name || x?.username || x?.id || '')).filter(Boolean)
+                ? entry.data
+                      .slice(0, 20)
+                      .map((x: Record<string, unknown>) => String(x?.title || x?.name || x?.username || x?.message || x?.id || '').slice(0, 80))
+                      .filter(Boolean)
                 : [];
             return jsonResponse({
                 success: true,
@@ -1522,12 +1555,12 @@ export async function handleContentHistory(req: Request, env: Env): Promise<Resp
     if (!auth.ok) return auth.response;
 
     if (action === 'checkpoint') {
-        const ids = await createCheckpoint(env.DB, '手动保存检查点');
+        const ids = await createCheckpoint(env, '手动保存检查点');
         return jsonResponse({ success: true, data: ids, message: ids.length ? `已保存 ${ids.length} 项变更检查点。` : '当前各板块均与最新快照一致，无需重复保存。' });
     }
     if (action === 'restore') {
         const id = String(body.id || '');
-        const entry = await getHistoryEntry(env.DB, id);
+        const entry = await getHistoryEntry(env, id);
         if (!entry || !(ALLOWED_SNAPSHOT_KINDS as readonly string[]).includes(entry.kind)) {
             return jsonResponse({ success: false, message: '目标快照不存在。' }, 404);
         }
@@ -1541,7 +1574,11 @@ export async function handleContentHistory(req: Request, env: Env): Promise<Resp
         } catch (error) {
             return jsonResponse({ success: false, message: (error as Error).message }, 422);
         }
-        await updateKind<unknown>(env.DB, entry.kind, null, () => sanitized, true, '恢复历史版本前');
+        if (entry.kind === 'posts') {
+            await replaceAllPosts(env, sanitized as PostItem[], '恢复历史版本前');
+        } else {
+            await updateKind<unknown>(env.DB, entry.kind, null, () => sanitized, true, '恢复历史版本前', env.MEDIA);
+        }
         return jsonResponse({ success: true, message: '版本已恢复，恢复前的内容已自动保留为快照。' });
     }
     return jsonResponse({ success: false, message: 'Unknown action.' }, 400);

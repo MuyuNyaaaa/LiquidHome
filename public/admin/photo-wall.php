@@ -60,6 +60,23 @@ function lh_pw_collect_local_paths(array $albums): array
     return $paths;
 }
 
+function lh_pw_collect_snapshot_paths(): array
+{
+    $paths = [];
+    foreach (lh_versions() as $meta) {
+        if (($meta['kind'] ?? '') !== 'photos') {
+            continue;
+        }
+        try {
+            $ver = lh_version((string) ($meta['id'] ?? ''));
+            $paths += lh_pw_collect_local_paths((array) ($ver['data'] ?? []));
+        } catch (Throwable $e) {
+            // 忽略单个损坏快照，确保正常保存不被阻断
+        }
+    }
+    return $paths;
+}
+
 try {
     $method = (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET');
     if ($method === 'GET') {
@@ -156,23 +173,17 @@ try {
         ];
     }
 
-    $previousAlbums = lh_read('photos');
-    $oldPaths = lh_pw_collect_local_paths($previousAlbums);
     $newPaths = lh_pw_collect_local_paths($clean);
 
     lh_update('photos', static fn(): array => $clean, true, '保存照片墙');
 
-    // 物理清理已从相册移除的图片及其缩略图/预览图，以及超过 2 小时未保存绑定的临时上传文件
-    foreach (array_keys($oldPaths) as $oldRel) {
-        if (!isset($newPaths[$oldRel])) {
-            lh_delete_local_upload($oldRel, 'photo_wall');
-        }
-    }
+    // 仅清理既不被当前相册引用、也不被任意有效历史快照引用的过期文件（2 小时内的临时未保存文件保留）
+    $keepPaths = $newPaths + lh_pw_collect_snapshot_paths();
     $cutoff = time() - 7200;
     foreach (['', '/thumbs', '/previews'] as $sub) {
         foreach (glob(LH_UPLOADS_DIR . '/photo_wall' . $sub . '/photo_*.*') ?: [] as $diskFile) {
             $rel = 'uploads/photo_wall' . $sub . '/' . basename($diskFile);
-            if (!isset($newPaths[$rel]) && (int) @filemtime($diskFile) < $cutoff) {
+            if (!isset($keepPaths[$rel]) && (int) @filemtime($diskFile) < $cutoff) {
                 @unlink($diskFile);
             }
         }

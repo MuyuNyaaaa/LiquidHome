@@ -4,6 +4,7 @@ import {
     SnapshotKind,
     Env,
 } from './types';
+import type { PostItem } from './content';
 import {
     compactUtcStamp,
     formatLocalDateTime,
@@ -23,6 +24,13 @@ export async function ensureSchema(db: D1Database): Promise<void> {
             payload TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS lh_posts (
+            id TEXT PRIMARY KEY,
+            sort_order INTEGER NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_lh_posts_order ON lh_posts (sort_order ASC, id ASC)`),
         db.prepare(`CREATE TABLE IF NOT EXISTS lh_history (
             id TEXT PRIMARY KEY,
             kind TEXT NOT NULL,
@@ -34,6 +42,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
             bytes INTEGER NOT NULL DEFAULT 0
         )`),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_lh_history_kind_unix ON lh_history (kind, created_unix)`),
+        db.prepare('CREATE TABLE IF NOT EXISTS lh_history_purge (id TEXT PRIMARY KEY)'),
         db.prepare(`CREATE TABLE IF NOT EXISTS lh_backups (
             filename TEXT PRIMARY KEY,
             created_at TEXT NOT NULL,
@@ -60,8 +69,134 @@ export async function ensureSchema(db: D1Database): Promise<void> {
     initializedDbs.add(db);
 }
 
+const HISTORY_INLINE_MAX_BYTES = 256 * 1024;
+const MAX_HISTORY_BYTES = 20 * 1024 * 1024;
+const MAX_SINGLE_POST_BYTES = 1500 * 1024;
+const SNAPSHOT_ID_RE = new RegExp(`^\\d{14}_(?:${ALLOWED_SNAPSHOT_KINDS.join('|')})_[a-f0-9]{12}$`);
+
+function historyObjectKey(id: string): string {
+    return `private/history/${id}.json`;
+}
+
+async function purgeHistoryObjects(db: D1Database, media?: R2Bucket): Promise<void> {
+    if (!media) return;
+    try {
+        const { results } = await db.prepare('SELECT id FROM lh_history_purge LIMIT 50').all<{ id: string }>();
+        if (!results.length) return;
+        await media.delete(results.map(({ id }) => historyObjectKey(id)));
+        const placeholders = results.map(() => '?').join(', ');
+        await db.prepare(`DELETE FROM lh_history_purge WHERE id IN (${placeholders})`)
+            .bind(...results.map(({ id }) => id)).run();
+    } catch {
+        // 清理失败保留队列记录，等待后续快照操作重试
+        console.error('[LiquidHome Worker] History object cleanup will be retried.');
+    }
+}
+
+function encodePostPayload(post: PostItem): string {
+    const encoded = JSON.stringify(post);
+    if (new TextEncoder().encode(encoded).byteLength > MAX_SINGLE_POST_BYTES) {
+        throw new Error('单篇文章内容过大，超过 1.5 MB 限制。');
+    }
+    return encoded;
+}
+
+async function migrateLegacyPostsIfNeeded(db: D1Database): Promise<PostItem[] | null> {
+    const legacy = await db.prepare('SELECT payload FROM lh_store WHERE kind = ?').bind('posts').first<{ payload: string }>();
+    if (!legacy || typeof legacy.payload !== 'string') return null;
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(legacy.payload);
+    } catch {
+        return null;
+    }
+    if (!Array.isArray(parsed)) return null;
+    const list = parsed.filter((p): p is PostItem => Boolean(p && typeof p === 'object' && typeof (p as PostItem).id === 'string' && (p as PostItem).id));
+    const now = new Date().toISOString();
+    if (list.length > 0) {
+        const stmts = list.map((p, idx) =>
+            db.prepare('INSERT OR IGNORE INTO lh_posts (id, sort_order, payload, updated_at) VALUES (?, ?, ?, ?)')
+                .bind(p.id, idx, JSON.stringify(p), now)
+        );
+        for (let i = 0; i < stmts.length; i += 50) {
+            await db.batch(stmts.slice(i, i + 50));
+        }
+    }
+    await db.prepare('DELETE FROM lh_store WHERE kind = ?').bind('posts').run();
+    return list;
+}
+
+export async function readPosts(db: D1Database): Promise<PostItem[]> {
+    await ensureSchema(db);
+    const res = await db.prepare('SELECT payload FROM lh_posts ORDER BY sort_order ASC, id ASC').all<{ payload: string }>();
+    const rows = res.results || [];
+    if (rows.length > 0) {
+        const out: PostItem[] = [];
+        for (const r of rows) {
+            if (typeof r.payload !== 'string') continue;
+            try {
+                const parsed = JSON.parse(r.payload) as PostItem;
+                if (parsed && typeof parsed === 'object') out.push(parsed);
+            } catch {
+                // 跳过单行损坏数据
+            }
+        }
+        return out;
+    }
+    const migrated = await migrateLegacyPostsIfNeeded(db);
+    return migrated ?? [];
+}
+
+export async function getPostById(db: D1Database, id: string): Promise<PostItem | null> {
+    if (!id) return null;
+    await ensureSchema(db);
+    const row = await db.prepare('SELECT payload FROM lh_posts WHERE id = ?').bind(id).first<{ payload: string }>();
+    if (row && typeof row.payload === 'string') {
+        try {
+            return JSON.parse(row.payload) as PostItem;
+        } catch {
+            return null;
+        }
+    }
+    const posts = await readPosts(db);
+    return posts.find((p) => p && p.id === id) || null;
+}
+
+function buildReplacePostsStatements(db: D1Database, posts: unknown, now: string): D1PreparedStatement[] {
+    const arr = Array.isArray(posts)
+        ? posts.filter((p): p is PostItem => Boolean(p && typeof p === 'object' && typeof (p as PostItem).id === 'string' && (p as PostItem).id))
+        : [];
+    const seen = new Set<string>();
+    const unique: PostItem[] = [];
+    for (const p of arr) {
+        if (seen.has(p.id)) continue;
+        seen.add(p.id);
+        unique.push(p);
+    }
+    const stmts: D1PreparedStatement[] = [
+        db.prepare('DELETE FROM lh_posts'),
+        db.prepare('DELETE FROM lh_store WHERE kind = ?').bind('posts'),
+    ];
+    unique.forEach((p, idx) => {
+        stmts.push(
+            db.prepare('INSERT INTO lh_posts (id, sort_order, payload, updated_at) VALUES (?, ?, ?, ?)')
+                .bind(p.id, idx, encodePostPayload(p), now)
+        );
+    });
+    return stmts;
+}
+
+async function runStatementBatches(db: D1Database, stmts: D1PreparedStatement[], batchSize = 50): Promise<void> {
+    for (let i = 0; i < stmts.length; i += batchSize) {
+        await db.batch(stmts.slice(i, i + batchSize));
+    }
+}
+
 export async function readKind<T>(db: D1Database, kind: string, fallback: T): Promise<T> {
     await ensureSchema(db);
+    if (kind === 'posts') {
+        return (await readPosts(db)) as unknown as T;
+    }
     const row = await db.prepare('SELECT payload FROM lh_store WHERE kind = ?').bind(kind).first<{ payload: string }>();
     if (!row || typeof row.payload !== 'string') return fallback;
     try {
@@ -79,25 +214,64 @@ function storeUpsert(db: D1Database, kind: string, value: unknown, now: string):
 
 export async function writeKind(db: D1Database, kind: string, value: unknown): Promise<void> {
     await ensureSchema(db);
-    await storeUpsert(db, kind, value, new Date().toISOString()).run();
+    const now = new Date().toISOString();
+    if (kind === 'posts') {
+        const stmts = buildReplacePostsStatements(db, value, now);
+        if (stmts.length <= 80) {
+            await db.batch(stmts);
+        } else {
+            await runStatementBatches(db, stmts, 50);
+        }
+        return;
+    }
+    await storeUpsert(db, kind, value, now).run();
 }
 
 export async function writeKindsAtomic(db: D1Database, entries: ReadonlyArray<readonly [string, unknown]>): Promise<void> {
     await ensureSchema(db);
+    if (!entries.length) return;
     const now = new Date().toISOString();
-    if (entries.length) await db.batch(entries.map(([kind, value]) => storeUpsert(db, kind, value, now)));
+    const headStmts: D1PreparedStatement[] = [];
+    const postTailStmts: D1PreparedStatement[] = [];
+    for (const [kind, value] of entries) {
+        if (kind === 'posts') {
+            const pStmts = buildReplacePostsStatements(db, value, now);
+            if (pStmts.length <= 80) {
+                headStmts.push(...pStmts);
+            } else {
+                // 先在单批次内原子写入其余栏目并清空旧文章表，再分批写入长列表
+                headStmts.push(...pStmts.slice(0, 52));
+                postTailStmts.push(...pStmts.slice(52));
+            }
+        } else {
+            headStmts.push(storeUpsert(db, kind, value, now));
+        }
+    }
+    if (headStmts.length) await db.batch(headStmts);
+    if (postTailStmts.length) await runStatementBatches(db, postTailStmts, 50);
 }
 
 export async function initializeStore(env: Env, entries: ReadonlyArray<readonly [string, unknown]>): Promise<boolean> {
     await ensureSchema(env.DB);
     const now = new Date().toISOString();
     const marker = JSON.stringify({ installed_at: now, runtime: 'cloudflare' });
+    const headStmts: D1PreparedStatement[] = [
+        env.DB.prepare('INSERT INTO lh_store (kind, payload, updated_at) VALUES (?, ?, ?)').bind('_installed', marker, now),
+    ];
+    const postTailStmts: D1PreparedStatement[] = [];
+    for (const [kind, value] of entries) {
+        if (kind === 'posts') {
+            const pStmts = buildReplacePostsStatements(env.DB, value, now);
+            headStmts.push(...pStmts.slice(0, 52));
+            postTailStmts.push(...pStmts.slice(52));
+        } else {
+            headStmts.push(storeUpsert(env.DB, kind, value, now));
+        }
+    }
     try {
-        // The primary key allows one installer to commit. D1 rolls the whole batch back on conflict.
-        await env.DB.batch([
-            env.DB.prepare('INSERT INTO lh_store (kind, payload, updated_at) VALUES (?, ?, ?)').bind('_installed', marker, now),
-            ...entries.map(([kind, value]) => storeUpsert(env.DB, kind, value, now)),
-        ]);
+        // 主键唯一约束保证只有一个并发安装器提交；D1 冲突时整批回滚。
+        await env.DB.batch(headStmts);
+        if (postTailStmts.length) await runStatementBatches(env.DB, postTailStmts, 50);
         return true;
     } catch (error) {
         if (await isInstalled(env)) return false;
@@ -105,29 +279,160 @@ export async function initializeStore(env: Env, entries: ReadonlyArray<readonly 
     }
 }
 
-async function prepareSnapshot(db: D1Database, kind: string, payload: unknown, label: string, expectedPayload?: string) {
+export async function upsertPost(env: Env, post: PostItem, snapshotLabel = '保存文章前'): Promise<PostItem> {
+    await ensureSchema(env.DB);
+    const encoded = encodePostPayload(post);
+    const prevPosts = await readPosts(env.DB);
+    const exists = prevPosts.some((p) => p && p.id === post.id);
+    if (exists || prevPosts.length > 0) {
+        await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
+    }
+    const now = new Date().toISOString();
+    if (exists) {
+        await env.DB.prepare('UPDATE lh_posts SET payload = ?, updated_at = ? WHERE id = ?')
+            .bind(encoded, now, post.id).run();
+    } else {
+        const minRow = await env.DB.prepare('SELECT MIN(sort_order) AS min_order FROM lh_posts')
+            .first<{ min_order: number | null }>();
+        const nextOrder = typeof minRow?.min_order === 'number' ? minRow.min_order - 1 : 0;
+        await env.DB.prepare('INSERT INTO lh_posts (id, sort_order, payload, updated_at) VALUES (?, ?, ?, ?)')
+            .bind(post.id, nextOrder, encoded, now).run();
+    }
+    return post;
+}
+
+export async function deletePostById(env: Env, id: string, snapshotLabel = '删除文章前'): Promise<boolean> {
+    await ensureSchema(env.DB);
+    const prevPosts = await readPosts(env.DB);
+    if (!prevPosts.some((p) => p && p.id === id)) return false;
+    await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
+    await env.DB.prepare('DELETE FROM lh_posts WHERE id = ?').bind(id).run();
+    return true;
+}
+
+export async function togglePostPin(env: Env, id: string): Promise<boolean> {
+    await ensureSchema(env.DB);
+    const existing = await getPostById(env.DB, id);
+    if (!existing) return false;
+    const updated: PostItem = { ...existing, pinned: !existing.pinned };
+    const encoded = encodePostPayload(updated);
+    await env.DB.prepare('UPDATE lh_posts SET payload = ?, updated_at = ? WHERE id = ?')
+        .bind(encoded, new Date().toISOString(), id).run();
+    return true;
+}
+
+export async function batchUpdatePostsStatus(
+    env: Env,
+    ids: Set<string>,
+    published: boolean,
+    snapshotLabel = '批量更新文章状态前'
+): Promise<void> {
+    if (!ids.size) return;
+    await ensureSchema(env.DB);
+    const prevPosts = await readPosts(env.DB);
+    const targets = prevPosts.filter((p) => p && ids.has(p.id));
+    if (!targets.length) return;
+    await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
+    const now = new Date().toISOString();
+    const stmts = targets.map((p) =>
+        env.DB.prepare('UPDATE lh_posts SET payload = ?, updated_at = ? WHERE id = ?')
+            .bind(encodePostPayload({ ...p, published }), now, p.id)
+    );
+    await runStatementBatches(env.DB, stmts, 50);
+}
+
+export async function batchDeletePosts(env: Env, ids: Set<string>, snapshotLabel = '批量删除文章前'): Promise<void> {
+    if (!ids.size) return;
+    await ensureSchema(env.DB);
+    const prevPosts = await readPosts(env.DB);
+    const targetIds = prevPosts.filter((p) => p && ids.has(p.id)).map((p) => p.id);
+    if (!targetIds.length) return;
+    await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
+    const stmts = targetIds.map((pid) => env.DB.prepare('DELETE FROM lh_posts WHERE id = ?').bind(pid));
+    await runStatementBatches(env.DB, stmts, 50);
+}
+
+export async function replaceAllPosts(env: Env, posts: PostItem[], snapshotLabel = '恢复历史版本前'): Promise<void> {
+    await ensureSchema(env.DB);
+    const prevPosts = await readPosts(env.DB);
+    if (prevPosts.length > 0 && JSON.stringify(prevPosts) !== JSON.stringify(posts)) {
+        await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
+    }
+    await writeKind(env.DB, 'posts', posts);
+}
+
+interface PreparedSnapshot {
+    id: string;
+    insert: D1PreparedStatement;
+    purgeMark: D1PreparedStatement;
+    prune: D1PreparedStatement;
+    r2Key: string | null;
+}
+
+async function prepareSnapshot(
+    db: D1Database,
+    kind: string,
+    payload: unknown,
+    label: string,
+    expectedPayload?: string,
+    media?: R2Bucket
+): Promise<PreparedSnapshot> {
     const id = `${compactUtcStamp()}_${kind}_${randomHex(6)}`;
     const createdAt = new Date().toISOString();
     const createdUnix = Date.now() / 1000;
     const encoded = JSON.stringify(payload);
+    const encodedBytes = new TextEncoder().encode(encoded);
+    if (encodedBytes.byteLength > MAX_HISTORY_BYTES) {
+        throw new Error('历史快照体积超过 20 MiB 上限。');
+    }
     const checksum = await sha256Hex(encoded);
     const cleanLabel = limitStr(label || '内容修改前', 80);
-    const fields = [id, kind, createdAt, createdUnix, cleanLabel, checksum, encoded, new TextEncoder().encode(encoded).byteLength];
+
+    let r2Key: string | null = null;
+    let storedPayload = encoded;
+    if (media && (kind === 'posts' || encodedBytes.byteLength > HISTORY_INLINE_MAX_BYTES)) {
+        r2Key = historyObjectKey(id);
+        const putRes = await media.put(r2Key, encodedBytes, {
+            onlyIf: { etagDoesNotMatch: '*' },
+            httpMetadata: { contentType: 'application/json; charset=utf-8' },
+        });
+        if (!putRes) {
+            throw new Error('历史快照对象名冲突，请重试。');
+        }
+        storedPayload = '';
+    }
+
+    const fields = [id, kind, createdAt, createdUnix, cleanLabel, checksum, storedPayload, encodedBytes.byteLength];
     const insert = expectedPayload === undefined
         ? db.prepare(`INSERT INTO lh_history (id, kind, created_at, created_unix, label, checksum, payload, bytes)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(...fields)
         : db.prepare(`INSERT INTO lh_history (id, kind, created_at, created_unix, label, checksum, payload, bytes)
             SELECT ?, ?, ?, ?, ?, ?, ?, ? FROM lh_store WHERE kind = ? AND payload = ?`).bind(...fields, kind, expectedPayload);
-    const prune = db.prepare(`DELETE FROM lh_history WHERE id IN (
-        SELECT id FROM lh_history WHERE kind = ? ORDER BY created_unix DESC, id DESC LIMIT -1 OFFSET 40
-    ) AND EXISTS (SELECT 1 FROM lh_history WHERE id = ?)`).bind(kind, id);
-    return { id, insert, prune };
+    const overflow = 'SELECT id FROM lh_history WHERE kind = ? ORDER BY created_unix DESC, id DESC LIMIT -1 OFFSET 40';
+    const purgeMark = db.prepare(`INSERT OR IGNORE INTO lh_history_purge (id)
+        SELECT id FROM lh_history WHERE payload = '' AND id IN (${overflow})
+        AND EXISTS (SELECT 1 FROM lh_history WHERE id = ?)`).bind(kind, id);
+    const prune = db.prepare(`DELETE FROM lh_history WHERE id IN (${overflow})
+        AND EXISTS (SELECT 1 FROM lh_history WHERE id = ?)`).bind(kind, id);
+    return { id, insert, purgeMark, prune, r2Key };
 }
 
-export async function insertSnapshot(db: D1Database, kind: string, payload: unknown, label: string): Promise<string> {
-    await ensureSchema(db);
-    const { id, insert, prune } = await prepareSnapshot(db, kind, payload, label);
-    await db.batch([insert, prune]);
+export async function insertSnapshot(env: Env, kind: string, payload: unknown, label: string): Promise<string> {
+    if (!(ALLOWED_SNAPSHOT_KINDS as readonly string[]).includes(kind)) {
+        throw new Error('不支持为该栏目创建历史快照。');
+    }
+    await ensureSchema(env.DB);
+    const { id, insert, purgeMark, prune, r2Key } = await prepareSnapshot(env.DB, kind, payload, label, undefined, env.MEDIA);
+    try {
+        await env.DB.batch([insert, purgeMark, prune]);
+    } catch (error) {
+        if (r2Key) {
+            const saved = await env.DB.prepare('SELECT id FROM lh_history WHERE id = ?').bind(id).first().catch(() => undefined);
+            if (saved === null) await env.MEDIA.delete(r2Key).catch(() => undefined);
+        }
+        throw error;
+    }
+    await purgeHistoryObjects(env.DB, env.MEDIA);
     return id;
 }
 
@@ -137,9 +442,11 @@ export async function updateKind<T>(
     fallback: T,
     mutator: (prev: T) => T | Promise<T>,
     snapshot = false,
-    snapshotLabel = '内容修改前'
+    snapshotLabel = '内容修改前',
+    media?: R2Bucket
 ): Promise<T> {
     await ensureSchema(db);
+    const canSnapshot = snapshot && (ALLOWED_SNAPSHOT_KINDS as readonly string[]).includes(kind);
     for (let attempt = 0; attempt < 5; attempt++) {
         const row = await db.prepare('SELECT payload FROM lh_store WHERE kind = ?').bind(kind).first<{ payload: string }>();
         let prev = fallback;
@@ -150,7 +457,7 @@ export async function updateKind<T>(
                 prev = fallback;
             }
         }
-        // A competing write can cause the mutator to run again with the committed value.
+        // 并发写入冲突时会使用最新提交值重跑 mutator。
         const next = await mutator(structuredClone(prev));
         const nextJson = JSON.stringify(next);
         const now = new Date().toISOString();
@@ -163,14 +470,28 @@ export async function updateKind<T>(
         } else {
             const write = db.prepare('UPDATE lh_store SET payload = ?, updated_at = ? WHERE kind = ? AND payload = ?')
                 .bind(nextJson, now, kind, row.payload);
-            if (snapshot && !['limits', 'stats', 'operation_logs', '_secret'].includes(kind)) {
-                const { insert, prune } = await prepareSnapshot(db, kind, prev, snapshotLabel, row.payload);
-                [, result] = await db.batch([insert, write, prune]);
+            if (canSnapshot) {
+                const prepared = await prepareSnapshot(db, kind, prev, snapshotLabel, row.payload, media);
+                try {
+                    [, result] = await db.batch([prepared.insert, write, prepared.purgeMark, prepared.prune]);
+                } catch (error) {
+                    if (prepared.r2Key && media) {
+                        const saved = await db.prepare('SELECT id FROM lh_history WHERE id = ?').bind(prepared.id).first().catch(() => undefined);
+                        if (saved === null) await media.delete(prepared.r2Key).catch(() => undefined);
+                    }
+                    throw error;
+                }
+                if ((result.meta.changes ?? 0) === 0 && prepared.r2Key && media) {
+                    await media.delete(prepared.r2Key).catch(() => undefined);
+                }
             } else {
                 result = await write.run();
             }
         }
-        if ((result.meta.changes ?? 0) > 0) return next;
+        if ((result.meta.changes ?? 0) > 0) {
+            if (canSnapshot) await purgeHistoryObjects(db, media);
+            return next;
+        }
     }
     throw new Error('数据正在更新，请稍后重试。');
 }
@@ -324,7 +645,7 @@ export async function listHistory(db: D1Database): Promise<Array<{
     return res.results || [];
 }
 
-export async function getHistoryEntry(db: D1Database, id: string): Promise<{
+export async function getHistoryEntry(env: Env, id: string): Promise<{
     id: string;
     kind: SnapshotKind;
     created_at: string;
@@ -334,11 +655,11 @@ export async function getHistoryEntry(db: D1Database, id: string): Promise<{
     bytes: number;
     data: unknown;
 } | null> {
-    if (!/^\d{14}_(?:posts|photos|content|wall|music|carousel|favorability)_[a-f0-9]{12}$/.test(id)) {
+    if (!SNAPSHOT_ID_RE.test(id)) {
         return null;
     }
-    await ensureSchema(db);
-    const row = await db
+    await ensureSchema(env.DB);
+    const row = await env.DB
         .prepare('SELECT id, kind, created_at, created_unix, label, checksum, payload, bytes FROM lh_history WHERE id = ?')
         .bind(id)
         .first<{
@@ -352,6 +673,18 @@ export async function getHistoryEntry(db: D1Database, id: string): Promise<{
             bytes: number;
         }>();
     if (!row) return null;
+    let rawPayload = row.payload;
+    if (!rawPayload) {
+        const object = await env.MEDIA.get(historyObjectKey(row.id));
+        if (!object || object.size > MAX_HISTORY_BYTES) return null;
+        rawPayload = await object.text();
+    }
+    let data: unknown;
+    try {
+        data = JSON.parse(rawPayload);
+    } catch {
+        return null;
+    }
     return {
         id: row.id,
         kind: row.kind,
@@ -360,24 +693,24 @@ export async function getHistoryEntry(db: D1Database, id: string): Promise<{
         label: row.label,
         checksum: row.checksum,
         bytes: row.bytes,
-        data: JSON.parse(row.payload),
+        data,
     };
 }
 
-export async function createCheckpoint(db: D1Database, label = '手动保存检查点'): Promise<string[]> {
+export async function createCheckpoint(env: Env, label = '手动保存检查点'): Promise<string[]> {
     const kinds: SnapshotKind[] = ['posts', 'photos', 'content', 'carousel', 'favorability'];
     const created: string[] = [];
     for (const k of kinds) {
         if (!ALLOWED_SNAPSHOT_KINDS.includes(k)) continue;
-        const current = await readKind<unknown>(db, k, k === 'content' || k === 'carousel' ? {} : []);
+        const current = await readKind<unknown>(env.DB, k, k === 'content' || k === 'carousel' ? {} : []);
         const encoded = JSON.stringify(current);
         const checksum = await sha256Hex(encoded);
-        const latest = await db
+        const latest = await env.DB
             .prepare('SELECT checksum FROM lh_history WHERE kind = ? ORDER BY created_unix DESC LIMIT 1')
             .bind(k)
             .first<{ checksum: string }>();
         if (latest && latest.checksum === checksum) continue;
-        const id = await insertSnapshot(db, k, current, label);
+        const id = await insertSnapshot(env, k, current, label);
         created.push(id);
     }
     return created;

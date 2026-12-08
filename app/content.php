@@ -855,8 +855,13 @@ function lh_restore_backup_array(array $bundle): void
         $staged[$kind] = lh_sanitize_restored_kind($kind, $bundle['data'][$kind]);
     }
 
-    foreach ($staged as $kind => $payload) {
-        $snap = !in_array($kind, ['limits', 'admin', 'stats', 'operation_logs'], true);
-        lh_update($kind, static fn(): array => $payload, $snap, '恢复内容备份前自动快照');
+    if (!$staged) {
+        throw new InvalidArgumentException('备份文件中没有可恢复的栏目数据。');
+    }
+
+    if (lh_storage_driver() !== 'file') {
+        lh_db_restore_kinds_atomic($staged, '恢复内容备份前自动快照');
+    } else {
+        lh_file_restore_kinds_atomic($staged, '恢复内容备份前自动快照');
     }
 }

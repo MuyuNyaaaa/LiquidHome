@@ -1363,9 +1363,40 @@
         return direct.concat(tl);
     }
 
+    function genClientId(prefix) {
+        const bytes = new Uint8Array(6);
+        if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+            window.crypto.getRandomValues(bytes);
+        } else {
+            for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+        }
+        return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    }
+
+    function ensureAlbumIds(albums) {
+        const usedAlbumIds = new Set();
+        return (Array.isArray(albums) ? albums : []).map((alb) => {
+            const copy = alb && typeof alb === 'object' ? { ...alb } : { title: '相册', photos: [], timeline: [] };
+            let albId = typeof copy.id === 'string' ? copy.id.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+            while (!albId || usedAlbumIds.has(albId)) albId = genClientId('album');
+            usedAlbumIds.add(albId);
+            copy.id = albId;
+            const usedNodeIds = new Set();
+            copy.timeline = (Array.isArray(copy.timeline) ? copy.timeline : []).map((node) => {
+                const nCopy = node && typeof node === 'object' ? { ...node } : { title: '节点', photos: [] };
+                let nodeId = typeof nCopy.id === 'string' ? nCopy.id.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+                while (!nodeId || usedNodeIds.has(nodeId)) nodeId = genClientId('node');
+                usedNodeIds.add(nodeId);
+                nCopy.id = nodeId;
+                return nCopy;
+            });
+            return copy;
+        });
+    }
+
     async function loadPhotos() {
         const res = await request('photo-wall.php');
-        state.albums = Array.isArray(res.data) ? res.data : [];
+        state.albums = ensureAlbumIds(res.data);
         if (state.albums.length && state.albumOpen.size === 0) state.albumOpen.add(0);
         setAlbumsDirty(false);
         renderAlbums();
@@ -1418,7 +1449,7 @@
             };
 
             return `
-            <div class="lh-card lh-album-card ${isOpen ? '' : 'is-collapsed'}" data-album-idx="${ai}">
+            <div class="lh-card lh-album-card ${isOpen ? '' : 'is-collapsed'}" data-album-idx="${ai}" data-album-id="${esc(album.id)}">
                 <div class="lh-album-head" data-toggle-album="${ai}">
                     <div class="lh-album-summary">
                         ${coverPh ? `<img class="lh-album-thumb" src="${esc(mediaPreviewUrl(coverPh.thumbnail || coverPh.url))}" alt="">` : '<div class="lh-album-thumb-empty">空</div>'}
@@ -1453,7 +1484,7 @@
                     </div>
 
                     ${nodes.map((node, ni) => `
-                        <div class="lh-node-card" data-node-idx="${ni}">
+                        <div class="lh-node-card" data-node-idx="${ni}" data-node-id="${esc(node.id)}">
                             <div class="lh-row" style="justify-content:space-between;">
                                 <div class="lh-grid-3" style="flex:1;">
                                     <input class="lh-input node-title" placeholder="节点标题（如 Day 1）" value="${esc(node.title || '')}">
@@ -1502,7 +1533,7 @@
 
     function bindPhotoEvents() {
         $('#newAlbumBtn').addEventListener('click', () => {
-            state.albums.unshift({ id: '', title: '新相册', date: '', description: '', photos: [], timeline: [] });
+            state.albums.unshift({ id: genClientId('album'), title: '新相册', date: '', description: '', photos: [], timeline: [] });
             const shifted = new Set([0]);
             state.albumOpen.forEach((idx) => shifted.add(idx + 1));
             state.albumOpen = shifted;
@@ -1539,7 +1570,7 @@
             }
         };
 
-        const uploadBatchToTarget = async (files, ai, ni = null) => {
+        const uploadBatchToTarget = async (files, albumId, nodeId = null) => {
             const list = Array.from(files || []).filter((f) => /^image\/(jpeg|png|gif|webp)$/i.test(f.type || ''));
             if (!list.length) return;
             const fd = new FormData();
@@ -1554,14 +1585,25 @@
             }
             try {
                 const res = await request('photo-wall.php', { method: 'POST', body: fd });
-                if (ni !== null) {
-                    state.albums[ai].timeline[ni].photos = (state.albums[ai].timeline[ni].photos || []).concat(res.data || []);
+                const targetAlbum = state.albums.find((a) => a && a.id === albumId);
+                if (!targetAlbum) {
+                    toast('上传已完成，但原目标相册已被删除，未写入其他相册', true);
+                    return;
+                }
+                const uploaded = Array.isArray(res.data) ? res.data : [];
+                if (nodeId !== null) {
+                    const targetNode = (Array.isArray(targetAlbum.timeline) ? targetAlbum.timeline : []).find((n) => n && n.id === nodeId);
+                    if (!targetNode) {
+                        toast('上传已完成，但原时间线节点已被删除，未写入其他节点', true);
+                        return;
+                    }
+                    targetNode.photos = (targetNode.photos || []).concat(uploaded);
                 } else {
-                    state.albums[ai].photos = (state.albums[ai].photos || []).concat(res.data || []);
+                    targetAlbum.photos = (targetAlbum.photos || []).concat(uploaded);
                 }
                 setAlbumsDirty(true);
                 renderAlbums();
-                toast(`已上传 ${res.data.length} 张照片，请点击「保存全部相册更改」生效`);
+                toast(`已上传 ${uploaded.length} 张照片，请点击「保存全部相册更改」生效`);
             } catch (err) { toast(err.message, true); }
         };
 
@@ -1617,7 +1659,7 @@
                 renderAlbums();
             } else if (e.target.classList.contains('alb-add-node')) {
                 state.albums[ai].timeline = state.albums[ai].timeline || [];
-                state.albums[ai].timeline.push({ id: '', title: '新节点', date: '', description: '', photos: [] });
+                state.albums[ai].timeline.push({ id: genClientId('node'), title: '新节点', date: '', description: '', photos: [] });
                 setAlbumsDirty(true);
                 renderAlbums();
             } else if (e.target.classList.contains('node-up-btn')) {
@@ -1713,7 +1755,10 @@
             dz.classList.remove('is-over');
             const ai = parseInt(dz.closest('[data-album-idx]').getAttribute('data-album-idx'), 10);
             const ni = parseInt(dz.closest('[data-node-idx]').getAttribute('data-node-idx'), 10);
-            uploadBatchToTarget(e.dataTransfer && e.dataTransfer.files, ai, ni);
+            const albumId = state.albums[ai]?.id || '';
+            const nodeId = state.albums[ai]?.timeline?.[ni]?.id ?? null;
+            if (!albumId || !nodeId) return;
+            uploadBatchToTarget(e.dataTransfer && e.dataTransfer.files, albumId, nodeId);
         });
 
         $('#albumsWrap').addEventListener('change', async (e) => {
@@ -1751,14 +1796,17 @@
             const isNode = e.target.classList.contains('node-upload-input');
             if (!isAlb && !isNode) return;
             const ni = isNode ? parseInt(e.target.closest('[data-node-idx]').getAttribute('data-node-idx'), 10) : null;
-            await uploadBatchToTarget(e.target.files, ai, ni);
+            const albumId = state.albums[ai]?.id || '';
+            const nodeId = isNode ? (state.albums[ai]?.timeline?.[ni]?.id ?? null) : null;
+            if (!albumId || (isNode && !nodeId)) return;
+            await uploadBatchToTarget(e.target.files, albumId, nodeId);
             e.target.value = '';
         });
 
         $('#saveAlbumsBtn').addEventListener('click', async () => {
             try {
                 const res = await request('photo-wall.php', { method: 'POST', json: { albums: state.albums } });
-                state.albums = res.data;
+                state.albums = ensureAlbumIds(res.data);
                 setAlbumsDirty(false);
                 renderAlbums();
                 toast('照片墙已保存');

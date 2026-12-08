@@ -181,6 +181,118 @@ if (strpos($afterGif, 'GIFSECRET') !== false || substr($afterGif, 0, 6) !== 'GIF
     fwrite(STDERR, "FAIL GIF comment strip\\n"); exit(6);
 }
 @unlink($tmpGif);
+
+// Issue 3 regression: File-driver & SQLite atomic backup restore rollback on mid-flight failure
+require_once '${rootFwd}/app/content.php';
+
+$tmpFileStorage = sys_get_temp_dir() . '/lh_atomic_file_' . bin2hex(random_bytes(4));
+mkdir($tmpFileStorage, 0750, true);
+$runFileSub = <<<'PHP'
+$storage = getenv('LH_TEST_STORAGE');
+define('STORAGE_DIR', $storage);
+require getenv('LH_TEST_ROOT') . '/app/bootstrap.php';
+require_once LH_APP_DIR . '/content.php';
+lh_atomic_write(LH_STORAGE_DIR . '/content.json', ['site_name' => 'BeforeFile'], 0600);
+lh_atomic_write(LH_STORAGE_DIR . '/posts.json', [], 0600);
+// 模拟写入 posts 时磁盘失败：把 posts.json 换成不可 rename 覆盖的目录
+unlink(LH_STORAGE_DIR . '/posts.json');
+mkdir(LH_STORAGE_DIR . '/posts.json', 0750, true);
+$data = [
+    'content' => ['site_name' => 'AfterPartialOverwrite'],
+    'posts'   => [['id' => 'p_atomic', 'title' => 'T', 'content' => '<p>x</p>']],
+];
+$bundle = [
+    'format'   => 'liquidhome-backup-v1',
+    'checksum' => hash('sha256', lh_encode_json($data)),
+    'data'     => $data,
+];
+$threw = false;
+try {
+    lh_restore_backup_array($bundle);
+} catch (Throwable $e) {
+    $threw = true;
+}
+if (!$threw) {
+    fwrite(STDERR, "FAIL file atomic restore did not throw\\n"); exit(11);
+}
+$after = lh_read('content');
+if (($after['site_name'] ?? '') !== 'BeforeFile') {
+    fwrite(STDERR, "FAIL file atomic restore leaked partial overwrite: " . var_export($after, true) . "\\n"); exit(12);
+}
+if (glob(LH_STORAGE_DIR . '/history/*.json')) {
+    fwrite(STDERR, "FAIL file atomic restore left orphan snapshot\\n"); exit(13);
+}
+echo "ATOMIC_FILE_OK\\n";
+PHP;
+$envFile = array_merge(getenv(), ['LH_TEST_STORAGE' => $tmpFileStorage, 'LH_TEST_ROOT' => '${rootFwd}']);
+$tmpScript = $tmpFileStorage . '/run_file.php';
+file_put_contents($tmpScript, "<?php\\n" . $runFileSub);
+$procSpec = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+$proc = proc_open(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmpScript), $procSpec, $pipes, null, $envFile);
+fclose($pipes[0]);
+$fOut = stream_get_contents($pipes[1]); fclose($pipes[1]);
+$fErr = stream_get_contents($pipes[2]); fclose($pipes[2]);
+$fRc = proc_close($proc);
+if ($fRc !== 0 || strpos($fOut, 'ATOMIC_FILE_OK') === false) {
+    fwrite(STDERR, "FAIL atomic file subtest rc=$fRc out=$fOut err=$fErr\\n"); exit(14);
+}
+
+$tmpSqliteStorage = sys_get_temp_dir() . '/lh_atomic_sqlite_' . bin2hex(random_bytes(4));
+mkdir($tmpSqliteStorage, 0750, true);
+$runSqliteSub = <<<'PHP'
+$storage = getenv('LH_TEST_STORAGE');
+define('STORAGE_DIR', $storage);
+require getenv('LH_TEST_ROOT') . '/app/bootstrap.php';
+require_once LH_APP_DIR . '/content.php';
+$dbPath = LH_STORAGE_DIR . '/data/test.sqlite';
+lh_ensure_dir(dirname($dbPath), 0750);
+$cfg = ['driver' => 'sqlite', 'sqlite' => $dbPath, 'prefix' => 'lh_'];
+lh_db_write_config($cfg);
+lh_db_config(true);
+$pdo = lh_db_pdo();
+lh_db_init_schema($pdo, 'sqlite', 'lh_');
+lh_db_update_kind('content', static fn(): array => ['site_name' => 'BeforeSQLite']);
+lh_db_update_kind('posts', static fn(): array => []);
+$pdo->exec("CREATE TRIGGER fail_posts_restore BEFORE UPDATE ON lh_store WHEN NEW.kind = 'posts' BEGIN SELECT RAISE(ABORT, 'simulated_mid_failure'); END;");
+$data = [
+    'content' => ['site_name' => 'AfterPartialSQLite'],
+    'posts'   => [['id' => 'p_atomic', 'title' => 'T', 'content' => '<p>x</p>']],
+];
+$bundle = [
+    'format'   => 'liquidhome-backup-v1',
+    'checksum' => hash('sha256', lh_encode_json($data)),
+    'data'     => $data,
+];
+$threw = false;
+try {
+    lh_restore_backup_array($bundle);
+} catch (Throwable $e) {
+    $threw = true;
+}
+if (!$threw) {
+    fwrite(STDERR, "FAIL sqlite atomic restore did not throw\\n"); exit(15);
+}
+$after = lh_read('content');
+if (($after['site_name'] ?? '') !== 'BeforeSQLite') {
+    fwrite(STDERR, "FAIL sqlite atomic restore leaked partial overwrite\\n"); exit(16);
+}
+if (lh_versions() !== []) {
+    fwrite(STDERR, "FAIL sqlite atomic restore did not roll back snapshots\\n"); exit(17);
+}
+echo "ATOMIC_SQLITE_OK\\n";
+PHP;
+$tmpScriptSq = $tmpSqliteStorage . '/run_sq.php';
+file_put_contents($tmpScriptSq, "<?php\\n" . $runSqliteSub);
+$envSq = array_merge(getenv(), ['LH_TEST_STORAGE' => $tmpSqliteStorage, 'LH_TEST_ROOT' => '${rootFwd}']);
+$procSq = proc_open(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmpScriptSq), $procSpec, $pipesSq, null, $envSq);
+fclose($pipesSq[0]);
+$sOut = stream_get_contents($pipesSq[1]); fclose($pipesSq[1]);
+$sErr = stream_get_contents($pipesSq[2]); fclose($pipesSq[2]);
+$sRc = proc_close($procSq);
+if ($sRc !== 0 || strpos($sOut, 'ATOMIC_SQLITE_OK') === false) {
+    fwrite(STDERR, "FAIL atomic sqlite subtest rc=$sRc out=$sOut err=$sErr\\n"); exit(18);
+}
+
 echo "UNIT_OK\\n";
 `;
     const r = spawnSync(PHP_BIN, ['-d', 'memory_limit=64M', '-r', code], { encoding: 'utf8' });
@@ -418,28 +530,50 @@ async function runDriverSuite(driver) {
     });
     assert.equal((await anon.request('GET', '/' + covUrl)).status, 404, 'Draft post cover must not remain publicly accessible');
 
-    // 6. Photo wall upload & orphan physical file cleanup
-    const formData = new FormData();
-    formData.append('action', 'upload');
-    formData.append('csrf_token', csrf);
-    formData.append('images[]', new Blob([Buffer.from(PNG_1X1_B64, 'base64')], { type: 'image/png' }), 'test.png');
-    const upRes = await fetch(BASE + '/admin/photo-wall.php', {
-        method: 'POST',
-        headers: { Origin: BASE, Cookie: admin.cookieHeader(), 'X-CSRF-Token': csrf },
-        body: formData,
-    });
-    const uploadedPhoto = (await upRes.json()).data[0];
+    // 6. Photo wall upload, snapshot-protected retention & expired orphan cleanup
+    const uploadPhotoWallFile = async () => {
+        const fd = new FormData();
+        fd.append('action', 'upload');
+        fd.append('csrf_token', csrf);
+        fd.append('images[]', new Blob([Buffer.from(PNG_1X1_B64, 'base64')], { type: 'image/png' }), 'test.png');
+        const up = await fetch(BASE + '/admin/photo-wall.php', {
+            method: 'POST',
+            headers: { Origin: BASE, Cookie: admin.cookieHeader(), 'X-CSRF-Token': csrf },
+            body: fd,
+        });
+        return (await up.json()).data[0];
+    };
+    const uploadedPhoto = await uploadPhotoWallFile();
     const uploadedDiskPath = path.join(PUBLIC_DIR, uploadedPhoto.url);
     await admin.request('POST', '/admin/photo-wall.php', {
         json: { albums: [{ id: 'alb_ci', title: 'CI相册', date: '', description: '', photos: [uploadedPhoto], timeline: [] }] },
         headers: { 'X-CSRF-Token': csrf },
     });
     assert.ok(fs.existsSync(uploadedDiskPath));
+    // 移除照片并保存，此时前一个版本留在 photos 历史快照中，磁盘图片不得被误删
     await admin.request('POST', '/admin/photo-wall.php', {
         json: { albums: [{ id: 'alb_ci', title: 'CI相册', date: '', description: '', photos: [], timeline: [] }] },
         headers: { 'X-CSRF-Token': csrf },
     });
-    assert.ok(!fs.existsSync(uploadedDiskPath));
+    assert.ok(fs.existsSync(uploadedDiskPath), 'Photo referenced by valid history snapshot must be retained');
+    const pwHist = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+    const pwSnap = pwHist.find((h) => h.kind === 'photos' && h.label.includes('保存照片墙'));
+    assert.ok(pwSnap, 'Photo wall save must produce a photos snapshot');
+    assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+        json: { id: pwSnap.id }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.equal((await anon.request('GET', '/' + uploadedPhoto.url)).status, 200, 'Restored photo wall snapshot must serve original image');
+
+    // 未进入任何快照的过期未绑定临时图片超过 2 小时仍应被清理
+    const orphanPhoto = await uploadPhotoWallFile();
+    const orphanDiskPath = path.join(PUBLIC_DIR, orphanPhoto.url);
+    const threeHoursAgo = new Date(Date.now() - 3 * 3600 * 1000);
+    fs.utimesSync(orphanDiskPath, threeHoursAgo, threeHoursAgo);
+    await admin.request('POST', '/admin/photo-wall.php', {
+        json: { albums: [{ id: 'alb_ci', title: 'CI相册', date: '', description: '', photos: [uploadedPhoto], timeline: [] }] },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+    assert.ok(!fs.existsSync(orphanDiskPath), 'Expired unreferenced upload must still be cleaned up');
 
     // 7. VRC signature replay protection + privacy masking, stealth mode, heatmap, friend sync & alert
     const vrcSec = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -591,6 +725,52 @@ async function runDriverSuite(driver) {
 
     const restoredPost = (await anon.request('GET', '/admin/public-content.php?action=post&id=post_ci_xss')).json().data;
     assert.ok(!restoredPost.content.toLowerCase().includes('<script') && restoredPost.cover === '');
+
+    // 8b. messages & guest_messages pre-restore snapshots must be listable, previewable, downloadable & restorable
+    await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { module_switches: { photowall: true, contact: true, quick_note: true } },
+        headers: { 'X-CSRF-Token': csrf },
+    });
+    assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', {
+        json: { message: 'SnapGuestMsg', website: '' },
+    })).status, 200);
+    assert.equal((await anon.request('POST', '/admin/api.php?action=save_message', {
+        json: { name: 'SnapSender', contact: 'snap@example.com', message: 'SnapContactMsg' },
+    })).status, 200);
+    const bkNameMsg = (await admin.request('POST', '/admin/api.php?action=export_backup', {
+        json: { note: 'msg_snap_test' }, headers: { 'X-CSRF-Token': csrf },
+    })).json().data.filename;
+    const msgBeforeRestore = (await admin.request('GET', '/admin/api.php?action=get_messages')).json().data.find((m) => m.message === 'SnapContactMsg');
+    const guestBeforeRestore = (await admin.request('GET', '/admin/guest-messages.php?action=list')).json().data.find((g) => g.message === 'SnapGuestMsg');
+    assert.ok(msgBeforeRestore && guestBeforeRestore);
+    assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', {
+        form: { file: bkNameMsg }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    const histAfterMsgRestore = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+    const msgSnap = histAfterMsgRestore.find((h) => h.kind === 'messages');
+    const guestSnap = histAfterMsgRestore.find((h) => h.kind === 'guest_messages');
+    assert.ok(msgSnap && guestSnap, 'Backup restore must emit listable messages & guest_messages snapshots');
+    for (const [snap, expectedUnit] of [[msgSnap, '条联系私信'], [guestSnap, '条快速留言']]) {
+        const pv = (await admin.request('GET', `/admin/content-history.php?action=preview&id=${snap.id}`)).json();
+        assert.equal(pv.success, true);
+        assert.ok(pv.data.summary.includes(expectedUnit));
+        const dl = await admin.request('GET', `/admin/content-history.php?action=download&id=${snap.id}`);
+        assert.equal(dl.status, 200);
+    }
+    await admin.request('POST', '/admin/api.php?action=delete_message', {
+        json: { id: msgBeforeRestore.id }, headers: { 'X-CSRF-Token': csrf },
+    });
+    await admin.request('POST', '/admin/guest-messages.php?action=delete', {
+        json: { id: guestBeforeRestore.id }, headers: { 'X-CSRF-Token': csrf },
+    });
+    assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+        json: { id: msgSnap.id }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+        json: { id: guestSnap.id }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.ok((await admin.request('GET', '/admin/api.php?action=get_messages')).json().data.some((m) => m.id === msgBeforeRestore.id));
+    assert.ok((await admin.request('GET', '/admin/guest-messages.php?action=list')).json().data.some((g) => g.id === guestBeforeRestore.id));
 
     await admin.request('POST', '/admin/api.php?action=save_content', {
         json: { posts_enabled: false, vrc_public: false, favorability_enabled: false },

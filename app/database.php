@@ -318,7 +318,7 @@ function lh_db_update_kind(string $kind, callable $mutator, bool $snapshot = fal
         }
 
         if ($next !== $previous || !$existed) {
-            if ($snapshot && $existed && !in_array($kind, ['limits', 'stats', 'operation_logs', '_secret'], true)) {
+            if ($snapshot && $existed && in_array($kind, lh_snapshot_kinds(), true)) {
                 lh_db_insert_snapshot($pdo, $driver, $tables['history'], $kind, $previous, $snapshotLabel);
             }
             $encoded = lh_encode_json($next);
@@ -338,6 +338,83 @@ function lh_db_update_kind(string $kind, callable $mutator, bool $snapshot = fal
             $pdo->commit();
         }
         return $next;
+    } catch (Throwable $e) {
+        if ($driver === 'sqlite') {
+            if ($inSqliteTx) {
+                try {
+                    $pdo->exec('ROLLBACK');
+                } catch (Throwable $ignored) {
+                }
+            }
+        } elseif ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+function lh_db_restore_kinds_atomic(array $staged, string $snapshotLabel = '恢复内容备份前自动快照'): void
+{
+    if (!$staged) {
+        return;
+    }
+
+    $encodedMap = [];
+    foreach ($staged as $kind => $payload) {
+        lh_storage_path((string) $kind);
+        if (!is_array($payload)) {
+            throw new RuntimeException('恢复数据格式无效：' . (string) $kind);
+        }
+        $encodedMap[$kind] = lh_encode_json($payload);
+    }
+
+    $cfg = lh_db_config();
+    $driver = (string) $cfg['driver'];
+    $tables = lh_db_tables();
+    $pdo = lh_db_pdo();
+
+    $inSqliteTx = false;
+    if ($driver === 'sqlite') {
+        $pdo->exec('BEGIN IMMEDIATE');
+        $inSqliteTx = true;
+    } else {
+        $pdo->beginTransaction();
+    }
+
+    try {
+        $sqlSelect = $driver === 'mysql'
+            ? "SELECT payload FROM `{$tables['store']}` WHERE kind = ? FOR UPDATE"
+            : "SELECT payload FROM {$tables['store']} WHERE kind = ?";
+        $sqlUpsert = $driver === 'mysql'
+            ? "INSERT INTO `{$tables['store']}` (kind, payload, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE payload = VALUES(payload), updated_at = VALUES(updated_at)"
+            : "INSERT INTO {$tables['store']} (kind, payload, updated_at) VALUES (?, ?, ?) ON CONFLICT(kind) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at";
+        $selectStmt = $pdo->prepare($sqlSelect);
+        $upsertStmt = $pdo->prepare($sqlUpsert);
+        $now = gmdate('Y-m-d H:i:s');
+
+        foreach ($staged as $kind => $payload) {
+            $selectStmt->execute([(string) $kind]);
+            $row = $selectStmt->fetch();
+            $existed = is_array($row) && isset($row['payload']);
+            $previous = $existed ? (json_decode((string) $row['payload'], true) ?: []) : [];
+            if (!is_array($previous)) {
+                $previous = [];
+            }
+
+            if ($payload !== $previous || !$existed) {
+                if ($existed && in_array((string) $kind, lh_snapshot_kinds(), true)) {
+                    lh_db_insert_snapshot($pdo, $driver, $tables['history'], (string) $kind, $previous, $snapshotLabel);
+                }
+                $upsertStmt->execute([(string) $kind, $encodedMap[$kind], $now]);
+            }
+        }
+
+        if ($driver === 'sqlite') {
+            $pdo->exec('COMMIT');
+            $inSqliteTx = false;
+        } else {
+            $pdo->commit();
+        }
     } catch (Throwable $e) {
         if ($driver === 'sqlite') {
             if ($inSqliteTx) {
@@ -389,7 +466,7 @@ function lh_db_list_versions(): array
 
 function lh_db_get_version(string $id): array
 {
-    if (!preg_match('/^\d{14}_(posts|photos|content|wall|music|carousel|favorability)_[a-f0-9]{12}$/', $id)) {
+    if (!lh_is_valid_version_id($id)) {
         throw new InvalidArgumentException('版本编号格式无效。');
     }
     $tables = lh_db_tables();

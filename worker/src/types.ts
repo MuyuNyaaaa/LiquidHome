@@ -24,6 +24,8 @@ export const ALLOWED_SNAPSHOT_KINDS = [
     'music',
     'carousel',
     'favorability',
+    'messages',
+    'guest_messages',
 ] as const;
 
 export type SnapshotKind = (typeof ALLOWED_SNAPSHOT_KINDS)[number];
