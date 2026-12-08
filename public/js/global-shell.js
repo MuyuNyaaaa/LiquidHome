@@ -12,7 +12,7 @@
                     '<button class="music-btn" id="musicPrev" type="button" title="上一首"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>' +
                     '<button class="music-btn music-play-btn" id="musicPlay" type="button" title="播放或暂停"><svg class="icon-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" style="display:none"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>' +
                     '<button class="music-btn" id="musicNext" type="button" title="下一首"><svg viewBox="0 0 24 24" fill="currentColor"><path d="m6 18 8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>' +
-                    '<div class="music-volume-control" id="musicVolumeControl"><div class="music-volume-popover"><input class="music-volume-slider" id="musicVolume" type="range" min="0" max="100" value="72" aria-label="音量"></div><button class="music-btn music-volume-btn" id="musicMute" type="button" title="调节音量"><svg class="icon-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg><svg class="icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 5m0-5-5 5"/></svg></button></div>' +
+                    '<div class="music-volume-control" id="musicVolumeControl"><div class="music-volume-popover"><input class="music-volume-slider" id="musicVolume" type="range" min="0" max="100" value="30" aria-label="音量"></div><button class="music-btn music-volume-btn" id="musicMute" type="button" title="调节音量"><svg class="icon-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg><svg class="icon-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 5m0-5-5 5"/></svg></button></div>' +
                 '</div>' +
                 '<div class="music-visualizer" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><audio id="musicAudio" preload="metadata"></audio>' +
                 '<div class="music-progress-wrap" id="musicProgressWrap"><div class="music-progress-bar" id="musicProgressBar"></div><div class="music-progress-dot" id="musicProgressDot"></div></div>' +
@@ -41,7 +41,7 @@
         if (window.__globalMusicLoading) return;
         window.__globalMusicLoading = true;
         var script = document.createElement('script');
-        script.src = 'js/music-player.js?v=20261108-2';
+        script.src = 'js/music-player.js?v=20261209-1';
         document.body.appendChild(script);
     }
     function init() {

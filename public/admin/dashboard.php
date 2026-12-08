@@ -26,9 +26,9 @@ $pageNonce = lh_admin_page_nonce();
     <link rel="icon" href="../assets/app-icon.svg" type="image/svg+xml">
     <script nonce="<?= lh_escape($pageNonce) ?>">(function(r){try{var d=localStorage.getItem('gScheme')==='dark';r.setAttribute('data-g-scheme',d?'dark':'light');var th=localStorage.getItem('gSiteTheme');if(th&&th!=='liquid-glass')r.setAttribute('data-g-theme',th);}catch(e){r.setAttribute('data-g-scheme','light');}})(document.documentElement);</script>
     <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
-    <link rel="stylesheet" href="../style/admin-glass.css?v=20261208-1">
+    <link rel="stylesheet" href="../style/admin-glass.css?v=20261209-1">
     <script src="../js/site-library.js?v=20261208-2" defer></script>
-    <script src="assets/admin-app.js?v=20261208-4" defer></script>
+    <script src="assets/admin-app.js?v=20261209-1" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -194,7 +194,7 @@ $pageNonce = lh_admin_page_nonce();
                     <hr class="lh-divider">
                     <h3 class="lh-card-title" style="font-size:16px;">全站栏目与功能模块开关</h3>
                     <p class="lh-card-desc">关闭对应栏目后，前台顶部导航与对应快捷入口会自动隐藏。</p>
-                    <div class="lh-vrc-switch-grid" style="margin-bottom:16px;">
+                    <div class="lh-vrc-switch-grid" style="margin-bottom:14px;">
                         <label class="lh-switch"><input type="checkbox" id="cPostsEnabled"><span>启用帖子与动态栏目</span></label>
                         <label class="lh-switch"><input type="checkbox" id="mPhotowallEnabled"><span>启用照片墙栏目</span></label>
                         <label class="lh-switch"><input type="checkbox" id="cFavPublic"><span>启用公开好感度查询</span></label>
@@ -203,7 +203,17 @@ $pageNonce = lh_admin_page_nonce();
                         <label class="lh-switch"><input type="checkbox" id="cVrcPublic"><span>公开展示 VRChat 状态</span></label>
                         <label class="lh-switch"><input type="checkbox" id="mQuickNoteEnabled"><span>显示右下角快速留言悬浮球</span></label>
                         <label class="lh-switch"><input type="checkbox" id="mIntroAnimationEnabled"><span>启用前台加载开场动画</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="mFriendsEnabled"><span>启用友链卡片板块</span></label>
+                        <label class="lh-switch"><input type="checkbox" id="mLangSwitcherEnabled"><span>显示前台语言切换按钮</span></label>
                         <label class="lh-switch"><input type="checkbox" id="cLinkConfirm"><span>外链跳转前二次确认</span></label>
+                    </div>
+                    <div class="lh-field" style="max-width:260px;margin-bottom:14px;">
+                        <label>前台默认界面语言</label>
+                        <select class="lh-select" id="cDefaultLang">
+                            <option value="zh-CN">简体中文</option>
+                            <option value="en">English</option>
+                            <option value="ja">日本語</option>
+                        </select>
                     </div>
                     <button type="button" class="lh-btn lh-btn-primary" id="saveSiteLayoutBtn">保存布局与栏目开关</button>
                 </div>
@@ -246,16 +256,31 @@ $pageNonce = lh_admin_page_nonce();
 
                 <div class="lh-card" data-subpane="site-projects" hidden>
                     <h2 class="lh-card-title">友链卡片与联系方式</h2>
-                    <p class="lh-card-desc">管理首页展示的项目/社交链接卡片与联系页公开信息。</p>
+                    <p class="lh-card-desc">管理首页展示的项目/社交链接卡片与联系页公开信息，支持单项展示开关与平台图标直选。</p>
                     <div class="lh-grid-2">
-                        <div class="lh-field"><label>QQ</label><input class="lh-input" id="ctQq"></div>
-                        <div class="lh-field"><label>微信</label><input class="lh-input" id="ctWechat"></div>
-                        <div class="lh-field"><label>邮箱</label><input class="lh-input" id="ctEmail"></div>
-                        <div class="lh-field"><label>GitHub / 主页链接</label><input class="lh-input" id="ctGithub"></div>
+                        <div class="lh-field">
+                            <div class="lh-field-head-row"><label>QQ</label><label class="lh-switch"><input type="checkbox" id="ctShowQq" checked><span>公开显示</span></label></div>
+                            <input class="lh-input" id="ctQq">
+                        </div>
+                        <div class="lh-field">
+                            <div class="lh-field-head-row"><label>微信</label><label class="lh-switch"><input type="checkbox" id="ctShowWechat" checked><span>公开显示</span></label></div>
+                            <input class="lh-input" id="ctWechat">
+                        </div>
+                        <div class="lh-field">
+                            <div class="lh-field-head-row"><label>邮箱</label><label class="lh-switch"><input type="checkbox" id="ctShowEmail" checked><span>公开显示</span></label></div>
+                            <input class="lh-input" id="ctEmail">
+                        </div>
+                        <div class="lh-field">
+                            <div class="lh-field-head-row"><label>GitHub / 主页链接</label><label class="lh-switch"><input type="checkbox" id="ctShowGithub" checked><span>公开显示</span></label></div>
+                            <input class="lh-input" id="ctGithub">
+                        </div>
                     </div>
                     <hr class="lh-divider">
                     <div class="lh-row" style="justify-content:space-between;margin-bottom:12px;">
-                        <strong>友链列表</strong>
+                        <div class="lh-row" style="gap:14px;">
+                            <strong>友链列表</strong>
+                            <label class="lh-switch"><input type="checkbox" id="projSectionEnabled" checked><span>前台展示友链板块</span></label>
+                        </div>
                         <button type="button" class="lh-btn lh-btn-sm" id="addProjectBtn">+ 添加友链</button>
                     </div>
                     <div class="lh-list" id="projectsList"></div>
@@ -425,11 +450,13 @@ $pageNonce = lh_admin_page_nonce();
 
                 <div class="lh-card" data-subpane="med-local">
                     <h2 class="lh-card-title">本地播放器歌单</h2>
-                    <div class="lh-row" style="margin-bottom:14px;">
+                    <div class="lh-row" style="margin-bottom:14px;flex-wrap:wrap;gap:12px;">
                         <label class="lh-switch"><input type="checkbox" id="mpEnabled"><span>启用音乐播放器</span></label>
-                        <select class="lh-select" id="mpMode" style="width:150px;"><option value="list">列表循环</option><option value="random">随机播放</option><option value="single">单曲循环</option></select>
+                        <label class="lh-switch"><input type="checkbox" id="mpAutoplay"><span>打开网站自动播放</span></label>
+                        <label class="lh-row" style="gap:8px;font-size:13px;"><span>默认音量：<strong id="mpDefaultVolumeVal">30</strong>%</span><input type="range" id="mpDefaultVolume" min="0" max="100" value="30" style="width:110px;"></label>
+                        <select class="lh-select" id="mpMode" style="width:140px;"><option value="list">列表循环</option><option value="random">随机播放</option><option value="single">单曲循环</option></select>
                         <button type="button" class="lh-btn lh-btn-sm" id="addTrackBtn">+ 添加歌曲</button>
-                        <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="savePlaylistBtn">保存歌单</button>
+                        <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="savePlaylistBtn">保存歌单与播放设置</button>
                     </div>
                     <div class="lh-list" id="playlistWrap" style="margin-bottom:18px;"></div>
                     <hr class="lh-divider">

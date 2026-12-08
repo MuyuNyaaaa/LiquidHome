@@ -29,7 +29,78 @@
         logs: [],
         bgFile: null,
         qrTimer: null,
+        uploadMaxBytes: 10 * 1024 * 1024,
+        postMaxBytes: 32 * 1024 * 1024,
+        uploadMaxLabel: '10 MB',
     };
+
+    function fmtBytes(bytes) {
+        if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+        if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
+        return `${Math.round(bytes / 1024)} KB`;
+    }
+
+    async function encodeCanvasFile(bmp, w, h, mime, quality, origName) {
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.drawImage(bmp, 0, 0, w, h);
+        const targetMime = mime === 'image/png' ? 'image/webp' : (mime === 'image/webp' ? 'image/webp' : 'image/jpeg');
+        const ext = targetMime === 'image/webp' ? 'webp' : 'jpg';
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, targetMime, quality));
+        if (!blob || blob.size <= 0) return null;
+        const baseName = String(origName || 'image').replace(/\.[^.]+$/, '');
+        return new File([blob], `${baseName}.${ext}`, { type: targetMime });
+    }
+
+    async function prepareImageForUpload(file, bizMaxBytes, maxEdge = 3200) {
+        if (!file) throw new Error('请选择图片文件');
+        const mime = String(file.type || '').toLowerCase();
+        if (!/^image\/(jpeg|png|gif|webp)$/.test(mime)) {
+            throw new Error(`「${file.name}」格式不受支持，仅支持 JPG、PNG、GIF、WebP 图片。`);
+        }
+        const srvLimit = state.uploadMaxBytes || bizMaxBytes;
+        const hardLimit = Math.min(bizMaxBytes, Math.max(512 * 1024, Math.floor(srvLimit * 0.88)));
+        if (file.size <= hardLimit) {
+            return { file, compressed: false, origSize: file.size, finalSize: file.size };
+        }
+        if (mime === 'image/gif') {
+            throw new Error(`GIF 动图「${file.name}」(${fmtBytes(file.size)}) 超过当前上传上限 (${fmtBytes(hardLimit)})，请压缩后重试或调大服务器上传限制。`);
+        }
+        if (typeof createImageBitmap !== 'function') {
+            throw new Error(`「${file.name}」(${fmtBytes(file.size)}) 超过上限 (${fmtBytes(hardLimit)})，且当前浏览器不支持自动压缩。`);
+        }
+        const bmp = await createImageBitmap(file);
+        try {
+            const origMax = Math.max(bmp.width, bmp.height) || 1;
+            const steps = [
+                [Math.min(origMax, maxEdge), 0.88],
+                [Math.min(origMax, 2400), 0.82],
+                [Math.min(origMax, 1920), 0.76],
+                [Math.min(origMax, 1600), 0.68],
+                [Math.min(origMax, 1280), 0.60],
+            ];
+            let best = null;
+            for (const [edge, quality] of steps) {
+                const scale = Math.min(1, edge / origMax);
+                const w = Math.max(1, Math.round(bmp.width * scale));
+                const h = Math.max(1, Math.round(bmp.height * scale));
+                const cand = await encodeCanvasFile(bmp, w, h, mime, quality, file.name);
+                if (cand && (!best || cand.size < best.size)) best = cand;
+                if (cand && cand.size <= hardLimit) {
+                    return { file: cand, compressed: true, origSize: file.size, finalSize: cand.size };
+                }
+            }
+            if (best && best.size <= hardLimit) {
+                return { file: best, compressed: true, origSize: file.size, finalSize: best.size };
+            }
+            throw new Error(`「${file.name}」(${fmtBytes(file.size)}) 即使自动压缩后仍超过限制 (${fmtBytes(hardLimit)})，请更换小尺寸图片或调大服务器限制。`);
+        } finally {
+            bmp.close?.();
+        }
+    }
 
     const $ = (sel, root = document) => root.querySelector(sel);
     const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -203,7 +274,20 @@
         }
 
         const env = d.env || {};
+        if (Number.isFinite(Number(env.upload_max_bytes)) && Number(env.upload_max_bytes) > 0) {
+            state.uploadMaxBytes = Number(env.upload_max_bytes);
+        }
+        if (Number.isFinite(Number(env.post_max_bytes)) && Number(env.post_max_bytes) > 0) {
+            state.postMaxBytes = Number(env.post_max_bytes);
+        }
+        if (env.upload_max_label) {
+            state.uploadMaxLabel = String(env.upload_max_label);
+        }
         const isCf = env.runtime === 'cloudflare';
+        const uploadLow = !isCf && state.uploadMaxBytes < (4 * 1024 * 1024);
+        const uploadHint = isCf
+            ? `单图上限 ${state.uploadMaxLabel}（超限自动压缩）`
+            : `${state.uploadMaxLabel}${uploadLow ? ' · 已启用自动压缩，建议 php.ini 调大到 20M' : '（超限自动压缩）'}`;
         const driverLabels = {
             mysql: 'MySQL / MariaDB',
             sqlite: 'SQLite 3',
@@ -217,6 +301,7 @@
                 ['数据库引擎', driverLabels[env.storage_driver] || 'Cloudflare D1', true],
                 ['媒体存储', 'Cloudflare R2 对象存储', true],
                 ['前端缩略图/去 EXIF', '浏览器端 WebP 预处理已就绪', true],
+                ['单图上传限制', uploadHint, true],
                 ['发信通道', 'Resend HTTP 邮件 API', true],
                 ['VRChat Bridge', d.vrc_secret_configured ? '已配置密钥' : '未配置密钥', true],
             ]
@@ -226,6 +311,7 @@
                 ['数据隔离 (storage/)', env.storage_isolated ? '已隔离于 Web 根外' : '警告：在 Web 根内', !!env.storage_isolated],
                 ['storage/ 可写', env.storage_writable ? '正常' : '不可写', !!env.storage_writable],
                 ['uploads/ 可写', env.uploads_writable ? '正常' : '不可写', !!env.uploads_writable],
+                ['单图上传限制', uploadHint, !uploadLow],
                 ['GD 缩略图扩展', env.gd_enabled ? (env.webp_enabled ? '支持 WebP' : '支持 PNG') : '未开启', !!env.gd_enabled],
                 ['OpenSSL 扩展', env.openssl_enabled ? '正常' : '未开启', !!env.openssl_enabled],
                 ['Mbstring / Fileinfo', (env.mbstring_enabled && env.fileinfo_enabled) ? '正常' : '部分缺失', !!(env.mbstring_enabled && env.fileinfo_enabled)],
@@ -280,6 +366,10 @@
         if ($('#cVrcPublic')) $('#cVrcPublic').checked = c.vrc_public !== false;
         $('#mQuickNoteEnabled').checked = ms.quick_note !== false;
         if ($('#mIntroAnimationEnabled')) $('#mIntroAnimationEnabled').checked = ms.intro_animation !== false;
+        if ($('#mFriendsEnabled')) $('#mFriendsEnabled').checked = ms.friends !== false;
+        if ($('#projSectionEnabled')) $('#projSectionEnabled').checked = ms.friends !== false;
+        if ($('#mLangSwitcherEnabled')) $('#mLangSwitcherEnabled').checked = ms.language_switcher !== false;
+        if ($('#cDefaultLang')) $('#cDefaultLang').value = c.default_lang || 'zh-CN';
         $('#cLinkConfirm').checked = c.project_link_confirm !== false;
 
         state.themePreset = THEME_PRESETS.some((t) => t.id === c.theme_preset) ? c.theme_preset : 'liquid-glass';
@@ -298,6 +388,10 @@
         $('#ctWechat').value = (c.contact && c.contact.wechat) || '';
         $('#ctEmail').value = (c.contact && c.contact.email) || '';
         $('#ctGithub').value = (c.contact && c.contact.github) || '';
+        if ($('#ctShowQq')) $('#ctShowQq').checked = !c.contact || c.contact.show_qq !== false;
+        if ($('#ctShowWechat')) $('#ctShowWechat').checked = !c.contact || c.contact.show_wechat !== false;
+        if ($('#ctShowEmail')) $('#ctShowEmail').checked = !c.contact || c.contact.show_email !== false;
+        if ($('#ctShowGithub')) $('#ctShowGithub').checked = !c.contact || c.contact.show_github !== false;
         renderProjects(c.projects || []);
 
         const settings = carRes.data.settings;
@@ -549,23 +643,95 @@
         `).join('');
     }
 
+    const LINK_PLATFORMS = [
+        { id: 'auto', name: '自动识别（按链接匹配）', color: '#6366f1', svg: '<path d="M10 14a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/>' },
+        { id: 'bilibili', name: '哔哩哔哩 Bilibili', color: '#fb7299', svg: '<path d="m9 3 3 3 3-3"/><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M8 12v3M16 12v3"/>' },
+        { id: 'douyin', name: '抖音 Douyin', color: '#1c1c1e', svg: '<path d="M14 4v10.2a4.5 4.5 0 1 1-3.7-4.43"/><path d="M14 4c1.15 2.75 3.05 4.35 6 4.6"/>' },
+        { id: 'github', name: 'GitHub', color: '#24292f', svg: '<path d="M15 22v-3.9c.04-1-.35-1.75-1.05-2.25 3.45-.4 7.05-1.7 7.05-7.75A6 6 0 0 0 19.4 4c.15-.4.65-2-.15-4 0 0-1.3-.4-4.25 1.6A14.8 14.8 0 0 0 7 1.6C4.05-.4 2.75 0 2.75 0c-.8 2-.3 3.6-.15 4A6 6 0 0 0 1 8.1c0 6.05 3.6 7.35 7.05 7.75-.55.4-.9 1-1.05 1.75-.95.45-3.35 1.25-4.85-1.4 0 0-.9-1.65-2.6-1.75"/><path d="M9 22v-3.9"/>' },
+        { id: 'gitee', name: 'Gitee 码云', color: '#c71d23', svg: '<path d="M12 2a10 10 0 1 0 10 10v-1h-9v4h5a6 6 0 1 1-1.75-6.25"/>' },
+        { id: 'x', name: 'X / Twitter', color: '#14171a', svg: '<path d="M4 4l16 16M20 4 4 20"/>' },
+        { id: 'weibo', name: '微博 Weibo', color: '#e6162d', svg: '<path d="M18.5 11.5c2.3 1.15 2.65 3.4.8 5.35-2.55 2.7-8.15 3.55-12.25 1.85-3.5-1.45-4.45-4.35-2.1-6.55 1.15-1.1 2.8-1.75 4.45-2.1.75-.15 1.1-.45.8-1.25-.5-1.35.55-2.95 2.35-3.75 2.25-1 5.05-.65 5.65.85.35.9-.05 1.8-1.05 2.7"/><circle cx="10.5" cy="14.2" r="2.1"/>' },
+        { id: 'zhihu', name: '知乎 Zhihu', color: '#0084ff', svg: '<path d="M3 4h8M7 4v4.5M3 9h8M7 9c0 4-1.4 7.15-4.2 9.45M7 12l4 5"/><path d="M14 5h7v12h-4l-3 3V5Z"/>' },
+        { id: 'xiaohongshu', name: '小红书', color: '#ff2442', svg: '<path d="M5 4v6c0 4 2.3 7 7 9 4.7-2 7-5 7-9V4"/><path d="M8 8h8M8 12h8M10 4v12M14 4v12"/>' },
+        { id: 'youtube', name: 'YouTube', color: '#ff0033', svg: '<path d="M21.6 7.2a2.9 2.9 0 0 0-2-2C17.8 4.7 12 4.7 12 4.7s-5.8 0-7.6.5a2.9 2.9 0 0 0-2 2A30 30 0 0 0 2 12a30 30 0 0 0 .4 4.8 2.9 2.9 0 0 0 2 2c1.8.5 7.6.5 7.6.5s5.8 0 7.6-.5a2.9 2.9 0 0 0 2-2A30 30 0 0 0 22 12a30 30 0 0 0-.4-4.8Z"/><path d="m10 15.5 5-3.5-5-3.5v7Z"/>' },
+        { id: 'twitch', name: 'Twitch', color: '#9146ff', svg: '<path d="M4 3h17v12l-5 5h-4l-3 3v-3H4V3Z"/><path d="M12 8v4M16 8v4"/>' },
+        { id: 'discord', name: 'Discord', color: '#5865f2', svg: '<path d="M7.5 6.2A14 14 0 0 1 12 5.5a14 14 0 0 1 4.5.7c2 3 2.65 5.95 2.35 8.85-1.4 1.1-2.8 1.75-4.2 2.1l-1-1.35c.7-.25 1.35-.6 1.95-1.05-2.4 1.1-4.8 1.1-7.2 0 .6.45 1.25.8 1.95 1.05l-1 1.35c-1.4-.35-2.8-1-4.2-2.1-.3-2.9.35-5.85 2.35-8.85Z"/><circle cx="9.5" cy="11.5" r="1"/><circle cx="14.5" cy="11.5" r="1"/>' },
+        { id: 'vrchat', name: 'VRChat', color: '#1778ff', svg: '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="m7.5 10 2.5 4.5 2.5-4.5M14.5 10h2.2a1.3 1.3 0 0 1 0 2.6h-2.2V10Zm0 2.6 2.5 2"/>' },
+        { id: 'qq', name: 'QQ / 群聊', color: '#12b7f5', svg: '<path d="M12 3c-3.4 0-5.6 2.5-5.6 5.9v1.5c-1.1 1-1.9 2.4-1.9 3.7 0 .9.5 1.3 1.2.9.4-.2.8-.6 1.1-1.1.5 1.3 1.5 2.3 2.8 2.8-.8.4-1.5 1.1-1.5 1.8 0 .8 1.5 1.2 3.9 1.2s3.9-.4 3.9-1.2c0-.7-.7-1.4-1.5-1.8 1.3-.5 2.3-1.5 2.8-2.8.3.5.7.9 1.1 1.1.7.4 1.2 0 1.2-.9 0-1.3-.8-2.7-1.9-3.7V8.9C17.6 5.5 15.4 3 12 3Z"/>' },
+        { id: 'wechat', name: '微信 / 公众号', color: '#07c160', svg: '<path d="M14 15.5c-1.15.65-2.5 1-4 1-4.4 0-8-2.75-8-6.15S5.6 4.2 10 4.2s8 2.75 8 6.15c0 .55-.1 1.1-.3 1.6"/><path d="M15.5 10.5c3.6 0 6.5 2.25 6.5 5s-2.9 5-6.5 5c-.95 0-1.85-.15-2.65-.45L9.5 22l.8-2.5C9.5 18.65 9 17.65 9 16.5c0-3.3 2.9-6 6.5-6Z"/>' },
+        { id: 'telegram', name: 'Telegram', color: '#229ed9', svg: '<path d="m21 4-3.2 16-5.15-3.7-2.7 2.6.4-4.65L18 7.3l-9.4 5.9L4 11.7 21 4Z"/>' },
+        { id: 'steam', name: 'Steam', color: '#1b2838', svg: '<circle cx="15.5" cy="8.5" r="4"/><circle cx="15.5" cy="8.5" r="1.7"/><circle cx="7" cy="17" r="3"/><path d="m9.7 15.8 3.2-3.7M2.5 13.5l2.1.9"/>' },
+        { id: 'instagram', name: 'Instagram', color: '#e1306c', svg: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".9"/>' },
+        { id: 'netease', name: '网易云音乐', color: '#e60026', svg: '<circle cx="12" cy="12" r="9"/><path d="M13 7.5v6.2a2.3 2.3 0 1 1-1.6-2.2V8.8l3.6-1"/>' },
+        { id: 'spotify', name: 'Spotify', color: '#1db954', svg: '<circle cx="12" cy="12" r="9"/><path d="M7.5 9.8c3.2-.9 6.5-.6 9.3.8M8.2 13c2.6-.7 5.3-.5 7.6.7M8.9 16c2-.5 4-.3 5.8.6"/>' },
+        { id: 'qqmusic', name: 'QQ音乐', color: '#12b76a', svg: '<circle cx="12" cy="12" r="9"/><path d="M13.5 7v7a2.5 2.5 0 1 1-2-2.45V8.3l4.5-.9"/>' },
+        { id: 'pixiv', name: 'Pixiv', color: '#0096fa', svg: '<path d="M8 5v14M8 6.5h4.8a4.2 4.2 0 0 1 0 8.4H8"/>' },
+        { id: 'afdian', name: '爱发电', color: '#946ce6', svg: '<path d="M12 20.5s-7-4.5-7-9.8A4.2 4.2 0 0 1 12 7.8a4.2 4.2 0 0 1 7 2.9c0 5.3-7 9.8-7 9.8Z"/>' },
+        { id: 'xianyu', name: '闲鱼', color: '#eab308', svg: '<path d="M4 12c2.1-4.4 5.25-6.6 9.45-6.6 2.7 0 4.88 1.08 6.55 3.25-1.8 5.3-5.1 8.35-9.9 9.15L4 12Z"/><circle cx="15.8" cy="9.7" r="1"/><path d="M5 17c2.1.2 4-.35 5.7-1.65"/>' },
+        { id: 'linkedin', name: 'LinkedIn', color: '#0a66c2', svg: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7.5 10.5V17M7.5 7.5v.1M11.5 17v-6.5m0 2a2.5 2.5 0 0 1 5 0V17"/>' },
+        { id: 'email', name: '邮箱 Email', color: '#4c6cf5', svg: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7.5 8 5.5 8-5.5"/>' },
+        { id: 'blog', name: '博客 / 主页', color: '#6366f1', svg: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z"/><path d="M8 7h8M8 11h8M8 15h5"/>' },
+        { id: 'rss', name: 'RSS 订阅', color: '#f26522', svg: '<circle cx="6" cy="18" r="1.5"/><path d="M4.5 11.5a8 8 0 0 1 8 8M4.5 6.5a13 13 0 0 1 13 13"/>' },
+        { id: 'link', name: '通用网页链接', color: '#64748b', svg: '<path d="M10 14a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/>' },
+    ];
+    const LINK_PLATFORM_MAP = new Map(LINK_PLATFORMS.map((p) => [p.id, p]));
+    function inferLinkPlatform(url) {
+        const value = String(url || '').toLowerCase();
+        const rules = [
+            [/bilibili\.com|b23\.tv/, 'bilibili'], [/douyin\.com|iesdouyin\.com/, 'douyin'],
+            [/goofish\.com|2\.taobao\.com|m\.tb\.cn/, 'xianyu'], [/github\.com/, 'github'],
+            [/gitee\.com/, 'gitee'], [/(?:^|\/\/)(?:www\.)?(?:twitter\.com|x\.com)\//, 'x'],
+            [/weibo\.com/, 'weibo'], [/zhihu\.com/, 'zhihu'],
+            [/xiaohongshu\.com|xhslink\.com/, 'xiaohongshu'], [/youtube\.com|youtu\.be/, 'youtube'],
+            [/twitch\.tv/, 'twitch'], [/discord\.com|discord\.gg/, 'discord'],
+            [/qm\.qq\.com/, 'qq'], [/t\.me|telegram\.me/, 'telegram'],
+            [/steampowered\.com|steamcommunity\.com/, 'steam'], [/vrchat\.com/, 'vrchat'],
+            [/instagram\.com/, 'instagram'], [/music\.163\.com/, 'netease'],
+            [/open\.spotify\.com|spotify\.com/, 'spotify'], [/y\.qq\.com/, 'qqmusic'],
+            [/pixiv\.net/, 'pixiv'], [/afdian\.(?:com|net)/, 'afdian'],
+            [/linkedin\.com/, 'linkedin'], [/^mailto:/, 'email'],
+            [/\/(?:feed|rss)(?:\.xml)?$/, 'rss'],
+        ];
+        for (const [re, key] of rules) if (re.test(value)) return key;
+        return 'link';
+    }
+    function resolvePlatformMeta(iconVal, url) {
+        const key = String(iconVal || '').toLowerCase();
+        const resolved = (!key || key === 'auto' || !LINK_PLATFORM_MAP.has(key)) ? inferLinkPlatform(url) : key;
+        return LINK_PLATFORM_MAP.get(resolved) || LINK_PLATFORM_MAP.get('link');
+    }
+
     function renderProjects(list) {
         const wrap = $('#projectsList');
         if (!list.length) {
             wrap.innerHTML = '<div class="lh-empty">暂无友链卡片，点击右上角添加</div>';
             return;
         }
-        wrap.innerHTML = list.map((p, i) => `
+        wrap.innerHTML = list.map((p, i) => {
+            const rawIcon = String(p.icon || 'auto').toLowerCase();
+            const selIcon = LINK_PLATFORM_MAP.has(rawIcon) ? rawIcon : 'auto';
+            const preview = resolvePlatformMeta(selIcon, p.link);
+            const isOn = p.enabled !== false;
+            const optionsHtml = LINK_PLATFORMS.map((pl) =>
+                `<option value="${esc(pl.id)}" ${pl.id === selIcon ? 'selected' : ''}>${esc(pl.name)}</option>`
+            ).join('');
+            return `
             <div class="lh-item" data-proj-idx="${i}">
                 <div class="lh-item-body lh-grid-2">
                     <input class="lh-input proj-title" placeholder="名称" value="${esc(p.title)}">
                     <input class="lh-input proj-link" placeholder="https://..." value="${esc(p.link)}">
                     <input class="lh-input proj-desc" placeholder="简短描述" value="${esc(p.desc)}">
-                    <input class="lh-input proj-icon" placeholder="图标标识 (github/bilibili/link...)" value="${esc(p.icon || 'link')}">
+                    <div class="lh-proj-icon-pick">
+                        <span class="lh-proj-icon-preview" style="--brand:${esc(preview.color)}"><svg viewBox="0 0 24 24">${preview.svg}</svg></span>
+                        <select class="lh-select proj-icon" aria-label="选择平台图标">${optionsHtml}</select>
+                    </div>
                 </div>
-                <button type="button" class="lh-btn lh-btn-sm lh-btn-danger proj-del">删除</button>
-            </div>
-        `).join('');
+                <div class="lh-row" style="gap:8px;flex-shrink:0;">
+                    <label class="lh-switch"><input type="checkbox" class="proj-enabled" ${isOn ? 'checked' : ''}><span>显示</span></label>
+                    <button type="button" class="lh-btn lh-btn-sm lh-btn-danger proj-del">删除</button>
+                </div>
+            </div>`;
+        }).join('');
     }
 
     function bindSiteEvents() {
@@ -700,7 +866,10 @@
                             contact: $('#mContactEnabled').checked,
                             quick_note: $('#mQuickNoteEnabled').checked,
                             intro_animation: $('#mIntroAnimationEnabled') ? $('#mIntroAnimationEnabled').checked : true,
+                            friends: $('#mFriendsEnabled') ? $('#mFriendsEnabled').checked : true,
+                            language_switcher: $('#mLangSwitcherEnabled') ? $('#mLangSwitcherEnabled').checked : true,
                         },
+                        default_lang: $('#cDefaultLang') ? $('#cDefaultLang').value : 'zh-CN',
                     },
                 });
                 toast('首页布局与栏目开关已保存');
@@ -751,17 +920,18 @@
 
         $('#uploadAvatarBtn').addEventListener('click', () => $('#avatarFile').click());
         $('#avatarFile').addEventListener('change', async () => {
-            const file = $('#avatarFile').files[0];
-            if (!file) return;
-            const fd = new FormData();
-            fd.append('avatar', file);
-            fd.append('csrf_token', csrfToken);
+            const rawFile = $('#avatarFile').files[0];
+            if (!rawFile) return;
             try {
+                const prep = await prepareImageForUpload(rawFile, 5 * 1024 * 1024, 1024);
+                const fd = new FormData();
+                fd.append('avatar', prep.file);
+                fd.append('csrf_token', csrfToken);
                 const res = await request('api.php?action=upload_avatar', { method: 'POST', body: fd });
                 const av = mediaPreviewUrl(res.data.avatar);
                 $('#avatarPreview').src = av;
                 $('#sbAvatar').src = av;
-                toast('头像已更新');
+                toast(prep.compressed ? `头像已自动压缩 (${fmtBytes(prep.origSize)} → ${fmtBytes(prep.finalSize)}) 并更新` : '头像已更新');
             } catch (e) { toast(e.message, true); }
             $('#avatarFile').value = '';
         });
@@ -799,8 +969,12 @@
                 fd.append('mode', $('#bgMode').value);
                 fd.append('blur', $('#bgBlur').value);
                 fd.append('opacity', $('#bgOpacity').value);
-                if (state.bgFile) fd.append('image', state.bgFile);
-                else fd.append('image_url', $('#bgImageUrl').value.trim());
+                if (state.bgFile) {
+                    const prepBg = await prepareImageForUpload(state.bgFile, 10 * 1024 * 1024, 2560);
+                    fd.append('image', prepBg.file);
+                } else {
+                    fd.append('image_url', $('#bgImageUrl').value.trim());
+                }
 
                 const res = await request('save-background.php', { method: 'POST', body: fd });
                 state.bgFile = null;
@@ -819,10 +993,34 @@
             } catch (e) { toast(e.message, true); }
         });
 
+        $('#mFriendsEnabled')?.addEventListener('change', () => {
+            if ($('#projSectionEnabled')) $('#projSectionEnabled').checked = $('#mFriendsEnabled').checked;
+        });
+        $('#projSectionEnabled')?.addEventListener('change', () => {
+            if ($('#mFriendsEnabled')) $('#mFriendsEnabled').checked = $('#projSectionEnabled').checked;
+        });
+
         $('#addProjectBtn').addEventListener('click', () => {
-            const current = collectProjects();
-            current.push({ title: '', desc: '', icon: 'link', link: 'https://' });
+            const current = collectProjects(true);
+            current.push({ title: '', desc: '', icon: 'auto', link: 'https://', enabled: true });
             renderProjects(current);
+        });
+        const updateProjPreview = (row) => {
+            const box = $('.lh-proj-icon-preview', row);
+            if (!box) return;
+            const meta = resolvePlatformMeta($('.proj-icon', row)?.value, $('.proj-link', row)?.value);
+            box.style.setProperty('--brand', meta.color);
+            box.innerHTML = `<svg viewBox="0 0 24 24">${meta.svg}</svg>`;
+        };
+        $('#projectsList').addEventListener('change', (e) => {
+            const row = e.target.closest('[data-proj-idx]');
+            if (row && (e.target.classList.contains('proj-icon') || e.target.classList.contains('proj-link'))) {
+                updateProjPreview(row);
+            }
+        });
+        $('#projectsList').addEventListener('input', (e) => {
+            const row = e.target.closest('[data-proj-idx]');
+            if (row && e.target.classList.contains('proj-link')) updateProjPreview(row);
         });
         $('#projectsList').addEventListener('click', (e) => {
             if (!e.target.classList.contains('proj-del')) return;
@@ -830,18 +1028,26 @@
         });
         $('#saveProjectsBtn').addEventListener('click', async () => {
             try {
+                const friendsOn = $('#projSectionEnabled') ? $('#projSectionEnabled').checked : true;
+                const prevMs = (state.content && state.content.module_switches) || {};
                 await request('api.php?action=save_content', {
                     method: 'POST',
                     json: {
                         projects: collectProjects(),
+                        module_switches: { ...prevMs, friends: friendsOn },
                         contact: {
                             qq: $('#ctQq').value.trim(),
                             wechat: $('#ctWechat').value.trim(),
                             email: $('#ctEmail').value.trim(),
                             github: $('#ctGithub').value.trim(),
+                            show_qq: $('#ctShowQq') ? $('#ctShowQq').checked : true,
+                            show_wechat: $('#ctShowWechat') ? $('#ctShowWechat').checked : true,
+                            show_email: $('#ctShowEmail') ? $('#ctShowEmail').checked : true,
+                            show_github: $('#ctShowGithub') ? $('#ctShowGithub').checked : true,
                         },
                     },
                 });
+                if ($('#mFriendsEnabled')) $('#mFriendsEnabled').checked = friendsOn;
                 toast('友链与联系方式已保存');
             } catch (e) { toast(e.message, true); }
         });
@@ -866,13 +1072,15 @@
         });
     }
 
-    function collectProjects() {
-        return $$('[data-proj-idx]', $('#projectsList')).map((row) => ({
+    function collectProjects(includeEmpty = false) {
+        const list = $$('[data-proj-idx]', $('#projectsList')).map((row) => ({
             title: $('.proj-title', row).value.trim(),
             link: $('.proj-link', row).value.trim(),
             desc: $('.proj-desc', row).value.trim(),
-            icon: $('.proj-icon', row).value.trim() || 'link',
-        })).filter((p) => p.title && p.link);
+            icon: $('.proj-icon', row).value.trim() || 'auto',
+            enabled: $('.proj-enabled', row) ? $('.proj-enabled', row).checked : true,
+        }));
+        return includeEmpty ? list : list.filter((p) => p.title && p.link);
     }
 
     // ---------- 3. 帖子管理 ----------
@@ -1181,12 +1389,12 @@
         };
 
         const uploadInlineImages = async (files) => {
-            for (const file of Array.from(files || []).slice(0, 6)) {
-                if (!/^image\/(jpeg|png|gif|webp)$/i.test(file.type || '')) continue;
-                const fd = new FormData();
-                fd.append('image', file);
-                fd.append('csrf_token', csrfToken);
+            for (const rawFile of Array.from(files || []).slice(0, 6)) {
                 try {
+                    const prep = await prepareImageForUpload(rawFile, 8 * 1024 * 1024, 2400);
+                    const fd = new FormData();
+                    fd.append('image', prep.file);
+                    fd.append('csrf_token', csrfToken);
                     const res = await request('api.php?action=upload_post_image', { method: 'POST', body: fd });
                     const url = res.data.url;
                     if (fmtSel.value === 'markdown') {
@@ -1194,7 +1402,7 @@
                     } else {
                         insertAtCursor(`\n<p><img src="${url}" alt="图片"></p>\n`, '');
                     }
-                    toast('正文插图已插入');
+                    toast(prep.compressed ? `插图已自动压缩 (${fmtBytes(prep.origSize)} → ${fmtBytes(prep.finalSize)}) 并插入` : '正文插图已插入');
                 } catch (err) { toast(err.message, true); }
             }
         };
@@ -1246,16 +1454,18 @@
 
         $('#epUploadCoverBtn', body).addEventListener('click', () => $('#epCoverFile', body).click());
         $('#epCoverFile', body).addEventListener('change', async () => {
-            const file = $('#epCoverFile', body).files[0];
-            if (!file) return;
-            const fd = new FormData();
-            fd.append('cover', file);
-            fd.append('csrf_token', csrfToken);
+            const rawFile = $('#epCoverFile', body).files[0];
+            if (!rawFile) return;
             try {
+                const prep = await prepareImageForUpload(rawFile, 8 * 1024 * 1024, 2400);
+                const fd = new FormData();
+                fd.append('cover', prep.file);
+                fd.append('csrf_token', csrfToken);
                 const res = await request('api.php?action=upload_post_cover', { method: 'POST', body: fd });
                 $('#epCover', body).value = res.data.url;
-                toast('封面已上传');
+                toast(prep.compressed ? `封面已自动压缩 (${fmtBytes(prep.origSize)} → ${fmtBytes(prep.finalSize)}) 并上传` : '封面已上传');
             } catch (e) { toast(e.message, true); }
+            $('#epCoverFile', body).value = '';
         });
 
         $('#epSaveBtn', body).addEventListener('click', async () => {
@@ -1571,40 +1781,77 @@
         };
 
         const uploadBatchToTarget = async (files, albumId, nodeId = null) => {
-            const list = Array.from(files || []).filter((f) => /^image\/(jpeg|png|gif|webp)$/i.test(f.type || ''));
-            if (!list.length) return;
-            const fd = new FormData();
-            fd.append('action', 'upload');
-            fd.append('csrf_token', csrfToken);
-            for (const f of list.slice(0, 8)) {
-                fd.append('images[]', f);
-                const th = await makeWebpVariant(f, 800, 0.84);
-                const pv = await makeWebpVariant(f, 2400, 0.88);
-                fd.append('thumbs[]', th || new Blob(), th ? th.name : 'empty');
-                fd.append('previews[]', pv || new Blob(), pv ? pv.name : 'empty');
+            const rawList = Array.from(files || []);
+            if (!rawList.length) return;
+            const preparedItems = [];
+            let compressedCount = 0;
+            for (const rawFile of rawList.slice(0, 8)) {
+                try {
+                    const prep = await prepareImageForUpload(rawFile, 12 * 1024 * 1024, 3200);
+                    if (prep.compressed) compressedCount++;
+                    const f = prep.file;
+                    const th = await makeWebpVariant(f, 800, 0.84);
+                    const pv = await makeWebpVariant(f, 2400, 0.88);
+                    const estBytes = f.size + (th ? th.size : 0) + (pv ? pv.size : 0) + 4096;
+                    preparedItems.push({ file: f, th, pv, estBytes });
+                } catch (err) {
+                    toast(err.message, true);
+                }
             }
-            try {
-                const res = await request('photo-wall.php', { method: 'POST', body: fd });
-                const targetAlbum = state.albums.find((a) => a && a.id === albumId);
-                if (!targetAlbum) {
-                    toast('上传已完成，但原目标相册已被删除，未写入其他相册', true);
+            if (!preparedItems.length) return;
+
+            const batchBudget = Math.max(1024 * 1024, Math.floor((state.postMaxBytes || (32 * 1024 * 1024)) * 0.78));
+            const chunks = [];
+            let curChunk = [];
+            let curBytes = 0;
+            for (const item of preparedItems) {
+                if (curChunk.length && (curBytes + item.estBytes > batchBudget)) {
+                    chunks.push(curChunk);
+                    curChunk = [];
+                    curBytes = 0;
+                }
+                curChunk.push(item);
+                curBytes += item.estBytes;
+            }
+            if (curChunk.length) chunks.push(curChunk);
+
+            const uploadedAll = [];
+            for (const chunk of chunks) {
+                const fd = new FormData();
+                fd.append('action', 'upload');
+                fd.append('csrf_token', csrfToken);
+                for (const item of chunk) {
+                    fd.append('images[]', item.file);
+                    fd.append('thumbs[]', item.th || new Blob(), item.th ? item.th.name : 'empty');
+                    fd.append('previews[]', item.pv || new Blob(), item.pv ? item.pv.name : 'empty');
+                }
+                try {
+                    const res = await request('photo-wall.php', { method: 'POST', body: fd });
+                    if (Array.isArray(res.data)) uploadedAll.push(...res.data);
+                } catch (err) {
+                    toast(err.message, true);
+                }
+            }
+            if (!uploadedAll.length) return;
+            const targetAlbum = state.albums.find((a) => a && a.id === albumId);
+            if (!targetAlbum) {
+                toast('上传已完成，但原目标相册已被删除，未写入其他相册', true);
+                return;
+            }
+            if (nodeId !== null) {
+                const targetNode = (Array.isArray(targetAlbum.timeline) ? targetAlbum.timeline : []).find((n) => n && n.id === nodeId);
+                if (!targetNode) {
+                    toast('上传已完成，但原时间线节点已被删除，未写入其他节点', true);
                     return;
                 }
-                const uploaded = Array.isArray(res.data) ? res.data : [];
-                if (nodeId !== null) {
-                    const targetNode = (Array.isArray(targetAlbum.timeline) ? targetAlbum.timeline : []).find((n) => n && n.id === nodeId);
-                    if (!targetNode) {
-                        toast('上传已完成，但原时间线节点已被删除，未写入其他节点', true);
-                        return;
-                    }
-                    targetNode.photos = (targetNode.photos || []).concat(uploaded);
-                } else {
-                    targetAlbum.photos = (targetAlbum.photos || []).concat(uploaded);
-                }
-                setAlbumsDirty(true);
-                renderAlbums();
-                toast(`已上传 ${uploaded.length} 张照片，请点击「保存全部相册更改」生效`);
-            } catch (err) { toast(err.message, true); }
+                targetNode.photos = (targetNode.photos || []).concat(uploadedAll);
+            } else {
+                targetAlbum.photos = (targetAlbum.photos || []).concat(uploadedAll);
+            }
+            setAlbumsDirty(true);
+            renderAlbums();
+            const zipHint = compressedCount ? `（其中 ${compressedCount} 张超限大图已自动压缩）` : '';
+            toast(`已上传 ${uploadedAll.length} 张照片${zipHint}，请点击「保存全部相册更改」生效`);
         };
 
         $('#albumsWrap').addEventListener('click', (e) => {
@@ -2255,6 +2502,10 @@
 
         const mp = (state.content && state.content.music_player) || {};
         $('#mpEnabled').checked = mp.enabled !== false;
+        if ($('#mpAutoplay')) $('#mpAutoplay').checked = !!mp.autoplay;
+        const defVol = Math.max(0, Math.min(100, Number.isFinite(Number(mp.default_volume)) ? Math.trunc(Number(mp.default_volume)) : 30));
+        if ($('#mpDefaultVolume')) $('#mpDefaultVolume').value = String(defVol);
+        if ($('#mpDefaultVolumeVal')) $('#mpDefaultVolumeVal').textContent = String(defVol);
         $('#mpMode').value = mp.mode || 'list';
         renderPlaylist(mp.playlist || []);
         renderLyricsSelect();
@@ -2383,6 +2634,9 @@
         $('#playlistWrap').addEventListener('click', (e) => {
             if (e.target.classList.contains('tr-del')) e.target.closest('[data-track-idx]').remove();
         });
+        $('#mpDefaultVolume')?.addEventListener('input', () => {
+            if ($('#mpDefaultVolumeVal')) $('#mpDefaultVolumeVal').textContent = $('#mpDefaultVolume').value;
+        });
         $('#savePlaylistBtn').addEventListener('click', async () => {
             const playlist = $$('[data-track-idx]', $('#playlistWrap')).map((r) => ({
                 name: $('.tr-name', r).value.trim() || '未知歌曲',
@@ -2393,9 +2647,17 @@
             try {
                 await request('api.php?action=save_content', {
                     method: 'POST',
-                    json: { music_player: { enabled: $('#mpEnabled').checked, mode: $('#mpMode').value, playlist } },
+                    json: {
+                        music_player: {
+                            enabled: $('#mpEnabled').checked,
+                            mode: $('#mpMode').value,
+                            autoplay: $('#mpAutoplay') ? $('#mpAutoplay').checked : false,
+                            default_volume: $('#mpDefaultVolume') ? (parseInt($('#mpDefaultVolume').value, 10) || 0) : 30,
+                            playlist,
+                        },
+                    },
                 });
-                toast('本地歌单已保存');
+                toast('歌单与播放设置已保存');
                 await loadMediaAndStatus();
             } catch (e) { toast(e.message, true); }
         });

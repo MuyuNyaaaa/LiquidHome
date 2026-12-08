@@ -418,10 +418,79 @@ function lh_sanitize_html(string $html): string
 /**
  * 校验上传图片文件（严格拦截 SVG 与伪造扩展名）
  */
+function lh_ini_bytes(string $raw): int
+{
+    $raw = trim($raw);
+    if ($raw === '' || $raw === '-1') {
+        return 0;
+    }
+    $val = (int) $raw;
+    if ($val <= 0) {
+        return 0;
+    }
+    $unit = strtolower(substr($raw, -1));
+    if ($unit === 'g') {
+        $val *= 1024 * 1024 * 1024;
+    } elseif ($unit === 'm') {
+        $val *= 1024 * 1024;
+    } elseif ($unit === 'k') {
+        $val *= 1024;
+    }
+    return $val;
+}
+
+function lh_server_upload_limits(): array
+{
+    $upRaw = trim((string) (ini_get('upload_max_filesize') ?: ''));
+    $postRaw = trim((string) (ini_get('post_max_size') ?: ''));
+    $upBytes = lh_ini_bytes($upRaw);
+    $postBytes = lh_ini_bytes($postRaw);
+    $appCap = 12 * 1024 * 1024;
+
+    $effective = $appCap;
+    if ($upBytes > 0) {
+        $effective = min($effective, $upBytes);
+    }
+    if ($postBytes > 0) {
+        $postRoom = max(512 * 1024, $postBytes - 256 * 1024);
+        $effective = min($effective, $postRoom);
+    }
+    $effective = max(512 * 1024, $effective);
+
+    $label = $effective >= 1048576
+        ? round($effective / 1048576, 1) . ' MB'
+        : round($effective / 1024) . ' KB';
+
+    return [
+        'upload_max_raw'   => $upRaw !== '' ? $upRaw : '未限制',
+        'post_max_raw'     => $postRaw !== '' ? $postRaw : '未限制',
+        'upload_max_bytes' => $effective,
+        'post_max_bytes'   => $postBytes > 0 ? $postBytes : (64 * 1024 * 1024),
+        'upload_max_label' => $label,
+    ];
+}
+
+/**
+ * 校验单张上传图片的真实文件类型与大小（仅允许 JPG/PNG/GIF/WebP）
+ */
 function lh_validate_image_upload(?array $file, int $maxBytes = 10485760, int $maxSide = 20000): array
 {
-    if (!$file || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-        throw new InvalidArgumentException('请选择有效的图片文件。');
+    $errCode = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+    if (!$file || $errCode !== UPLOAD_ERR_OK) {
+        if ($errCode === UPLOAD_ERR_INI_SIZE) {
+            $lim = trim((string) (ini_get('upload_max_filesize') ?: ''));
+            throw new InvalidArgumentException('图片大小超过服务器 PHP upload_max_filesize（当前 ' . ($lim !== '' ? $lim : '未知') . '）限制，请压缩图片或调大服务器上传限制。');
+        }
+        if ($errCode === UPLOAD_ERR_FORM_SIZE) {
+            throw new InvalidArgumentException('图片大小超出表单允许上限。');
+        }
+        if ($errCode === UPLOAD_ERR_PARTIAL) {
+            throw new InvalidArgumentException('图片仅上传了部分内容，请重试。');
+        }
+        if ($errCode === UPLOAD_ERR_NO_FILE) {
+            throw new InvalidArgumentException('请选择要上传的图片文件。');
+        }
+        throw new InvalidArgumentException('服务器处理上传文件失败（错误码 ' . $errCode . '），请检查临时目录或权限。');
     }
     $tmp = (string) ($file['tmp_name'] ?? '');
     if ($tmp === '' || !is_uploaded_file($tmp)) {

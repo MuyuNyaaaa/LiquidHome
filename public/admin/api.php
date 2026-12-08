@@ -218,7 +218,7 @@ try {
             $unreadGuest = count(array_filter($guest, static fn($g): bool => is_array($g) && empty($g['read'])));
             $unreadMsg = count(array_filter($messages, static fn($m): bool => is_array($m) && empty($m['read'])));
 
-            $env = [
+            $env = array_merge([
                 'php_version'     => PHP_VERSION,
                 'app_version'     => LH_APP_VERSION,
                 'storage_driver'  => lh_storage_driver(),
@@ -230,7 +230,7 @@ try {
                 'storage_writable'=> is_writable(LH_STORAGE_DIR),
                 'uploads_writable'=> is_writable(LH_UPLOADS_DIR),
                 'storage_isolated'=> strpos(str_replace('\\', '/', LH_STORAGE_DIR), str_replace('\\', '/', LH_PUBLIC_DIR)) !== 0,
-            ];
+            ], lh_server_upload_limits());
 
             lh_json_response([
                 'success' => true,
@@ -423,6 +423,9 @@ try {
                 if (isset($body['allow_visitor_theme'])) {
                     $base['allow_visitor_theme'] = (bool) $body['allow_visitor_theme'];
                 }
+                if (isset($body['default_lang'])) {
+                    $base['default_lang'] = lh_sanitize_lang($body['default_lang']);
+                }
                 if (isset($body['module_switches']) && is_array($body['module_switches'])) {
                     $base['module_switches'] = lh_sanitize_module_switches(array_merge(
                         is_array($base['module_switches'] ?? null) ? $base['module_switches'] : lh_default_module_switches(),
@@ -502,26 +505,37 @@ try {
                             continue;
                         }
                         $projects[] = [
-                            'title' => $title,
-                            'desc'  => lh_limit_str(trim((string) ($p['desc'] ?? '')), 160),
-                            'icon'  => lh_limit_str(preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($p['icon'] ?? 'link')) ?: 'link', 30),
-                            'link'  => $link,
+                            'title'   => $title,
+                            'desc'    => lh_limit_str(trim((string) ($p['desc'] ?? '')), 160),
+                            'icon'    => lh_limit_str(preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($p['icon'] ?? 'link')) ?: 'link', 30),
+                            'link'    => $link,
+                            'enabled' => !array_key_exists('enabled', $p) || !empty($p['enabled']),
                         ];
                     }
                     $base['projects'] = $projects;
                 }
                 if (isset($body['contact']) && is_array($body['contact'])) {
+                    $ctIn = $body['contact'];
+                    $prevCt = is_array($base['contact'] ?? null) ? $base['contact'] : [];
                     $base['contact'] = [
-                        'qq'     => lh_limit_str(trim((string) ($body['contact']['qq'] ?? '')), 40),
-                        'wechat' => lh_limit_str(trim((string) ($body['contact']['wechat'] ?? '')), 60),
-                        'email'  => lh_limit_str(trim((string) ($body['contact']['email'] ?? '')), 120),
-                        'github' => lh_limit_str(trim((string) ($body['contact']['github'] ?? '')), 160),
+                        'qq'          => array_key_exists('qq', $ctIn) ? lh_limit_str(trim((string) $ctIn['qq']), 40) : (string) ($prevCt['qq'] ?? ''),
+                        'wechat'      => array_key_exists('wechat', $ctIn) ? lh_limit_str(trim((string) $ctIn['wechat']), 60) : (string) ($prevCt['wechat'] ?? ''),
+                        'email'       => array_key_exists('email', $ctIn) ? lh_limit_str(trim((string) $ctIn['email']), 120) : (string) ($prevCt['email'] ?? ''),
+                        'github'      => array_key_exists('github', $ctIn) ? lh_limit_str(trim((string) $ctIn['github']), 160) : (string) ($prevCt['github'] ?? ''),
+                        'show_qq'     => array_key_exists('show_qq', $ctIn) ? !empty($ctIn['show_qq']) : (!array_key_exists('show_qq', $prevCt) || !empty($prevCt['show_qq'])),
+                        'show_wechat' => array_key_exists('show_wechat', $ctIn) ? !empty($ctIn['show_wechat']) : (!array_key_exists('show_wechat', $prevCt) || !empty($prevCt['show_wechat'])),
+                        'show_email'  => array_key_exists('show_email', $ctIn) ? !empty($ctIn['show_email']) : (!array_key_exists('show_email', $prevCt) || !empty($prevCt['show_email'])),
+                        'show_github' => array_key_exists('show_github', $ctIn) ? !empty($ctIn['show_github']) : (!array_key_exists('show_github', $prevCt) || !empty($prevCt['show_github'])),
                     ];
                 }
                 if (isset($body['music_player']) && is_array($body['music_player'])) {
                     $mp = $body['music_player'];
+                    $prevMp = is_array($base['music_player'] ?? null) ? $base['music_player'] : [];
                     $playlist = [];
-                    foreach (array_slice((array) ($mp['playlist'] ?? []), 0, 200) as $song) {
+                    $rawPl = array_key_exists('playlist', $mp) && is_array($mp['playlist'])
+                        ? $mp['playlist']
+                        : (array) ($prevMp['playlist'] ?? []);
+                    foreach (array_slice($rawPl, 0, 200) as $song) {
                         if (!is_array($song)) {
                             continue;
                         }
@@ -536,10 +550,13 @@ try {
                             'cover'  => trim((string) ($song['cover'] ?? '')) === '' ? '' : lh_safe_url((string) $song['cover'], true),
                         ];
                     }
+                    $rawDefVol = $mp['default_volume'] ?? ($prevMp['default_volume'] ?? 30);
                     $base['music_player'] = [
-                        'enabled'  => isset($mp['enabled']) ? (bool) $mp['enabled'] : true,
-                        'mode'     => in_array($mp['mode'] ?? 'list', ['list', 'random', 'single'], true) ? $mp['mode'] : 'list',
-                        'playlist' => $playlist,
+                        'enabled'        => array_key_exists('enabled', $mp) ? (bool) $mp['enabled'] : (!array_key_exists('enabled', $prevMp) || !empty($prevMp['enabled'])),
+                        'mode'           => in_array($mp['mode'] ?? ($prevMp['mode'] ?? 'list'), ['list', 'random', 'single'], true) ? ($mp['mode'] ?? ($prevMp['mode'] ?? 'list')) : 'list',
+                        'autoplay'       => array_key_exists('autoplay', $mp) ? !empty($mp['autoplay']) : !empty($prevMp['autoplay']),
+                        'default_volume' => max(0, min(100, is_numeric($rawDefVol) ? (int) $rawDefVol : 30)),
+                        'playlist'       => $playlist,
                     ];
                 }
                 if (isset($body['bg_mode'])) {

@@ -69,7 +69,15 @@ export function defaultModuleSwitches() {
         contact: true,
         quick_note: true,
         intro_animation: true,
+        friends: true,
+        language_switcher: true,
     };
+}
+
+export function sanitizeLang(val: unknown): 'zh-CN' | 'en' | 'ja' {
+    const v = String(val ?? '').trim();
+    if (v === 'en' || v === 'ja') return v;
+    return 'zh-CN';
 }
 
 export function sanitizeModuleSwitches(raw: unknown) {
@@ -258,18 +266,25 @@ export function defaultContent() {
         allow_visitor_theme: false,
         icp_text: 'Powered by LiquidHome · by XiGua_Ohh',
         icp_url: 'https://github.com/XiGuaOhh/LiquidHome',
-        projects: [] as Array<{ title: string; desc: string; icon: string; link: string }>,
+        projects: [] as Array<{ title: string; desc: string; icon: string; link: string; enabled?: boolean }>,
         contact: {
             qq: '',
             wechat: '',
             email: '',
             github: 'https://github.com/XiGuaOhh',
+            show_qq: true,
+            show_wechat: true,
+            show_email: true,
+            show_github: true,
         },
         music_player: {
             enabled: true,
             mode: 'list',
+            autoplay: false,
+            default_volume: 30,
             playlist: [] as Array<{ name: string; artist: string; url: string; cover: string }>,
         },
+        default_lang: 'zh-CN' as 'zh-CN' | 'en' | 'ja',
         bg_mode: 'default',
         bg_image: '',
         bg_blur: 8,
@@ -305,10 +320,24 @@ export function normalizeContent(stored: Record<string, unknown> | null | undefi
         vrc_settings: sanitizeVrcSettings(s.vrc_settings),
         favorability_rules: sanitizeFavorabilityRules(s.favorability_rules),
         theme_preset: sanitizeThemePreset(s.theme_preset ?? def.theme_preset),
+        default_lang: sanitizeLang(s.default_lang ?? def.default_lang),
         allow_visitor_theme: 'allow_visitor_theme' in s ? Boolean(s.allow_visitor_theme) : def.allow_visitor_theme,
         intro_blocks: sanitizeIntroBlocks(s.intro_blocks),
         module_switches: sanitizeModuleSwitches(s.module_switches),
     };
+    const ct = content.contact as typeof def.contact;
+    ct.show_qq = 'show_qq' in ct ? Boolean(ct.show_qq) : true;
+    ct.show_wechat = 'show_wechat' in ct ? Boolean(ct.show_wechat) : true;
+    ct.show_email = 'show_email' in ct ? Boolean(ct.show_email) : true;
+    ct.show_github = 'show_github' in ct ? Boolean(ct.show_github) : true;
+    const mpNorm = content.music_player as typeof def.music_player;
+    mpNorm.autoplay = Boolean(mpNorm.autoplay);
+    mpNorm.default_volume = Math.max(0, Math.min(100, Math.trunc(Number(mpNorm.default_volume ?? 30) || 0)));
+    if (!Number.isFinite(Number(mpNorm.default_volume))) mpNorm.default_volume = 30;
+    content.projects = (Array.isArray(content.projects) ? content.projects : []).map((p) => ({
+        ...p,
+        enabled: p && typeof p === 'object' && 'enabled' in p ? Boolean(p.enabled) : true,
+    }));
     const homeLayout = sanitizeHomeLayout(s.home_layout);
     const vrcPub = Boolean(content.vrc_public);
     if (!('home_layout' in s)) {
@@ -336,6 +365,7 @@ export function applyContentSettings(base: ReturnType<typeof defaultContent>, b:
         base.accent_color = b.accent_color.trim();
     }
     if (typeof b.theme_preset === 'string') base.theme_preset = sanitizeThemePreset(b.theme_preset);
+    if ('default_lang' in b) base.default_lang = sanitizeLang(b.default_lang);
     if ('allow_visitor_theme' in b) base.allow_visitor_theme = Boolean(b.allow_visitor_theme);
     if (b.module_switches && typeof b.module_switches === 'object') {
         base.module_switches = sanitizeModuleSwitches({ ...base.module_switches, ...(b.module_switches as Record<string, unknown>) });
@@ -388,21 +418,30 @@ export function applyContentSettings(base: ReturnType<typeof defaultContent>, b:
                 desc: limitStr(r.desc || '', 160),
                 icon: limitStr(r.icon || 'link', 30) || 'link',
                 link,
+                enabled: 'enabled' in r ? Boolean(r.enabled) : true,
             }];
         });
     }
     if (b.contact && typeof b.contact === 'object') {
         const ctObj = b.contact as Record<string, unknown>;
         base.contact = {
-            qq: limitStr(ctObj.qq || '', 40),
-            wechat: limitStr(ctObj.wechat || '', 60),
-            email: limitStr(ctObj.email || '', 120),
-            github: limitStr(ctObj.github || '', 160),
+            qq: 'qq' in ctObj ? limitStr(ctObj.qq || '', 40) : base.contact.qq,
+            wechat: 'wechat' in ctObj ? limitStr(ctObj.wechat || '', 60) : base.contact.wechat,
+            email: 'email' in ctObj ? limitStr(ctObj.email || '', 120) : base.contact.email,
+            github: 'github' in ctObj ? limitStr(ctObj.github || '', 160) : base.contact.github,
+            show_qq: 'show_qq' in ctObj ? Boolean(ctObj.show_qq) : base.contact.show_qq,
+            show_wechat: 'show_wechat' in ctObj ? Boolean(ctObj.show_wechat) : base.contact.show_wechat,
+            show_email: 'show_email' in ctObj ? Boolean(ctObj.show_email) : base.contact.show_email,
+            show_github: 'show_github' in ctObj ? Boolean(ctObj.show_github) : base.contact.show_github,
         };
     }
     if (b.music_player && typeof b.music_player === 'object') {
         const mp = b.music_player as Record<string, unknown>;
         const mode = ['list', 'random', 'single'].includes(String(mp.mode)) ? String(mp.mode) : base.music_player.mode;
+        const rawVol = 'default_volume' in mp && mp.default_volume !== '' && mp.default_volume !== null
+            ? Number(mp.default_volume)
+            : Number(base.music_player.default_volume ?? 30);
+        const default_volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(100, Math.trunc(rawVol))) : 30;
         const playlist = Array.isArray(mp.playlist)
             ? mp.playlist.slice(0, 200).flatMap((s) => {
                   if (!s || typeof s !== 'object') return [];
@@ -420,6 +459,8 @@ export function applyContentSettings(base: ReturnType<typeof defaultContent>, b:
         base.music_player = {
             enabled: 'enabled' in mp ? Boolean(mp.enabled) : base.music_player.enabled,
             mode,
+            autoplay: 'autoplay' in mp ? Boolean(mp.autoplay) : Boolean(base.music_player.autoplay),
+            default_volume,
             playlist,
         };
     }
@@ -447,7 +488,19 @@ export async function getPublicContent(env: Env) {
         content.announcement = { enabled: false, text: '', link: '' };
     }
     if (!content.music_player?.enabled) {
-        content.music_player = { ...(content.music_player || { enabled: false, mode: 'list' }), playlist: [] };
+        content.music_player = {
+            ...(content.music_player || { enabled: false, mode: 'list', autoplay: false, default_volume: 30 }),
+            playlist: [],
+        };
+    }
+    if (!content.contact.show_qq) content.contact.qq = '';
+    if (!content.contact.show_wechat) content.contact.wechat = '';
+    if (!content.contact.show_email) content.contact.email = '';
+    if (!content.contact.show_github) content.contact.github = '';
+    if (!content.module_switches.friends) {
+        content.projects = [];
+    } else {
+        content.projects = (Array.isArray(content.projects) ? content.projects : []).filter((p) => p && p.enabled !== false);
     }
     const vrc = content.vrc_settings;
     // 严格剥离私密/告警/脱敏配置，仅保留前台展示布尔项

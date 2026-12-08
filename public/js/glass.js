@@ -132,6 +132,7 @@
         xianyu: ['#ffe14d', '<path d="M4 12c2.1-4.4 5.25-6.6 9.45-6.6 2.7 0 4.88 1.08 6.55 3.25-1.8 5.3-5.1 8.35-9.9 9.15L4 12Z"/><circle cx="15.8" cy="9.7" r="1"/><path d="M5 17c2.1.2 4-.35 5.7-1.65"/>'],
         github: ['#24292f', I.github],
         gitee: ['#c71d23', '<path d="M12 2a10 10 0 1 0 10 10v-1h-9v4h5a6 6 0 1 1-1.75-6.25"/>'],
+        x: ['#14171a', '<path d="M4 4l16 16M20 4 4 20"/>'],
         weibo: ['#e6162d', '<path d="M18.5 11.5c2.3 1.15 2.65 3.4.8 5.35-2.55 2.7-8.15 3.55-12.25 1.85-3.5-1.45-4.45-4.35-2.1-6.55 1.15-1.1 2.8-1.75 4.45-2.1.75-.15 1.1-.45.8-1.25-.5-1.35.55-2.95 2.35-3.75 2.25-1 5.05-.65 5.65.85.35.9-.05 1.8-1.05 2.7"/><circle cx="10.5" cy="14.2" r="2.1"/>'],
         zhihu: ['#0084ff', '<path d="M3 4h8M7 4v4.5M3 9h8M7 9c0 4-1.4 7.15-4.2 9.45M7 12l4 5"/><path d="M14 5h7v12h-4l-3 3V5Z"/>'],
         xiaohongshu: ['#ff2442', '<path d="M5 4v6c0 4 2.3 7 7 9 4.7-2 7-5 7-9V4"/><path d="M8 8h8M8 12h8M10 4v12M14 4v12"/>'],
@@ -142,11 +143,48 @@
         wechat: ['#07c160', I.wechat],
         telegram: ['#229ed9', '<path d="m21 4-3.2 16-5.15-3.7-2.7 2.6.4-4.65L18 7.3l-9.4 5.9L4 11.7 21 4Z"/>'],
         steam: ['#1b2838', '<circle cx="15.5" cy="8.5" r="4"/><circle cx="15.5" cy="8.5" r="1.7"/><circle cx="7" cy="17" r="3"/><path d="m9.7 15.8 3.2-3.7M2.5 13.5l2.1.9"/>'],
+        vrchat: ['#1778ff', '<rect x="3" y="6" width="18" height="12" rx="3"/><path d="m7.5 10 2.5 4.5 2.5-4.5M14.5 10h2.2a1.3 1.3 0 0 1 0 2.6h-2.2V10Zm0 2.6 2.5 2"/>'],
+        instagram: ['#e1306c', '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".9"/>'],
+        netease: ['#e60026', '<circle cx="12" cy="12" r="9"/><path d="M13 7.5v6.2a2.3 2.3 0 1 1-1.6-2.2V8.8l3.6-1"/>'],
+        spotify: ['#1db954', '<circle cx="12" cy="12" r="9"/><path d="M7.5 9.8c3.2-.9 6.5-.6 9.3.8M8.2 13c2.6-.7 5.3-.5 7.6.7M8.9 16c2-.5 4-.3 5.8.6"/>'],
+        qqmusic: ['#12b76a', '<circle cx="12" cy="12" r="9"/><path d="M13.5 7v7a2.5 2.5 0 1 1-2-2.45V8.3l4.5-.9"/>'],
+        pixiv: ['#0096fa', '<path d="M8 5v14M8 6.5h4.8a4.2 4.2 0 0 1 0 8.4H8"/>'],
+        afdian: ['#946ce6', '<path d="M12 20.5s-7-4.5-7-9.8A4.2 4.2 0 0 1 12 7.8a4.2 4.2 0 0 1 7 2.9c0 5.3-7 9.8-7 9.8Z"/>'],
+        linkedin: ['#0a66c2', '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7.5 10.5V17M7.5 7.5v.1M11.5 17v-6.5m0 2a2.5 2.5 0 0 1 5 0V17"/>'],
+        email: ['#4c6cf5', I.mail],
+        blog: ['#6366f1', '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z"/><path d="M8 7h8M8 11h8M8 15h5"/>'],
+        rss: ['#f26522', '<circle cx="6" cy="18" r="1.5"/><path d="M4.5 11.5a8 8 0 0 1 8 8M4.5 6.5a13 13 0 0 1 13 13"/>'],
         link: ['', '<path d="M10 14a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 10a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/>']
     };
     function inferPlatform(url) {
         var value = String(url || '').toLowerCase();
-        var rules = [[/bilibili\.com|b23\.tv/, 'bilibili'], [/douyin\.com/, 'douyin'], [/goofish\.com|2\.taobao\.com|m\.tb\.cn/, 'xianyu'], [/github\.com/, 'github'], [/gitee\.com/, 'gitee'], [/weibo\.com/, 'weibo'], [/zhihu\.com/, 'zhihu'], [/xiaohongshu\.com|xhslink\.com/, 'xiaohongshu'], [/youtube\.com|youtu\.be/, 'youtube'], [/twitch\.tv/, 'twitch'], [/discord\.com|discord\.gg/, 'discord'], [/t\.me/, 'telegram'], [/steampowered\.com|steamcommunity\.com/, 'steam']];
+        var rules = [
+            [/bilibili\.com|b23\.tv/, 'bilibili'],
+            [/douyin\.com|iesdouyin\.com/, 'douyin'],
+            [/goofish\.com|2\.taobao\.com|m\.tb\.cn/, 'xianyu'],
+            [/github\.com/, 'github'],
+            [/gitee\.com/, 'gitee'],
+            [/(?:^|\/\/)(?:www\.)?(?:twitter\.com|x\.com)\//, 'x'],
+            [/weibo\.com/, 'weibo'],
+            [/zhihu\.com/, 'zhihu'],
+            [/xiaohongshu\.com|xhslink\.com/, 'xiaohongshu'],
+            [/youtube\.com|youtu\.be/, 'youtube'],
+            [/twitch\.tv/, 'twitch'],
+            [/discord\.com|discord\.gg/, 'discord'],
+            [/qm\.qq\.com/, 'qq'],
+            [/t\.me|telegram\.me/, 'telegram'],
+            [/steampowered\.com|steamcommunity\.com/, 'steam'],
+            [/vrchat\.com/, 'vrchat'],
+            [/instagram\.com/, 'instagram'],
+            [/music\.163\.com/, 'netease'],
+            [/open\.spotify\.com|spotify\.com/, 'spotify'],
+            [/y\.qq\.com/, 'qqmusic'],
+            [/pixiv\.net/, 'pixiv'],
+            [/afdian\.(?:com|net)/, 'afdian'],
+            [/linkedin\.com/, 'linkedin'],
+            [/^mailto:/, 'email'],
+            [/\/(?:feed|rss)(?:\.xml)?$/, 'rss']
+        ];
         for (var i = 0; i < rules.length; i++) if (rules[i][0].test(value)) return rules[i][1];
         return 'link';
     }
@@ -757,7 +795,7 @@
                 '<label class="g-lib-album" data-albumrow hidden><span>歌单</span><select data-album aria-label="切换歌单"></select></label>' +
                 '<div class="g-lib-head"><span data-libtitle></span><button type="button" data-clear>' + icon(I2.trash, '') + '清空</button></div>' +
                 '<div class="g-lib-list" data-list></div>' +
-                '<label class="g-lib-vol">' + icon(I.speaker, '') + '<span class="g-sr">音量</span><input class="g-range" type="range" min="0" max="100" value="72" data-volume></label>' +
+                '<label class="g-lib-vol">' + icon(I.speaker, '') + '<span class="g-sr">音量</span><input class="g-range" type="range" min="0" max="100" value="30" data-volume></label>' +
             '</aside>';
         document.body.appendChild(el);
         space = {
@@ -1206,7 +1244,7 @@
      * localStorage so a reload can build the page with it straight away. */
     var SETTINGS_KEY = 'gSiteSettings', SITE_NAME = 'XiGua_Ohh';
     var SETTING_KEYS = ['site_name', 'title_prefix', 'title',
-        'accent_color', 'theme_preset', 'allow_visitor_theme', 'icp_text', 'icp_url', 'announcement', 'vrc_public',
+        'accent_color', 'theme_preset', 'allow_visitor_theme', 'default_lang', 'icp_text', 'icp_url', 'announcement', 'vrc_public',
         'bg_mode', 'bg_image', 'bg_blur', 'bg_opacity', 'bg_updated_at', 'posts_enabled', 'favorability_enabled',
         'project_link_confirm', 'home_layout', 'module_switches'];
     var settings = (function () { try { var v = JSON.parse(store(SETTINGS_KEY) || 'null'); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } })();
@@ -1230,6 +1268,7 @@
         SETTING_KEYS.forEach(function (k) { if (k in c) next[k] = c[k]; });
         var changed = JSON.stringify(next) !== JSON.stringify(settings);
         settings = next;
+        if (window.SiteI18n && 'default_lang' in c) window.SiteI18n.syncDefaultLang(c.default_lang);
         if (!changed) return;
         store(SETTINGS_KEY, JSON.stringify(next));
         applySettings();
@@ -1267,6 +1306,19 @@
         $$('.g-theme-opt', wrap).forEach(function (btn) {
             btn.classList.toggle('is-active', btn.dataset.themeId === cur);
         });
+    }
+    function syncLangPicker() {
+        var wrap = document.getElementById('gLangPickerWrap');
+        if (!wrap) return;
+        var ms = settings && settings.module_switches && typeof settings.module_switches === 'object' ? settings.module_switches : {};
+        var allow = ms.language_switcher !== false && !!window.SiteI18n;
+        wrap.hidden = !allow;
+        if (!allow) {
+            var pop = $('.g-theme-popover', wrap);
+            if (pop) pop.classList.remove('is-open');
+            return;
+        }
+        window.SiteI18n.applyDom(wrap);
     }
     function applyThemeBrandSetting() {
         var s = settings || {};
@@ -1346,6 +1398,8 @@
             note.textContent = '帖子暂时关闭了，过段时间再来看看吧。';
             $('.posts-grid').insertAdjacentElement('beforebegin', note);
         } else if (flags['posts.html'] && note) note.remove();
+        syncLangPicker();
+        if (window.SiteI18n) window.SiteI18n.applyDom(document);
         placeHl(null, true);
     }
     function applySettings() {
@@ -1355,6 +1409,7 @@
         applyBackgroundSetting();
         applyModuleSwitches();
         if (isHome()) { applyHeroSetting(); applyHomeLayout(); }
+        syncLangPicker();
     }
     function heroTexts() {
         var s = settings || {};
@@ -1510,6 +1565,48 @@
             pickerWrap.append(pickerBtn, popover);
             tools.appendChild(pickerWrap);
 
+            if (window.SiteI18n) {
+                var langWrap = document.createElement('div');
+                langWrap.className = 'g-theme-wrap';
+                langWrap.id = 'gLangPickerWrap';
+                var langBtn = document.createElement('button');
+                langBtn.type = 'button'; langBtn.className = 'g-icon-btn g-lang-btn'; langBtn.id = 'gLangPickerBtn';
+                langBtn.setAttribute('aria-label', '切换界面语言');
+                langBtn.setAttribute('aria-expanded', 'false');
+                langBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg><span class="g-lang-code">中</span>';
+                var langPop = document.createElement('div');
+                langPop.className = 'g-theme-popover';
+                langPop.setAttribute('role', 'menu');
+                langPop.innerHTML = '<div class="g-theme-popover-title" data-i18n-key="lang_title">选择界面语言</div>' + window.SiteI18n.LANGS.map(function (m) {
+                    return '<button type="button" class="g-theme-opt g-lang-opt" data-lang-id="' + esc(m.id) + '" role="menuitem"><span class="g-lang-badge">' + esc(m.short) + '</span><span>' + esc(m.name) + '</span><small>' + esc(m.desc) + '</small></button>';
+                }).join('');
+                langBtn.addEventListener('click', function (ev) {
+                    ev.stopPropagation();
+                    var open = !langPop.classList.contains('is-open');
+                    popover.classList.remove('is-open');
+                    pickerBtn.setAttribute('aria-expanded', 'false');
+                    langPop.classList.toggle('is-open', open);
+                    langBtn.setAttribute('aria-expanded', String(open));
+                });
+                langPop.addEventListener('click', function (ev) {
+                    var opt = ev.target.closest && ev.target.closest('.g-lang-opt');
+                    if (!opt) return;
+                    window.SiteI18n.setLang(opt.dataset.langId, true);
+                    langPop.classList.remove('is-open');
+                    langBtn.setAttribute('aria-expanded', 'false');
+                    toast(window.SiteI18n.t('lang_switched'), true);
+                });
+                document.addEventListener('click', function (ev) {
+                    if (!langWrap.contains(ev.target)) {
+                        langPop.classList.remove('is-open');
+                        langBtn.setAttribute('aria-expanded', 'false');
+                    }
+                });
+                langWrap.append(langBtn, langPop);
+                tools.appendChild(langWrap);
+                syncLangPicker();
+            }
+
             var theme = document.createElement('button');
             theme.type = 'button'; theme.id = 'gTheme'; theme.className = 'g-icon-btn';
             theme.addEventListener('click', function () {
@@ -1520,6 +1617,11 @@
             tools.appendChild(theme);
             inner.appendChild(tools);
             document.addEventListener('gappearance', function () { syncThemeButton(); syncThemePicker(); applyThemeBrandSetting(); });
+            document.addEventListener('sitelangchange', function () {
+                syncLangPicker();
+                if (window.__globalSiteContent && isHome()) renderContact(window.__globalSiteContent.contact);
+                placeHl(null, true);
+            });
             syncThemeButton();
             syncThemePicker();
             window.addEventListener('resize', function () { placeHl(null, true); });
@@ -1879,11 +1981,20 @@
     function renderLinks(projects) {
         var list = $('#gLinks');
         if (!list) return;
-        var items = (Array.isArray(projects) ? projects : []).map(function (item) {
+        var ms = (settings && settings.module_switches && typeof settings.module_switches === 'object') ? settings.module_switches : {};
+        if (ms.friends === false) {
+            var cardOff = list.closest('.g-card');
+            if (cardOff) cardOff.hidden = true;
+            list.innerHTML = '';
+            return;
+        }
+        var items = (Array.isArray(projects) ? projects : []).filter(function (item) {
+            return item && item.enabled !== false;
+        }).map(function (item) {
             var href = safeUrl(item && item.link);
             if (!href) return '';
             var platform = String(item.icon || '').toLowerCase();
-            if (!PLATFORM[platform]) platform = inferPlatform(href);
+            if (!platform || platform === 'auto' || !PLATFORM[platform]) platform = inferPlatform(href);
             var p = PLATFORM[platform] || PLATFORM.link, host = '';
             try { host = new URL(href).hostname.replace(/^www\./, ''); } catch (e) {}
             return '<li><a class="g-link" data-platform="' + esc(platform) + '" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' +
@@ -1898,19 +2009,20 @@
         var box = $('#gContact');
         if (!box) return;
         contact = contact || {};
+        var tr = function (k, fb) { return window.SiteI18n ? window.SiteI18n.t(k, fb) : fb; };
         var rows = [];
-        function row(path, label, value, action, color) { rows.push('<div class="g-contact-row"><span class="g-contact-ico" style="--c:' + color + '">' + icon(path, '') + '</span><div><small>' + label + '</small><b>' + value + '</b></div>' + (action || '') + '</div>'); }
-        function copyBtn(value, label) { return '<button class="g-mini" type="button" data-copy="' + esc(value) + '" data-copy-label="' + esc(label) + '">复制</button>'; }
-        if (contact.qq) row(I.qq, 'QQ', esc(contact.qq), copyBtn(contact.qq, 'QQ 号'), 'linear-gradient(180deg,#4fc8ff,#12a3f0)');
-        if (contact.email) row(I.mail, '邮箱', esc(contact.email), copyBtn(contact.email, '邮箱'), 'linear-gradient(180deg,#7aa7ff,#4c6cf5)');
-        if (contact.wechat) row(I.wechat, '微信', esc(contact.wechat), /不告诉|保密|私聊/.test(contact.wechat) ? '' : copyBtn(contact.wechat, '微信号'), 'linear-gradient(180deg,#3fdc7d,#07b55a)');
-        if (contact.github) {
+        function row(path, label, value, action, color) { rows.push('<div class="g-contact-row"><span class="g-contact-ico" style="--c:' + color + '">' + icon(path, '') + '</span><div><small>' + esc(label) + '</small><b>' + value + '</b></div>' + (action || '') + '</div>'); }
+        function copyBtn(value, label) { return '<button class="g-mini" type="button" data-copy="' + esc(value) + '" data-copy-label="' + esc(label) + '">' + esc(tr('copy', '复制')) + '</button>'; }
+        if (contact.show_qq !== false && contact.qq) row(I.qq, 'QQ', esc(contact.qq), copyBtn(contact.qq, 'QQ'), 'linear-gradient(180deg,#4fc8ff,#12a3f0)');
+        if (contact.show_email !== false && contact.email) row(I.mail, tr('email', '邮箱'), esc(contact.email), copyBtn(contact.email, tr('email', '邮箱')), 'linear-gradient(180deg,#7aa7ff,#4c6cf5)');
+        if (contact.show_wechat !== false && contact.wechat) row(I.wechat, tr('wechat', '微信'), esc(contact.wechat), /不告诉|保密|私聊/.test(contact.wechat) ? '' : copyBtn(contact.wechat, tr('wechat', '微信')), 'linear-gradient(180deg,#3fdc7d,#07b55a)');
+        if (contact.show_github !== false && contact.github) {
             var gh = /^https?:/i.test(contact.github) ? safeUrl(contact.github) : 'https://github.com/' + encodeURIComponent(String(contact.github).replace(/^@/, ''));
-            if (gh) row(I.github, 'GitHub', esc(String(contact.github).replace(/^https?:\/\/(www\.)?github\.com\//i, '')), '<a class="g-mini" href="' + esc(gh) + '" target="_blank" rel="noopener noreferrer">打开</a>', 'linear-gradient(180deg,#4a4f57,#24292f)');
+            if (gh) row(I.github, 'GitHub', esc(String(contact.github).replace(/^https?:\/\/(www\.)?github\.com\//i, '')), '<a class="g-mini" href="' + esc(gh) + '" target="_blank" rel="noopener noreferrer">' + esc(tr('open', '打开')) + '</a>', 'linear-gradient(180deg,#4a4f57,#24292f)');
         }
         var ms = (settings && settings.module_switches && typeof settings.module_switches === 'object') ? settings.module_switches : {};
         if (ms.community !== false) {
-            rows.push('<div class="g-contact-cta"><span>想说点什么？留言墙每条我都会看。</span><a class="g-btn g-btn-primary g-btn-sm" href="community.html" data-global-navigation>去留言墙</a></div>');
+            rows.push('<div class="g-contact-cta"><span>' + esc(tr('wall_cta_hint', '想说点什么？留言墙每条我都会看。')) + '</span><a class="g-btn g-btn-primary g-btn-sm" href="community.html" data-global-navigation>' + esc(tr('go_wall', '去留言墙')) + '</a></div>');
         }
         box.innerHTML = rows.join('');
     }

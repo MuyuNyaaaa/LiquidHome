@@ -292,6 +292,31 @@ html[data-g-scheme="dark"] .g-theme-popover {
     font-weight: 500;
     color: var(--g-text-3);
 }
+.g-lang-btn {
+    width: auto !important;
+    min-width: 40px;
+    padding: 0 9px !important;
+    gap: 5px;
+    border-radius: 999px !important;
+}
+.g-lang-code {
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: .02em;
+}
+.g-lang-badge {
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 20px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--g-fill);
+    color: var(--g-text-2);
+    flex: 0 0 auto;
+}
 
 html body .xh-top-nav-inner > .g-tools { display: flex; align-items: center; gap: 2px; margin-left: 4px; }
 html body .site-search-toggle { display: grid !important; place-items: center; width: 40px !important; height: 40px !important; min-height: 0 !important; padding: 0 !important; margin: 0 !important; border: 0 !important; border-radius: 50% !important; background: transparent !important; color: var(--g-text-2) !important; cursor: pointer; transition: background-color .2s var(--g-ease), color .2s var(--g-ease), transform .45s var(--g-spring) !important; }

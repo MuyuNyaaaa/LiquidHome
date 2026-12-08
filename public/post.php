@@ -52,8 +52,9 @@ header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-sr
     <script src="js/pwa.js?v=20261013-3" defer></script>
 
     <link rel="stylesheet" href="style/glass-tokens.css?v=20261208-1">
-    <link rel="stylesheet" href="style/glass.css?v=20261208-1">
-    <script src="js/glass.js?v=20261208-1" defer></script>
+    <link rel="stylesheet" href="style/glass.css?v=20261209-1">
+    <script src="js/i18n.js?v=20261209-1" defer></script>
+    <script src="js/glass.js?v=20261209-1" defer></script>
 </head>
 <body class="inner-page">
     <a class="skip-link" id="skipLink" href="#pageContent">跳到主要内容</a>
@@ -74,6 +75,6 @@ header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-sr
         </article>
         <footer class="site-footer"><span class="lh-icp-slot">Powered by LiquidHome · by XiGua_Ohh</span></footer>
     </main><script src="js/top-nav.js?v=20261006" defer></script>
-    <script src="js/global-shell.js?v=20261108-2" defer></script><script src="js/music-tools.js?v=20261012-4" defer></script><script src="js/global-nav.js?v=20261107-2" defer></script>
+    <script src="js/global-shell.js?v=20261209-1" defer></script><script src="js/music-tools.js?v=20261012-4" defer></script><script src="js/global-nav.js?v=20261107-2" defer></script>
 </body>
 </html>

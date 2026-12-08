@@ -2,7 +2,8 @@
 (function() {
     var AUTOPLAY_PAUSED_KEY = 'musicPlayerAutoplayPaused';
     var PLAYER_STATE_KEY = 'globalMusicPlayerState';
-    var DEFAULT_VOLUME = 0.72;
+    var DEFAULT_VOLUME = 0.30;
+    var userAdjustedVolume = false;
     var player = document.getElementById('musicPlayer');
     var audio = document.getElementById('musicAudio');
 
@@ -73,6 +74,7 @@
                 albumId: albumId,
                 time: isFinite(audio.currentTime) ? audio.currentTime : 0,
                 volume: audio.volume,
+                volumeCustom: userAdjustedVolume,
                 playing: isPlaying,
                 updatedAt: now
             }));
@@ -385,12 +387,14 @@
         volumeSlider.value = Math.round(DEFAULT_VOLUME * 100);
         paintVolume(volumeSlider.value);
         volumeSlider.addEventListener('input', function() {
+            userAdjustedVolume = true;
             audio.volume = Number(this.value) / 100;
             paintVolume(this.value);
             if (audio.muted && audio.volume > 0) audio.muted = false;
             if (iconVolume) iconVolume.style.display = audio.muted ? 'none' : 'block';
             if (iconMuted) iconMuted.style.display = audio.muted ? 'block' : 'none';
             muteBtn.title = audio.muted ? '恢复声音' : '静音';
+            savePlayerState(true);
         });
         audio.addEventListener('volumechange', function() {
             if (!audio.muted) {
@@ -526,26 +530,31 @@
         }
         var cfgMode = result.config && result.config.mode;
         playMode = (cfgMode === 'single' || cfgMode === 'random' || cfgMode === 'list') ? cfgMode : 'list';
+        var cfgVolRaw = result.config && typeof result.config.default_volume === 'number' ? result.config.default_volume : 30;
+        var cfgVol = Math.max(0, Math.min(100, cfgVolRaw)) / 100;
+        var allowAutoplay = Boolean(result.config && result.config.autoplay === true);
 
         return initialPlaylist(result.config).then(function (songs) {
         playlist = songs;
+        var targetVol = cfgVol;
         if (restoredState) {
             var savedIndex = playlist.findIndex(function (song) { return song.url === restoredState.songUrl; });
             if (savedIndex >= 0 && (!restoredState.albumId || restoredState.albumId === albumId)) { plIdx = savedIndex; restoredState.index = savedIndex; }
             else if (!restoredState.songUrl && albumId === 'local' && Number.isInteger(restoredState.index) && restoredState.index >= 0 && restoredState.index < playlist.length) plIdx = restoredState.index;
             else restoredState.time = 0;
-            if (isFinite(restoredState.volume)) {
-                audio.volume = Math.max(0, Math.min(1, restoredState.volume));
-                if (volumeSlider) {
-                    volumeSlider.value = Math.round(audio.volume * 100);
-                    paintVolume(volumeSlider.value);
-                }
+            if (restoredState.volumeCustom === true && isFinite(restoredState.volume)) {
+                userAdjustedVolume = true;
+                targetVol = Math.max(0, Math.min(1, restoredState.volume));
             }
         }
+        audio.volume = targetVol;
+        if (volumeSlider) {
+            volumeSlider.value = Math.round(targetVol * 100);
+            paintVolume(volumeSlider.value);
+        }
         loadSong('init');
-        // Music starts on every visit unless the visitor paused it last time. (Whether the last
-        // visit was still playing doesn't matter: the browser may simply have blocked it.)
-        var wasPlaying = !getPausedPreference();
+        // 自动播放仅在后台开启时生效，且遵循访客上次手动暂停偏好
+        var wasPlaying = allowAutoplay && !getPausedPreference();
         restoredState = null;
         document.dispatchEvent(new CustomEvent('sitemusicready'));
 

@@ -501,9 +501,13 @@
 
     function initContacts() {
         var contact = window.__globalSiteContent && window.__globalSiteContent.contact;
+        var visibleCount = 0;
         if (contact) document.querySelectorAll('[data-contact]').forEach(function (row) {
             var type = row.getAttribute('data-contact');
-            var value = typeof contact[type] === 'string' ? contact[type] : '';
+            var enabled = contact['show_' + type] !== false;
+            var value = enabled && typeof contact[type] === 'string' ? contact[type].trim() : '';
+            row.hidden = !enabled || !value;
+            if (!row.hidden) visibleCount++;
             var text = row.querySelector('[data-contact-value]');
             var button = row.querySelector('[data-contact-copy]');
             if (text) text.textContent = value || '暂未提供';
@@ -518,6 +522,10 @@
                 else text.removeAttribute('href');
             }
         });
+        var commsCol = document.getElementById('commsContact');
+        var divider = document.querySelector('.comms-divider');
+        if (commsCol && contact) commsCol.hidden = visibleCount === 0;
+        if (divider && contact) divider.hidden = visibleCount === 0;
         document.querySelectorAll('[data-contact-copy]').forEach(function (button) {
             if (button.dataset.copyReady === '1') return;
             button.dataset.copyReady = '1';

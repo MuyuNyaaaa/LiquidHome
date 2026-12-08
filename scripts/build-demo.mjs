@@ -50,12 +50,17 @@ function buildDemoData(outDemoDataDir) {
         const raw = fs.readFileSync(path.join(EXAMPLE_DIR, f), 'utf8');
         if (f === 'content.json') {
             const content = JSON.parse(raw);
-            content.projects = Array.isArray(content.projects) ? content.projects : [];
+            content.default_lang = content.default_lang || 'zh-CN';
+            content.contact = Object.assign({ show_qq: true, show_wechat: true, show_email: true, show_github: true }, content.contact || {});
+            content.music_player = Object.assign({ enabled: true, mode: 'list', autoplay: false, default_volume: 30, playlist: [] }, content.music_player || {});
+            content.module_switches = Object.assign({ friends: true, language_switcher: true }, content.module_switches || {});
+            content.projects = Array.isArray(content.projects) ? content.projects.map((p) => Object.assign({ enabled: true }, p)) : [];
             content.projects.unshift({
                 title: '在线后台演示',
                 desc: '直接进入 Liquid Glass 后台沙盒体验',
-                icon: 'link',
+                icon: 'blog',
                 link: 'admin/dashboard.html',
+                enabled: true,
             });
             fs.writeFileSync(path.join(outDemoDataDir, f), JSON.stringify(content, null, 2), 'utf8');
         } else {
@@ -575,7 +580,10 @@ function buildDemoMockJs() {
                             storage_driver: 'file',
                             storage_isolated: true, storage_writable: true, uploads_writable: true,
                             gd_enabled: true, webp_enabled: true, openssl_enabled: true,
-                            mbstring_enabled: true, fileinfo_enabled: true
+                            mbstring_enabled: true, fileinfo_enabled: true,
+                            upload_max_bytes: 12 * 1024 * 1024,
+                            post_max_bytes: 32 * 1024 * 1024,
+                            upload_max_label: '12 MB'
                         },
                         vrc_secret_configured: true
                     }

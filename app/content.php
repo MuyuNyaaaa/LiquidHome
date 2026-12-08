@@ -184,12 +184,20 @@ function lh_sanitize_home_layout($raw): array
 function lh_default_module_switches(): array
 {
     return [
-        'photowall'       => true,
-        'community'       => true,
-        'contact'         => true,
-        'quick_note'      => true,
-        'intro_animation' => true,
+        'photowall'         => true,
+        'community'         => true,
+        'contact'           => true,
+        'quick_note'        => true,
+        'intro_animation'   => true,
+        'friends'           => true,
+        'language_switcher' => true,
     ];
+}
+
+function lh_sanitize_lang($value): string
+{
+    $v = trim((string) $value);
+    return in_array($v, ['zh-CN', 'en', 'ja'], true) ? $v : 'zh-CN';
 }
 
 function lh_sanitize_module_switches($raw): array
@@ -312,16 +320,23 @@ function lh_default_content(): array
         'icp_url'           => 'https://github.com/XiGuaOhh/LiquidHome',
         'projects'          => [],
         'contact'           => [
-            'qq'     => '',
-            'wechat' => '',
-            'email'  => '',
-            'github' => 'https://github.com/XiGuaOhh',
+            'qq'          => '',
+            'wechat'      => '',
+            'email'       => '',
+            'github'      => 'https://github.com/XiGuaOhh',
+            'show_qq'     => true,
+            'show_wechat' => true,
+            'show_email'  => true,
+            'show_github' => true,
         ],
         'music_player'      => [
-            'enabled'  => true,
-            'mode'     => 'list',
-            'playlist' => [],
+            'enabled'        => true,
+            'mode'           => 'list',
+            'autoplay'       => false,
+            'default_volume' => 30,
+            'playlist'       => [],
         ],
+        'default_lang'      => 'zh-CN',
         'bg_mode'           => 'default',
         'bg_image'          => '',
         'bg_blur'           => 8,
@@ -352,8 +367,19 @@ function lh_admin_content(): array
     // 移除已废弃的副标题/像素徽标字段
     unset($content['subtitle_prefix'], $content['subtitle_name'], $content['pixel_text'], $content['pixel_mode']);
     // 确保数组字段结构稳定，避免 array_replace_recursive 混入旧索引项
-    $content['projects'] = array_values(array_filter((array) ($content['projects'] ?? []), 'is_array'));
+    $rawProjects = array_values(array_filter((array) ($content['projects'] ?? []), 'is_array'));
+    $content['projects'] = array_map(static function (array $p): array {
+        $p['enabled'] = !array_key_exists('enabled', $p) || !empty($p['enabled']);
+        return $p;
+    }, $rawProjects);
     $content['music_player']['playlist'] = array_values(array_filter((array) ($content['music_player']['playlist'] ?? []), 'is_array'));
+    $content['music_player']['autoplay'] = !empty($stored['music_player']['autoplay'] ?? ($content['music_player']['autoplay'] ?? false));
+    $rawVol = $stored['music_player']['default_volume'] ?? ($content['music_player']['default_volume'] ?? 30);
+    $content['music_player']['default_volume'] = max(0, min(100, is_numeric($rawVol) ? (int) $rawVol : 30));
+    $content['default_lang'] = lh_sanitize_lang($stored['default_lang'] ?? ($content['default_lang'] ?? 'zh-CN'));
+    foreach (['show_qq', 'show_wechat', 'show_email', 'show_github'] as $sk) {
+        $content['contact'][$sk] = !array_key_exists($sk, $content['contact']) || !empty($content['contact'][$sk]);
+    }
     $content['favorability_rules'] = lh_sanitize_favorability_rules(
         is_array($stored['favorability_rules'] ?? null) ? $stored['favorability_rules'] : []
     );
@@ -389,6 +415,16 @@ function lh_public_content(): array
     }
     if (empty($content['music_player']['enabled'])) {
         $content['music_player']['playlist'] = [];
+    }
+    foreach (['qq' => 'show_qq', 'wechat' => 'show_wechat', 'email' => 'show_email', 'github' => 'show_github'] as $field => $flag) {
+        if (empty($content['contact'][$flag])) {
+            $content['contact'][$field] = '';
+        }
+    }
+    if (empty($content['module_switches']['friends'])) {
+        $content['projects'] = [];
+    } else {
+        $content['projects'] = array_values(array_filter($content['projects'], static fn(array $p): bool => !array_key_exists('enabled', $p) || !empty($p['enabled'])));
     }
     // 剥离仅供后台/告警使用的内部 VRC 设置，只留纯展示布尔项
     $vrc = is_array($content['vrc_settings'] ?? null) ? $content['vrc_settings'] : lh_default_vrc_settings();
@@ -648,6 +684,7 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
             if (is_array($payload[$field] ?? null)) $clean[$field] = $sanitize($payload[$field]);
         }
         if (is_string($payload['theme_preset'] ?? null)) $clean['theme_preset'] = lh_sanitize_theme_preset($payload['theme_preset']);
+        if (isset($payload['default_lang'])) $clean['default_lang'] = lh_sanitize_lang($payload['default_lang']);
 
         $announcement = is_array($payload['announcement'] ?? null) ? $payload['announcement'] : [];
         $clean['announcement'] = [
@@ -659,19 +696,25 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
         foreach (['qq' => 40, 'wechat' => 60, 'email' => 120, 'github' => 160] as $field => $limit) {
             if (array_key_exists($field, $contact)) $clean['contact'][$field] = $text($contact[$field], $limit);
         }
+        foreach (['show_qq', 'show_wechat', 'show_email', 'show_github'] as $sk) {
+            if (array_key_exists($sk, $contact)) $clean['contact'][$sk] = !empty($contact[$sk]);
+        }
         foreach (array_slice((array) ($payload['projects'] ?? []), 0, 50) as $project) {
             if (!is_array($project)) continue;
             $link = $url($project['link'] ?? '', false, true);
             $title = trim($text($project['title'] ?? '', 80));
             if ($link === '' || $title === '') continue;
             $clean['projects'][] = [
-                'title' => $title, 'desc' => $text($project['desc'] ?? '', 160), 'link' => $link,
-                'icon' => preg_replace('/[^a-zA-Z0-9_-]/', '', $text($project['icon'] ?? '', 30)) ?: 'link',
+                'title'   => $title, 'desc' => $text($project['desc'] ?? '', 160), 'link' => $link,
+                'icon'    => preg_replace('/[^a-zA-Z0-9_-]/', '', $text($project['icon'] ?? '', 30)) ?: 'link',
+                'enabled' => !array_key_exists('enabled', $project) || !empty($project['enabled']),
             ];
         }
         $player = is_array($payload['music_player'] ?? null) ? $payload['music_player'] : [];
         $clean['music_player']['enabled'] = isset($player['enabled']) ? (bool) $player['enabled'] : true;
         $clean['music_player']['mode'] = in_array($player['mode'] ?? '', ['list', 'random', 'single'], true) ? $player['mode'] : 'list';
+        $clean['music_player']['autoplay'] = !empty($player['autoplay']);
+        $clean['music_player']['default_volume'] = max(0, min(100, is_numeric($player['default_volume'] ?? null) ? (int) $player['default_volume'] : 30));
         foreach (array_slice((array) ($player['playlist'] ?? []), 0, 200) as $song) {
             if (!is_array($song)) continue;
             $media = $url($song['url'] ?? '', true);

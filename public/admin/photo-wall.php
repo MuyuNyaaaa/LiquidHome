@@ -98,7 +98,9 @@ try {
         }
         $processed = lh_upload_photo_wall_batch($files, $_FILES['previews'] ?? null, $_FILES['thumbs'] ?? null);
         if (empty($processed['photos'])) {
-            lh_json_response(['success' => false, 'message' => '没有成功上传的图片，请确认格式为 JPG/PNG/GIF/WebP。', 'warnings' => $processed['warnings']], 422);
+            $firstWarn = (string) ($processed['warnings'][0] ?? '');
+            $errMsg = $firstWarn !== '' ? $firstWarn : '没有成功上传的图片，请确认格式为 JPG/PNG/GIF/WebP 且大小未超过服务器限制。';
+            lh_json_response(['success' => false, 'message' => $errMsg, 'warnings' => $processed['warnings']], 422);
         }
         lh_append_log('upload_photos', '上传了 ' . count($processed['photos']) . ' 张照片墙图片');
         lh_json_response(['success' => true, 'data' => $processed['photos'], 'warnings' => $processed['warnings']]);

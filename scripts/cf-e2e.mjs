@@ -272,6 +272,7 @@ async function main() {
         assert.equal(ovRes.success, true);
         assert.equal(ovRes.data.env.runtime, 'cloudflare');
         assert.equal(ovRes.data.env.storage_driver, 'cloudflare-d1');
+        assert.equal(ovRes.data.env.upload_max_bytes, 12 * 1024 * 1024);
 
         const loginClient = new CookieClient(baseUrl);
         const login = await loginClient.request('GET', '/admin/index.php');
@@ -320,13 +321,20 @@ async function main() {
                 site_name: 'CF_Site',
                 theme_preset: 'cyber-aurora',
                 allow_visitor_theme: true,
+                default_lang: 'ja',
                 favorability_enabled: true,
                 vrc_public: true,
+                contact: { qq: '77778888', email: 'cf@example.com', show_qq: false, show_email: true },
+                projects: [
+                    { title: 'VRCWorld', desc: 'vr', icon: 'vrchat', link: 'https://vrchat.com', enabled: true },
+                    { title: 'DisabledLink', desc: 'no', icon: 'x', link: 'https://x.com/test', enabled: false },
+                ],
+                music_player: { enabled: true, mode: 'list', autoplay: false, default_volume: 30, playlist: [] },
                 announcement: { enabled: false, text: 'SecretDraft', link: 'posts.html' },
                 vrc_settings: { stealth_mode: false, hide_private_world: true, private_world_label: 'SecretRoom', alert_email_to: 'private@test.dev' },
                 intro_blocks: [{ id: 'b1', type: 'tags', enabled: true, title: '标签', tone: 'accent', items: ['Cloudflare', 'Workers'] }],
                 home_layout: [{ id: 'posts', enabled: true, span: 2, title: '最新动态' }, { id: 'about', enabled: true, span: 3, title: '关于' }],
-                module_switches: { photowall: true, community: true, contact: true, quick_note: false, intro_animation: false },
+                module_switches: { photowall: true, community: true, contact: true, quick_note: false, intro_animation: false, friends: true, language_switcher: true },
             },
             headers: { 'X-CSRF-Token': csrf },
         });
@@ -335,9 +343,21 @@ async function main() {
         const pubC = (await anon.request('GET', '/admin/api.php?action=get_content')).json().data;
         assert.equal(pubC.site_name, 'CF_Site');
         assert.equal(pubC.theme_preset, 'cyber-aurora');
+        assert.equal(pubC.default_lang, 'ja');
+        assert.equal(pubC.music_player.autoplay, false);
+        assert.equal(pubC.music_player.default_volume, 30);
+        assert.equal(pubC.contact.qq, '');
+        assert.equal(pubC.contact.email, 'cf@example.com');
+        assert.equal(pubC.projects.length, 1);
+        assert.equal(pubC.projects[0].title, 'VRCWorld');
         assert.equal(pubC.announcement.text, '', 'Disabled announcement must not leak publicly');
         assert.equal('stealth_mode' in pubC.vrc_settings, false, 'Private VRC settings must be stripped');
         assert.equal(pubC.module_switches.intro_animation, false);
+        assert.equal(pubC.module_switches.friends, true);
+        assert.equal(pubC.module_switches.language_switcher, true);
+        const admC = (await admin.request('GET', '/admin/api.php?action=get_admin_content')).json().data;
+        assert.equal(admC.contact.qq, '77778888');
+        assert.equal(admC.projects.length, 2);
         assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', { json: { message: 'Quick note' } })).status, 404);
         assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
             json: { module_switches: { photowall: false, community: false, contact: false, quick_note: true } }, headers: { 'X-CSRF-Token': csrf },

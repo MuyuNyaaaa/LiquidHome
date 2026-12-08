@@ -182,6 +182,21 @@ if (strpos($afterGif, 'GIFSECRET') !== false || substr($afterGif, 0, 6) !== 'GIF
 }
 @unlink($tmpGif);
 
+// Upload limit diagnostics & UPLOAD_ERR_INI_SIZE error specificity
+$srvLimits = lh_server_upload_limits();
+if (($srvLimits['upload_max_bytes'] ?? 0) < 524288 || ($srvLimits['post_max_bytes'] ?? 0) < 524288) {
+    fwrite(STDERR, "FAIL lh_server_upload_limits invalid\\n"); exit(7);
+}
+$iniCaught = '';
+try {
+    lh_validate_image_upload(['error' => UPLOAD_ERR_INI_SIZE, 'name' => 'big.jpg']);
+} catch (InvalidArgumentException $e) {
+    $iniCaught = $e->getMessage();
+}
+if (strpos($iniCaught, 'upload_max_filesize') === false) {
+    fwrite(STDERR, "FAIL UPLOAD_ERR_INI_SIZE message unclear: $iniCaught\\n"); exit(8);
+}
+
 // Issue 3 regression: File-driver & SQLite atomic backup restore rollback on mid-flight failure
 require_once '${rootFwd}/app/content.php';
 
@@ -357,13 +372,22 @@ async function runDriverSuite(driver) {
     const dashHtml = (await admin.request('GET', '/admin/dashboard.php')).text();
     const csrf = dashHtml.match(/<meta name="csrf-token" content="([a-f0-9]+)"/)[1];
 
-    // 3. Relative announcement link + hiding disabled announcement & disabled playlist from public get_content
+    // 3. Relative announcement link, contact/friends privacy switches, music autoplay/volume=30 & default_lang
+    const ovCheck = (await admin.request('GET', '/admin/api.php?action=get_overview')).json();
+    assert.ok(ovCheck.data.env.upload_max_bytes > 0 && ovCheck.data.env.post_max_bytes > 0, 'Overview must report server upload limits');
+
     await admin.request('POST', '/admin/api.php?action=save_content', {
         json: {
             announcement: { enabled: false, text: 'HiddenDraftAnnounce', link: 'posts.html' },
-            music_player: { enabled: false, mode: 'list', playlist: [{ name: 'SecretSong', artist: 'A', url: 'https://example.com/s.mp3' }] },
+            music_player: { enabled: false, mode: 'list', autoplay: false, default_volume: 30, playlist: [{ name: 'SecretSong', artist: 'A', url: 'https://example.com/s.mp3' }] },
             theme_preset: 'sakura-milk',
             allow_visitor_theme: true,
+            default_lang: 'en',
+            contact: { qq: '99887766', email: 'pub@example.com', show_qq: false, show_email: true },
+            projects: [
+                { title: 'ShownLink', desc: 'on', icon: 'vrchat', link: 'https://vrchat.com', enabled: true },
+                { title: 'HiddenLink', desc: 'off', icon: 'steam', link: 'https://store.steampowered.com', enabled: false },
+            ],
             intro_blocks: [
                 { id: 'b1', type: 'kv', enabled: true, title: '档案', items: [{ label: 'Tag<script>', value: 'Val' }] },
                 { id: 'b2', type: 'unknown_bad_type', enabled: true, content: 'dropme' },
@@ -372,7 +396,7 @@ async function runDriverSuite(driver) {
                 { id: 'posts', enabled: true, span: 2, title: '最新文章' },
                 { id: 'about', enabled: true, span: 3, title: '简介' },
             ],
-            module_switches: { photowall: true, community: false, contact: true, quick_note: false, intro_animation: false },
+            module_switches: { photowall: true, community: false, contact: true, quick_note: false, intro_animation: false, friends: true, language_switcher: true },
         },
         headers: { 'X-CSRF-Token': csrf },
     });
@@ -380,6 +404,13 @@ async function runDriverSuite(driver) {
     const pubContent = (await anon.request('GET', '/admin/api.php?action=get_content')).json().data;
     assert.equal(pubContent.announcement.text, '', 'Disabled announcement text must not be exposed publicly');
     assert.equal(pubContent.music_player.playlist.length, 0, 'Disabled music playlist URLs must not be exposed publicly');
+    assert.equal(pubContent.music_player.autoplay, false);
+    assert.equal(pubContent.music_player.default_volume, 30);
+    assert.equal(pubContent.default_lang, 'en');
+    assert.equal(pubContent.contact.qq, '', 'Hidden QQ must not leak publicly when show_qq=false');
+    assert.equal(pubContent.contact.email, 'pub@example.com');
+    assert.equal(pubContent.projects.length, 1);
+    assert.equal(pubContent.projects[0].title, 'ShownLink');
     assert.ok(!('subtitle_prefix' in pubContent) && !('subtitle_name' in pubContent) && !('pixel_text' in pubContent), 'Deprecated hero fields must be removed');
     assert.equal(pubContent.theme_preset, 'sakura-milk');
     assert.equal(pubContent.allow_visitor_theme, true);
@@ -390,6 +421,15 @@ async function runDriverSuite(driver) {
     assert.equal(pubContent.module_switches.quick_note, false);
     assert.equal(pubContent.module_switches.community, false);
     assert.equal(pubContent.module_switches.intro_animation, false);
+    assert.equal(pubContent.module_switches.friends, true);
+    assert.equal(pubContent.module_switches.language_switcher, true);
+    assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { module_switches: { friends: false } }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.deepEqual((await anon.request('GET', '/admin/api.php?action=get_content')).json().data.projects, [], 'Disabled friends switch must hide all friend links');
+    assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { default_lang: 'zh-CN', module_switches: { friends: true } }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
     assert.equal((await anon.request('GET', '/admin/community.php?action=list')).status, 404);
     assert.equal((await admin.request('GET', '/admin/community.php?action=admin')).status, 200);
     assert.equal((await anon.request('POST', '/admin/guest-messages.php?action=save', { json: { message: 'Quick note' } })).status, 404);
@@ -411,6 +451,8 @@ async function runDriverSuite(driver) {
     assert.equal(admContent.announcement.text, 'HiddenDraftAnnounce');
     assert.equal(admContent.announcement.link, 'posts.html');
     assert.equal(admContent.music_player.playlist.length, 1);
+    assert.equal(admContent.contact.qq, '99887766', 'Admin content must preserve hidden contact fields');
+    assert.equal(admContent.projects.length, 2, 'Admin content must preserve disabled friend links');
 
     // 3b. Blog post image upload + Markdown/blog metadata persistence + XSS neutralization
     const pImgFd = new FormData();
