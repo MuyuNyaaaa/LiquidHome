@@ -28,7 +28,7 @@ $pageNonce = lh_admin_page_nonce();
     <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
     <link rel="stylesheet" href="../style/admin-glass.css?v=20261209-1">
     <script src="../js/site-library.js?v=20261208-2" defer></script>
-    <script src="assets/admin-app.js?v=20261209-2" defer></script>
+    <script src="assets/admin-app.js?v=20261209-3" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>

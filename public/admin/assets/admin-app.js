@@ -3207,12 +3207,18 @@
             const btn = $('#checkUpdateBtn');
             btn.disabled = true;
             btn.textContent = '检查中...';
+            $('#updaterCheckTitle').innerHTML = '正在连接上游检查最新版本...';
+            $('#updaterCheckMeta').innerHTML = '';
+            $('#updaterCheckNotes').textContent = '';
             try {
                 const res = await request('updater.php?action=check');
                 updaterState.check = res.data || null;
                 renderUpdaterCheckResult();
                 toast('已完成上游版本检查');
             } catch (e) {
+                $('#updaterCheckTitle').innerHTML = `<span style="color:#b91c1c;font-weight:600;">检查失败：${esc(e.message || '请求异常')}</span>`;
+                $('#updaterCheckMeta').innerHTML = '';
+                $('#updaterCheckNotes').textContent = '若提示 GitHub API 请求达到限额，在 Worker 中配置 GITHUB_UPDATE_TOKEN 后即可解除匿名限流。';
                 toast(e.message, true);
             } finally {
                 btn.disabled = false;

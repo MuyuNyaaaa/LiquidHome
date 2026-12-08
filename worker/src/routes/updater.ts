@@ -97,6 +97,71 @@ async function fetchGithubJson(url: string, init: RequestInit = {}): Promise<{ o
     }
 }
 
+async function checkRemoteFallbackWithoutApi(): Promise<Record<string, unknown> | null> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+        const relPageRes = await fetch(`https://github.com/${UPSTREAM_SLUG}/releases/latest`, {
+            redirect: 'manual',
+            headers: { 'User-Agent': `LiquidHome-Updater/${LH_APP_VERSION}` },
+            signal: controller.signal,
+        }).catch(() => null);
+
+        if (relPageRes && relPageRes.status >= 300 && relPageRes.status < 400) {
+            const loc = relPageRes.headers.get('location') || '';
+            const m = /\/releases\/tag\/([^/?#]+)/i.exec(loc);
+            if (m && m[1]) {
+                const tagName = decodeURIComponent(m[1]);
+                const latestVersion = tagName.replace(/^v/i, '');
+                return {
+                    source: 'release',
+                    upstream_repo: UPSTREAM_SLUG,
+                    current_version: LH_APP_VERSION,
+                    latest_version: latestVersion,
+                    tag_name: tagName,
+                    release_name: `${tagName}（免 API 限额检测）`,
+                    release_notes: '已通过 GitHub Releases 页面跳转获取最新正式版。由于 Cloudflare 公共出口 IP 匿名调用 GitHub API 触发限额，详细更新日志与下载附件摘要暂不可见；配置 GITHUB_UPDATE_TOKEN 后可完整读取。',
+                    published_at: '',
+                    html_url: `https://github.com/${UPSTREAM_SLUG}/releases/tag/${encodeURIComponent(tagName)}`,
+                    zip_asset_name: '',
+                    zip_asset_size: 0,
+                    has_checksum: false,
+                    has_update: compareVersions(latestVersion, LH_APP_VERSION) > 0,
+                };
+            }
+        }
+
+        const rawPkgRes = await fetch(`https://raw.githubusercontent.com/${UPSTREAM_SLUG}/main/package.json`, {
+            headers: { 'User-Agent': `LiquidHome-Updater/${LH_APP_VERSION}` },
+            signal: controller.signal,
+        }).catch(() => null);
+        if (rawPkgRes && rawPkgRes.ok) {
+            const pkg = await rawPkgRes.json().catch(() => null) as { version?: unknown } | null;
+            const ver = typeof pkg?.version === 'string' ? pkg.version.trim().replace(/^v/i, '') : '';
+            if (ver) {
+                return {
+                    source: 'release',
+                    upstream_repo: UPSTREAM_SLUG,
+                    current_version: LH_APP_VERSION,
+                    latest_version: ver,
+                    tag_name: `v${ver}`,
+                    release_name: `main 分支源码版本 v${ver}（免 API 限额检测）`,
+                    release_notes: '已通过 raw.githubusercontent.com 检测上游 main 分支版本号。配置 GITHUB_UPDATE_TOKEN 后可读取完整 Release 与最新 Commit 详情。',
+                    published_at: '',
+                    html_url: `https://github.com/${UPSTREAM_SLUG}`,
+                    zip_asset_name: '',
+                    zip_asset_size: 0,
+                    has_checksum: false,
+                    has_update: compareVersions(ver, LH_APP_VERSION) > 0,
+                };
+            }
+        }
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 async function checkRemoteUpstream(token?: string): Promise<Record<string, unknown>> {
     const headers = buildGithubHeaders(token);
     const relRes = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${UPSTREAM_SLUG}/releases/latest`, { headers });
@@ -150,6 +215,10 @@ async function checkRemoteUpstream(token?: string): Promise<Record<string, unkno
     }
 
     if (relRes.status === 403 || relRes.status === 429) {
+        const fallback = await checkRemoteFallbackWithoutApi();
+        if (fallback) {
+            return fallback;
+        }
         throw new Error('GitHub API 请求达到限额，请稍后再试或配置 GITHUB_UPDATE_TOKEN。');
     }
     throw new Error(`检查上游更新失败：${relRes.message}`);
