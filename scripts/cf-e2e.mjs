@@ -619,7 +619,7 @@ async function main() {
         const cfUpdStatus = await admin.request('GET', '/admin/updater.php?action=status');
         assert.equal(cfUpdStatus.status, 200);
         assert.equal(cfUpdStatus.json().data.runtime, 'cloudflare');
-        assert.equal(cfUpdStatus.json().data.current_version, '1.5.0');
+        assert.equal(cfUpdStatus.json().data.current_version, '1.5.1');
         assert.equal(cfUpdStatus.json().data.cf_one_click_ready, false);
         assert.equal((await admin.request('POST', '/admin/updater.php?action=trigger_cf_update', {
             json: { current_password: 'WrongPassword!' },

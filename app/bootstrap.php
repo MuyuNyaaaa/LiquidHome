@@ -10,7 +10,7 @@ if (defined('LH_BOOTSTRAPPED')) {
     return;
 }
 define('LH_BOOTSTRAPPED', true);
-define('LH_APP_VERSION', '1.5.0');
+define('LH_APP_VERSION', '1.5.1');
 define('LH_ROOT', dirname(__DIR__));
 define('LH_PUBLIC_DIR', LH_ROOT . '/public');
 define('LH_APP_DIR', __DIR__);

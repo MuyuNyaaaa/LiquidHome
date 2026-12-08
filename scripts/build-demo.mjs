@@ -546,7 +546,7 @@ function buildDemoMockJs() {
                     success: true,
                     data: {
                         runtime: 'cloudflare',
-                        current_version: '1.5.0',
+                        current_version: '1.5.1',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
                         github_repo: 'demo-user/LiquidHome',
                         github_repo_valid: true,
@@ -567,10 +567,10 @@ function buildDemoMockJs() {
                     data: {
                         source: 'release',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
-                        current_version: '1.5.0',
-                        latest_version: '1.5.0',
-                        tag_name: 'v1.5.0',
-                        release_name: 'LiquidHome v1.5.0（静态演示）',
+                        current_version: '1.5.1',
+                        latest_version: '1.5.1',
+                        tag_name: 'v1.5.1',
+                        release_name: 'LiquidHome v1.5.1（静态演示）',
                         release_notes: '在线更新中心已就绪（静态沙盒演示模式不会真实触发 GitHub API）。',
                         published_at: '2026-12-09T00:00:00Z',
                         html_url: 'https://github.com/XiGuaOhh/LiquidHome/releases',
