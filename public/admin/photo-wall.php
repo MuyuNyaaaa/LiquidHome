@@ -63,10 +63,7 @@ function lh_pw_collect_local_paths(array $albums): array
 function lh_pw_collect_snapshot_paths(): array
 {
     $paths = [];
-    foreach (lh_versions() as $meta) {
-        if (($meta['kind'] ?? '') !== 'photos') {
-            continue;
-        }
+    foreach (lh_versions('photos', null) as $meta) {
         try {
             $ver = lh_version((string) ($meta['id'] ?? ''));
             $paths += lh_pw_collect_local_paths((array) ($ver['data'] ?? []));

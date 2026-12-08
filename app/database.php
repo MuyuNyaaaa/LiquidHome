@@ -456,12 +456,23 @@ function lh_db_insert_snapshot(PDO $pdo, string $driver, string $historyTable, s
     return $id;
 }
 
-function lh_db_list_versions(): array
+function lh_db_list_versions(?string $kind = null, ?int $limit = 100): array
 {
     $tables = lh_db_tables();
     $pdo = lh_db_pdo();
-    $stmt = $pdo->query("SELECT id, kind, created_at, created_unix, label, checksum, bytes FROM {$tables['history']} ORDER BY created_unix DESC, id DESC LIMIT 100");
-    return $stmt ? $stmt->fetchAll() : [];
+    $sql = "SELECT id, kind, created_at, created_unix, label, checksum, bytes FROM {$tables['history']}";
+    $params = [];
+    if ($kind !== null && $kind !== '') {
+        $sql .= ' WHERE kind = ?';
+        $params[] = $kind;
+    }
+    $sql .= ' ORDER BY created_unix DESC, id DESC';
+    if ($limit !== null && $limit > 0) {
+        $sql .= ' LIMIT ' . (int) $limit;
+    }
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    return $stmt->fetchAll() ?: [];
 }
 
 function lh_db_get_version(string $id): array

@@ -4,9 +4,15 @@ on:
   push:
     branches: ["main"]
   workflow_dispatch:
+    inputs:
+      sync_upstream:
+        description: "Fast-forward standalone clone from XiGuaOhh/LiquidHome main before deploy"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: cloudflare-deploy-${{ github.ref }}
@@ -32,7 +38,22 @@ jobs:
         if: steps.check_secret.outputs.ready == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_upstream == true && 0 || 1 }}
+          persist-credentials: ${{ github.event_name == 'workflow_dispatch' && inputs.sync_upstream == true && github.repository != 'XiGuaOhh/LiquidHome' }}
+
+      - name: Sync standalone clone with upstream main
+        if: steps.check_secret.outputs.ready == 'true' && github.event_name == 'workflow_dispatch' && inputs.sync_upstream == true && github.repository != 'XiGuaOhh/LiquidHome'
+        run: |
+          git remote add upstream https://github.com/XiGuaOhh/LiquidHome.git || git remote set-url upstream https://github.com/XiGuaOhh/LiquidHome.git
+          git fetch upstream main
+          if ! git merge-base --is-ancestor upstream/main HEAD; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git merge --ff-only upstream/main
+            git push origin HEAD:main
+          else
+            echo "Standalone clone is already up to date with upstream/main."
+          fi
 
       - name: Setup Node.js
         if: steps.check_secret.outputs.ready == 'true'

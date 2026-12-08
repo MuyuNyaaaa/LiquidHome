@@ -14,7 +14,21 @@
    docker compose ps
    ```
 
-3. 等 `liquidhome` 显示为运行中。Docker 跑在你正在使用的电脑上时，打开 `http://127.0.0.1:8080/admin/install.php`。如果 Docker 跑在远程服务器上，可以在服务器的 Nginx、Caddy 或面板中把域名通过 HTTPS 反向代理到 `http://127.0.0.1:8080`，再打开 `https://你的域名/admin/install.php`。
+3. 等 `liquidhome` 显示为运行中。Docker 跑在你正在使用的电脑上时，打开 `http://127.0.0.1:8080/admin/install.php`。如果 Docker 跑在远程服务器上，**务必在反向代理中保留原始 `Host` 请求头**（例如下面的 Nginx 配置；若反代与容器不同机或使用了 TLS 终结，请一并在 `.env` 设置 `TRUSTED_PROXIES=127.0.0.1`），否则安装与登录提交会被同源校验拦截：
+
+   ```nginx
+   location / {
+       proxy_pass http://127.0.0.1:8080;
+       proxy_http_version 1.1;
+       proxy_set_header Host $http_host;
+       proxy_set_header X-Real-IP $remote_addr;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+       client_max_body_size 32m;
+   }
+   ```
+
+   配置并重载反代后，打开 `https://你的域名/admin/install.php`。
 4. 填写第 1 步的安装口令，存储方式选 **SQLite 3**，继续完成安装。[安装页面怎么填](#php-install-form)
 
 如果要一起启动 MariaDB，在 `docker-compose.yml` 启用 `mariadb` 服务及底部的 `mariadb_data` 卷，在 `.env` 配置 `DB_ROOT_PASS`、`DB_PASS`，然后在安装页选择 MySQL／MariaDB，数据库主机填 `mariadb`，端口填 `3306`。[Compose 配置](../docker-compose.yml)

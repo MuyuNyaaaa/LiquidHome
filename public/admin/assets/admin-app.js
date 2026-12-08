@@ -32,6 +32,7 @@
         uploadMaxBytes: 10 * 1024 * 1024,
         postMaxBytes: 32 * 1024 * 1024,
         uploadMaxLabel: '10 MB',
+        maxFileUploads: 20,
     };
 
     function fmtBytes(bytes) {
@@ -282,6 +283,9 @@
         }
         if (env.upload_max_label) {
             state.uploadMaxLabel = String(env.upload_max_label);
+        }
+        if (Number.isFinite(Number(env.max_file_uploads)) && Number(env.max_file_uploads) >= 3) {
+            state.maxFileUploads = Number(env.max_file_uploads);
         }
         const isCf = env.runtime === 'cloudflare';
         const uploadLow = !isCf && state.uploadMaxBytes < (4 * 1024 * 1024);
@@ -1801,11 +1805,13 @@
             if (!preparedItems.length) return;
 
             const batchBudget = Math.max(1024 * 1024, Math.floor((state.postMaxBytes || (32 * 1024 * 1024)) * 0.78));
+            // 每张照片提交 3 个文件部件（images[] + thumbs[] + previews[]），必须同时受 PHP max_file_uploads 限制
+            const maxFilesPerBatch = Math.max(1, Math.floor((state.maxFileUploads || 20) / 3));
             const chunks = [];
             let curChunk = [];
             let curBytes = 0;
             for (const item of preparedItems) {
-                if (curChunk.length && (curBytes + item.estBytes > batchBudget)) {
+                if (curChunk.length && (curChunk.length >= maxFilesPerBatch || (curBytes + item.estBytes > batchBudget))) {
                     chunks.push(curChunk);
                     curChunk = [];
                     curBytes = 0;
@@ -1816,6 +1822,7 @@
             if (curChunk.length) chunks.push(curChunk);
 
             const uploadedAll = [];
+            const allWarnings = [];
             for (const chunk of chunks) {
                 const fd = new FormData();
                 fd.append('action', 'upload');
@@ -1828,11 +1835,16 @@
                 try {
                     const res = await request('photo-wall.php', { method: 'POST', body: fd });
                     if (Array.isArray(res.data)) uploadedAll.push(...res.data);
+                    if (Array.isArray(res.warnings) && res.warnings.length) allWarnings.push(...res.warnings);
                 } catch (err) {
-                    toast(err.message, true);
+                    allWarnings.push(err.message);
                 }
             }
-            if (!uploadedAll.length) return;
+            const missingCount = preparedItems.length - uploadedAll.length;
+            if (!uploadedAll.length) {
+                toast(allWarnings[0] || '照片上传失败，未能写入任何图片', true);
+                return;
+            }
             const targetAlbum = state.albums.find((a) => a && a.id === albumId);
             if (!targetAlbum) {
                 toast('上传已完成，但原目标相册已被删除，未写入其他相册', true);
@@ -1851,7 +1863,12 @@
             setAlbumsDirty(true);
             renderAlbums();
             const zipHint = compressedCount ? `（其中 ${compressedCount} 张超限大图已自动压缩）` : '';
-            toast(`已上传 ${uploadedAll.length} 张照片${zipHint}，请点击「保存全部相册更改」生效`);
+            if (missingCount > 0 || allWarnings.length) {
+                const detail = allWarnings.slice(0, 2).join('；');
+                toast(`成功上传 ${uploadedAll.length}/${preparedItems.length} 张，另有 ${Math.max(missingCount, allWarnings.length)} 张漏传或被跳过${detail ? `：${detail}` : ''}。请点击「保存全部相册更改」保存已上传图片`, true);
+            } else {
+                toast(`已上传 ${uploadedAll.length} 张照片${zipHint}，请点击「保存全部相册更改」生效`);
+            }
         };
 
         $('#albumsWrap').addEventListener('click', (e) => {

@@ -580,6 +580,26 @@ function lh_updater_backup_current_code(string $note = '更新前自动备份'):
     return $id;
 }
 
+function lh_updater_prune_empty_parents(string $filePath, string $stopDir): void
+{
+    $stopNorm = rtrim(str_replace('\\', '/', realpath($stopDir) ?: $stopDir), '/');
+    $cur = dirname($filePath);
+    for ($i = 0; $i < 16; $i++) {
+        $curNorm = rtrim(str_replace('\\', '/', realpath($cur) ?: $cur), '/');
+        if ($curNorm === '' || $curNorm === $stopNorm || !str_starts_with($curNorm, $stopNorm . '/')) {
+            break;
+        }
+        $entries = @scandir($cur);
+        if (!is_array($entries) || count($entries) > 2) {
+            break;
+        }
+        if (!@rmdir($cur)) {
+            break;
+        }
+        $cur = dirname($cur);
+    }
+}
+
 function lh_updater_rollback(string $backupId): array
 {
     if (!preg_match('/^backup_\d{8}_\d{6}_[a-f0-9]{8}$/', $backupId)) {
@@ -593,6 +613,45 @@ function lh_updater_rollback(string $backupId): array
     $manifest = json_decode((string) file_get_contents($manifestPath), true);
     if (!is_array($manifest) || !is_array($manifest['files'] ?? null)) {
         throw new RuntimeException('备份清单损坏，无法回滚。');
+    }
+
+    $targetFileSet = [];
+    foreach ($manifest['files'] as $entry) {
+        $area = (string) ($entry['area'] ?? '');
+        $rel = (string) ($entry['rel'] ?? '');
+        if ($area !== '' && $rel !== '') {
+            $targetFileSet[$area . '/' . $rel] = true;
+        }
+    }
+
+    // 清理目标备份及其之后升级过程中新增的、且不在目标备份清单内的文件
+    $removed = 0;
+    $baseBackups = lh_updater_backups_dir();
+    foreach (lh_updater_list_backups() as $meta) {
+        if (strcmp((string) $meta['id'], $backupId) < 0) {
+            continue;
+        }
+        $mRaw = @file_get_contents($baseBackups . '/' . $meta['id'] . '/manifest.json');
+        $m = $mRaw !== false ? json_decode($mRaw, true) : null;
+        if (!is_array($m) || !is_array($m['added_files'] ?? null)) {
+            continue;
+        }
+        foreach ($m['added_files'] as $added) {
+            $area = (string) ($added['area'] ?? '');
+            $rel = (string) ($added['rel'] ?? '');
+            if (!in_array($area, ['app', 'public'], true) || $rel === '' || str_contains($rel, '..') || lh_updater_is_protected_relpath($rel)) {
+                continue;
+            }
+            if (isset($targetFileSet[$area . '/' . $rel])) {
+                continue;
+            }
+            $destBase = $area === 'app' ? LH_APP_DIR : LH_PUBLIC_DIR;
+            $dest = rtrim($destBase, '/\\') . '/' . $rel;
+            if (is_file($dest) && !is_link($dest) && @unlink($dest)) {
+                $removed++;
+                lh_updater_prune_empty_parents($dest, $destBase);
+            }
+        }
     }
 
     $restored = 0;
@@ -624,6 +683,7 @@ function lh_updater_rollback(string $backupId): array
         'backup_id' => $backupId,
         'restored_version' => (string) ($manifest['version'] ?? ''),
         'restored_files' => $restored,
+        'removed_files' => $removed,
     ];
 }
 
@@ -682,6 +742,21 @@ function lh_updater_apply_zip(string $zipPath, string $backupNote = '在线更�
     }
 
     $backupId = lh_updater_backup_current_code($backupNote);
+    $addedFiles = [];
+    foreach ($staged as $item) {
+        if (!file_exists($item['dest'])) {
+            $addedFiles[] = ['area' => $item['area'], 'rel' => $item['rel']];
+        }
+    }
+    if ($addedFiles) {
+        $manifestPath = lh_updater_backups_dir() . '/' . $backupId . '/manifest.json';
+        $manifest = json_decode((string) @file_get_contents($manifestPath), true);
+        if (is_array($manifest)) {
+            $manifest['added_files'] = $addedFiles;
+            lh_atomic_write($manifestPath, $manifest, 0640);
+        }
+    }
+
     $written = 0;
     try {
         foreach ($staged as $item) {

@@ -31,6 +31,14 @@ export async function ensureSchema(db: D1Database): Promise<void> {
             updated_at TEXT NOT NULL
         )`),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_lh_posts_order ON lh_posts (sort_order ASC, id ASC)`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS lh_posts_staging (
+            batch_id TEXT NOT NULL,
+            id TEXT NOT NULL,
+            sort_order INTEGER NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (batch_id, id)
+        )`),
         db.prepare(`CREATE TABLE IF NOT EXISTS lh_history (
             id TEXT PRIMARY KEY,
             kind TEXT NOT NULL,
@@ -162,7 +170,7 @@ export async function getPostById(db: D1Database, id: string): Promise<PostItem 
     return posts.find((p) => p && p.id === id) || null;
 }
 
-function buildReplacePostsStatements(db: D1Database, posts: unknown, now: string): D1PreparedStatement[] {
+function deduplicatePosts(posts: unknown): PostItem[] {
     const arr = Array.isArray(posts)
         ? posts.filter((p): p is PostItem => Boolean(p && typeof p === 'object' && typeof (p as PostItem).id === 'string' && (p as PostItem).id))
         : [];
@@ -173,23 +181,58 @@ function buildReplacePostsStatements(db: D1Database, posts: unknown, now: string
         seen.add(p.id);
         unique.push(p);
     }
-    const stmts: D1PreparedStatement[] = [
-        db.prepare('DELETE FROM lh_posts'),
-        db.prepare('DELETE FROM lh_store WHERE kind = ?').bind('posts'),
-    ];
-    unique.forEach((p, idx) => {
-        stmts.push(
-            db.prepare('INSERT INTO lh_posts (id, sort_order, payload, updated_at) VALUES (?, ?, ?, ?)')
-                .bind(p.id, idx, encodePostPayload(p), now)
-        );
-    });
-    return stmts;
+    return unique;
 }
 
 async function runStatementBatches(db: D1Database, stmts: D1PreparedStatement[], batchSize = 50): Promise<void> {
     for (let i = 0; i < stmts.length; i += batchSize) {
         await db.batch(stmts.slice(i, i + batchSize));
     }
+}
+
+async function stagePostsForAtomicSwap(
+    db: D1Database,
+    posts: unknown,
+    now: string
+): Promise<{ batchId: string | null; swapStmts: D1PreparedStatement[] }> {
+    const unique = deduplicatePosts(posts);
+    const encodedRows = unique.map((p, idx) => ({
+        id: p.id,
+        sortOrder: idx,
+        payload: encodePostPayload(p),
+    }));
+
+    if (encodedRows.length === 0) {
+        return {
+            batchId: null,
+            swapStmts: [
+                db.prepare('DELETE FROM lh_posts'),
+                db.prepare('DELETE FROM lh_store WHERE kind = ?').bind('posts'),
+            ],
+        };
+    }
+
+    const batchId = randomHex(8);
+    const stageStmts = encodedRows.map((row) =>
+        db.prepare('INSERT INTO lh_posts_staging (batch_id, id, sort_order, payload, updated_at) VALUES (?, ?, ?, ?, ?)')
+            .bind(batchId, row.id, row.sortOrder, row.payload, now)
+    );
+    try {
+        await runStatementBatches(db, stageStmts, 50);
+    } catch (error) {
+        await db.prepare('DELETE FROM lh_posts_staging WHERE batch_id = ?').bind(batchId).run().catch(() => undefined);
+        throw error;
+    }
+
+    return {
+        batchId,
+        swapStmts: [
+            db.prepare('DELETE FROM lh_posts'),
+            db.prepare('DELETE FROM lh_store WHERE kind = ?').bind('posts'),
+            db.prepare('INSERT INTO lh_posts (id, sort_order, payload, updated_at) SELECT id, sort_order, payload, updated_at FROM lh_posts_staging WHERE batch_id = ? ORDER BY sort_order ASC').bind(batchId),
+            db.prepare('DELETE FROM lh_posts_staging WHERE batch_id = ?').bind(batchId),
+        ],
+    };
 }
 
 export async function readKind<T>(db: D1Database, kind: string, fallback: T): Promise<T> {
@@ -216,11 +259,14 @@ export async function writeKind(db: D1Database, kind: string, value: unknown): P
     await ensureSchema(db);
     const now = new Date().toISOString();
     if (kind === 'posts') {
-        const stmts = buildReplacePostsStatements(db, value, now);
-        if (stmts.length <= 80) {
-            await db.batch(stmts);
-        } else {
-            await runStatementBatches(db, stmts, 50);
+        const { batchId, swapStmts } = await stagePostsForAtomicSwap(db, value, now);
+        try {
+            await db.batch(swapStmts);
+        } catch (error) {
+            if (batchId) {
+                await db.prepare('DELETE FROM lh_posts_staging WHERE batch_id = ?').bind(batchId).run().catch(() => undefined);
+            }
+            throw error;
         }
         return;
     }
@@ -231,51 +277,118 @@ export async function writeKindsAtomic(db: D1Database, entries: ReadonlyArray<re
     await ensureSchema(db);
     if (!entries.length) return;
     const now = new Date().toISOString();
-    const headStmts: D1PreparedStatement[] = [];
-    const postTailStmts: D1PreparedStatement[] = [];
-    for (const [kind, value] of entries) {
-        if (kind === 'posts') {
-            const pStmts = buildReplacePostsStatements(db, value, now);
-            if (pStmts.length <= 80) {
-                headStmts.push(...pStmts);
+    const atomicStmts: D1PreparedStatement[] = [];
+    const stageBatchIds: string[] = [];
+    try {
+        for (const [kind, value] of entries) {
+            if (kind === 'posts') {
+                const { batchId, swapStmts } = await stagePostsForAtomicSwap(db, value, now);
+                if (batchId) stageBatchIds.push(batchId);
+                atomicStmts.push(...swapStmts);
             } else {
-                // 先在单批次内原子写入其余栏目并清空旧文章表，再分批写入长列表
-                headStmts.push(...pStmts.slice(0, 52));
-                postTailStmts.push(...pStmts.slice(52));
+                atomicStmts.push(storeUpsert(db, kind, value, now));
             }
-        } else {
-            headStmts.push(storeUpsert(db, kind, value, now));
         }
+        if (atomicStmts.length) {
+            await db.batch(atomicStmts);
+        }
+    } catch (error) {
+        for (const batchId of stageBatchIds) {
+            await db.prepare('DELETE FROM lh_posts_staging WHERE batch_id = ?').bind(batchId).run().catch(() => undefined);
+        }
+        throw error;
     }
-    if (headStmts.length) await db.batch(headStmts);
-    if (postTailStmts.length) await runStatementBatches(db, postTailStmts, 50);
 }
 
 export async function initializeStore(env: Env, entries: ReadonlyArray<readonly [string, unknown]>): Promise<boolean> {
     await ensureSchema(env.DB);
     const now = new Date().toISOString();
     const marker = JSON.stringify({ installed_at: now, runtime: 'cloudflare' });
-    const headStmts: D1PreparedStatement[] = [
+    const atomicStmts: D1PreparedStatement[] = [
         env.DB.prepare('INSERT INTO lh_store (kind, payload, updated_at) VALUES (?, ?, ?)').bind('_installed', marker, now),
     ];
-    const postTailStmts: D1PreparedStatement[] = [];
-    for (const [kind, value] of entries) {
-        if (kind === 'posts') {
-            const pStmts = buildReplacePostsStatements(env.DB, value, now);
-            headStmts.push(...pStmts.slice(0, 52));
-            postTailStmts.push(...pStmts.slice(52));
-        } else {
-            headStmts.push(storeUpsert(env.DB, kind, value, now));
-        }
-    }
+    const stageBatchIds: string[] = [];
     try {
-        // 主键唯一约束保证只有一个并发安装器提交；D1 冲突时整批回滚。
-        await env.DB.batch(headStmts);
-        if (postTailStmts.length) await runStatementBatches(env.DB, postTailStmts, 50);
+        for (const [kind, value] of entries) {
+            if (kind === 'posts') {
+                const { batchId, swapStmts } = await stagePostsForAtomicSwap(env.DB, value, now);
+                if (batchId) stageBatchIds.push(batchId);
+                atomicStmts.push(...swapStmts);
+            } else {
+                atomicStmts.push(storeUpsert(env.DB, kind, value, now));
+            }
+        }
+        // 主键唯一约束保证只有一个并发安装器提交；D1 冲突或任意失败时整批自动回滚。
+        await env.DB.batch(atomicStmts);
         return true;
     } catch (error) {
+        for (const batchId of stageBatchIds) {
+            await dbCleanupStaging(env.DB, batchId);
+        }
         if (await isInstalled(env)) return false;
         throw error;
+    }
+}
+
+async function dbCleanupStaging(db: D1Database, batchId: string): Promise<void> {
+    await db.prepare('DELETE FROM lh_posts_staging WHERE batch_id = ?').bind(batchId).run().catch(() => undefined);
+}
+
+export interface PostsDeltaSnapshot {
+    __lh_snapshot_mode: 'posts_delta';
+    action: string;
+    posts: PostItem[];
+}
+
+export function isPostsDeltaSnapshot(data: unknown): data is PostsDeltaSnapshot {
+    return Boolean(
+        data &&
+        typeof data === 'object' &&
+        !Array.isArray(data) &&
+        (data as PostsDeltaSnapshot).__lh_snapshot_mode === 'posts_delta' &&
+        Array.isArray((data as PostsDeltaSnapshot).posts)
+    );
+}
+
+async function insertPostsSnapshotSafe(
+    env: Env,
+    prevPosts: PostItem[],
+    affectedPosts: PostItem[],
+    action: string,
+    label: string
+): Promise<void> {
+    const fullBytes = new TextEncoder().encode(JSON.stringify(prevPosts)).byteLength;
+    if (fullBytes <= MAX_HISTORY_BYTES) {
+        await insertSnapshot(env, 'posts', prevPosts, label);
+        return;
+    }
+    if (!affectedPosts.length) {
+        return;
+    }
+    const deltaItems: PostItem[] = [];
+    let approxBytes = 128;
+    for (const p of affectedPosts) {
+        const size = new TextEncoder().encode(JSON.stringify(p)).byteLength + 4;
+        if (deltaItems.length > 0 && approxBytes + size > MAX_HISTORY_BYTES - 1024 * 1024) {
+            break;
+        }
+        if (size <= MAX_HISTORY_BYTES - 1024 * 1024) {
+            deltaItems.push(p);
+            approxBytes += size;
+        }
+    }
+    if (!deltaItems.length) {
+        return;
+    }
+    const delta: PostsDeltaSnapshot = {
+        __lh_snapshot_mode: 'posts_delta',
+        action,
+        posts: deltaItems,
+    };
+    try {
+        await insertSnapshot(env, 'posts', delta, `${label}（增量）`);
+    } catch {
+        // 总量超限时优先保障管理员编辑/删除可用，不因快照失败造成死锁
     }
 }
 
@@ -283,12 +396,13 @@ export async function upsertPost(env: Env, post: PostItem, snapshotLabel = '保�
     await ensureSchema(env.DB);
     const encoded = encodePostPayload(post);
     const prevPosts = await readPosts(env.DB);
-    const exists = prevPosts.some((p) => p && p.id === post.id);
-    if (exists || prevPosts.length > 0) {
-        await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
+    const existing = prevPosts.find((p) => p && p.id === post.id);
+    if (existing || prevPosts.length > 0) {
+        const changed = existing ? [existing] : [];
+        await insertPostsSnapshotSafe(env, prevPosts, changed, 'upsert', snapshotLabel);
     }
     const now = new Date().toISOString();
-    if (exists) {
+    if (existing) {
         await env.DB.prepare('UPDATE lh_posts SET payload = ?, updated_at = ? WHERE id = ?')
             .bind(encoded, now, post.id).run();
     } else {
@@ -304,8 +418,9 @@ export async function upsertPost(env: Env, post: PostItem, snapshotLabel = '保�
 export async function deletePostById(env: Env, id: string, snapshotLabel = '删除文章前'): Promise<boolean> {
     await ensureSchema(env.DB);
     const prevPosts = await readPosts(env.DB);
-    if (!prevPosts.some((p) => p && p.id === id)) return false;
-    await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
+    const target = prevPosts.find((p) => p && p.id === id);
+    if (!target) return false;
+    await insertPostsSnapshotSafe(env, prevPosts, [target], 'delete', snapshotLabel);
     await env.DB.prepare('DELETE FROM lh_posts WHERE id = ?').bind(id).run();
     return true;
 }
@@ -332,7 +447,7 @@ export async function batchUpdatePostsStatus(
     const prevPosts = await readPosts(env.DB);
     const targets = prevPosts.filter((p) => p && ids.has(p.id));
     if (!targets.length) return;
-    await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
+    await insertPostsSnapshotSafe(env, prevPosts, targets, 'batch_status', snapshotLabel);
     const now = new Date().toISOString();
     const stmts = targets.map((p) =>
         env.DB.prepare('UPDATE lh_posts SET payload = ?, updated_at = ? WHERE id = ?')
@@ -345,10 +460,10 @@ export async function batchDeletePosts(env: Env, ids: Set<string>, snapshotLabel
     if (!ids.size) return;
     await ensureSchema(env.DB);
     const prevPosts = await readPosts(env.DB);
-    const targetIds = prevPosts.filter((p) => p && ids.has(p.id)).map((p) => p.id);
-    if (!targetIds.length) return;
-    await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
-    const stmts = targetIds.map((pid) => env.DB.prepare('DELETE FROM lh_posts WHERE id = ?').bind(pid));
+    const targets = prevPosts.filter((p) => p && ids.has(p.id));
+    if (!targets.length) return;
+    await insertPostsSnapshotSafe(env, prevPosts, targets, 'batch_delete', snapshotLabel);
+    const stmts = targets.map((p) => env.DB.prepare('DELETE FROM lh_posts WHERE id = ?').bind(p.id));
     await runStatementBatches(env.DB, stmts, 50);
 }
 
@@ -356,9 +471,36 @@ export async function replaceAllPosts(env: Env, posts: PostItem[], snapshotLabel
     await ensureSchema(env.DB);
     const prevPosts = await readPosts(env.DB);
     if (prevPosts.length > 0 && JSON.stringify(prevPosts) !== JSON.stringify(posts)) {
-        await insertSnapshot(env, 'posts', prevPosts, snapshotLabel);
+        const nextById = new Map(posts.map((p) => [p.id, JSON.stringify(p)]));
+        const changed = prevPosts.filter((p) => nextById.get(p.id) !== JSON.stringify(p));
+        await insertPostsSnapshotSafe(env, prevPosts, changed, 'replace_all', snapshotLabel);
     }
     await writeKind(env.DB, 'posts', posts);
+}
+
+export async function mergeRestoredPosts(env: Env, deltaPosts: PostItem[], snapshotLabel = '恢复增量快照前'): Promise<void> {
+    await ensureSchema(env.DB);
+    const unique = deduplicatePosts(deltaPosts);
+    if (!unique.length) return;
+    const prevPosts = await readPosts(env.DB);
+    const prevMap = new Map(prevPosts.map((p) => [p.id, p]));
+    const affectedPrev = unique.map((p) => prevMap.get(p.id)).filter((p): p is PostItem => Boolean(p));
+    if (affectedPrev.length > 0 || prevPosts.length > 0) {
+        await insertPostsSnapshotSafe(env, prevPosts, affectedPrev, 'merge_restore', snapshotLabel);
+    }
+    const now = new Date().toISOString();
+    const minRow = await env.DB.prepare('SELECT MIN(sort_order) AS min_order FROM lh_posts').first<{ min_order: number | null }>();
+    let nextOrder = typeof minRow?.min_order === 'number' ? minRow.min_order - 1 : 0;
+    const stmts: D1PreparedStatement[] = [];
+    for (const p of unique) {
+        const encoded = encodePostPayload(p);
+        if (prevMap.has(p.id)) {
+            stmts.push(env.DB.prepare('UPDATE lh_posts SET payload = ?, updated_at = ? WHERE id = ?').bind(encoded, now, p.id));
+        } else {
+            stmts.push(env.DB.prepare('INSERT INTO lh_posts (id, sort_order, payload, updated_at) VALUES (?, ?, ?, ?)').bind(p.id, nextOrder--, encoded, now));
+        }
+    }
+    await runStatementBatches(env.DB, stmts, 50);
 }
 
 interface PreparedSnapshot {
@@ -704,6 +846,7 @@ export async function createCheckpoint(env: Env, label = '手动保存检查点'
         if (!ALLOWED_SNAPSHOT_KINDS.includes(k)) continue;
         const current = await readKind<unknown>(env.DB, k, k === 'content' || k === 'carousel' ? {} : []);
         const encoded = JSON.stringify(current);
+        if (new TextEncoder().encode(encoded).byteLength > MAX_HISTORY_BYTES) continue;
         const checksum = await sha256Hex(encoded);
         const latest = await env.DB
             .prepare('SELECT checksum FROM lh_history WHERE kind = ? ORDER BY created_unix DESC LIMIT 1')

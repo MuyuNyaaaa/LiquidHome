@@ -1,5 +1,5 @@
 'use strict';
-var CACHE = 'liquidhome-public-v1.4.7';
+var CACHE = 'liquidhome-public-v1.5.0';
 var PREFIX = 'liquidhome-public-';
 var BASE = self.registration.scope;
 var SHELL = [

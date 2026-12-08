@@ -630,6 +630,62 @@ async function main() {
             headers: { 'X-CSRF-Token': csrf },
         })).status, 422);
 
+        // 12. 85 篇文章暂存原子恢复 & >20 MiB 文章总量下增量快照与删除不死锁测试
+        const tplBackup = (await admin.request('GET', `/admin/api.php?action=download_backup&file=${bkRes2.data.filename}`)).json();
+        const posts85 = Array.from({ length: 85 }, (_, i) => ({
+            id: `cf_batch85_${i}`,
+            title: `Batch85 Post ${i}`,
+            format: 'markdown',
+            content_md: `Batch content #${i}`,
+            content: `<p>Batch content #${i}</p>`,
+            published: true,
+        }));
+        tplBackup.data.posts = posts85;
+        const batch85Bundle = {
+            format: 'liquidhome-backup-v1',
+            created_at: new Date().toISOString(),
+            note: 'batch85_atomic_test',
+            checksum: crypto.createHash('sha256').update(JSON.stringify(tplBackup.data)).digest('hex'),
+            data: tplBackup.data,
+        };
+        const fd85 = new FormData();
+        fd85.append('backup', new Blob([JSON.stringify(batch85Bundle)], { type: 'application/json' }), 'backup85.json');
+        fd85.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: fd85 })).status, 200);
+        const restored85 = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
+        assert.equal(restored85.length, 85, 'All 85 staged posts must be atomically restored');
+
+        const megaChunk = 'M'.repeat(1200000); // format: 'html', 单篇 ~1.20 MB (<1.5 MiB 单篇上限)，19 篇 ~22.8 MB (>20 MiB 快照上限)
+        for (let i = 0; i < 19; i++) {
+            assert.equal((await admin.request('POST', '/admin/api.php?action=save_post', {
+                json: {
+                    id: `cf_mega_${i}`,
+                    title: `Mega Post ${i}`,
+                    format: 'html',
+                    content: `<p>${megaChunk}</p>`,
+                    published: true,
+                },
+                headers: { 'X-CSRF-Token': csrf },
+            })).status, 200, `Failed saving mega post ${i}`);
+        }
+        assert.equal((await admin.request('POST', '/admin/api.php?action=delete_post', {
+            json: { id: 'cf_mega_18' },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 200, 'Deleting post when total posts > 20 MiB must not deadlock');
+        const postDelList = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
+        assert.ok(!postDelList.some((p) => p.id === 'cf_mega_18') && postDelList.some((p) => p.id === 'cf_mega_0'));
+
+        const histAfterMega = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+        const deltaSnap = histAfterMega.find((h) => h.kind === 'posts' && h.label.includes('增量'));
+        assert.ok(deltaSnap, 'Over-20MiB post delete must emit an incremental posts_delta snapshot');
+        const prevDelta = (await admin.request('GET', `/admin/content-history.php?action=preview&id=${deltaSnap.id}`)).json().data;
+        assert.match(prevDelta.summary, /增量/);
+        assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+            json: { id: deltaSnap.id }, headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        const postDeltaRestore = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
+        assert.ok(postDeltaRestore.some((p) => p.id === 'cf_mega_18') && postDeltaRestore.some((p) => p.id === 'cf_mega_0'), 'Restoring delta snapshot must restore deleted post while keeping existing posts');
+
         console.log('[cf-e2e] ALL CLOUDFLARE WORKERS + D1 + R2 E2E SUITES PASSED!');
     } finally {
         await stop();

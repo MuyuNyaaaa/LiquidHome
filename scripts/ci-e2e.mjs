@@ -359,7 +359,9 @@ if (class_exists('ZipArchive')) {
     $z = new ZipArchive();
     $z->open($zipFile, ZipArchive::CREATE | ZipArchive::OVERWRITE);
     $z->addFromString('LiquidHome-v1.6.0/app/marker.php', "<?php // NEW_APP\\n");
+    $z->addFromString('LiquidHome-v1.6.0/app/added_v2.php', "<?php // ADDED_V2\\n");
     $z->addFromString('LiquidHome-v1.6.0/public/marker.txt', 'NEW_PUB');
+    $z->addFromString('LiquidHome-v1.6.0/public/added_dir/extra.js', 'console.log(1);');
     $z->addFromString('LiquidHome-v1.6.0/public/uploads/user.jpg', 'OVERWRITE_BAD');
     $z->addFromString('LiquidHome-v1.6.0/.env', 'OVERWRITE_ENV');
     $z->close();
@@ -369,12 +371,15 @@ require getenv('LH_UPD_ROOT') . '/app/bootstrap.php';
 require_once LH_APP_DIR . '/updater.php';
 $res = lh_updater_apply_zip(getenv('LH_UPD_ZIP'), 'unit_test');
 if (strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'NEW_APP') === false) { exit(31); }
-if ((string) file_get_contents(LH_PUBLIC_DIR . '/marker.txt') !== 'NEW_PUB') { exit(32); }
-if ((string) file_get_contents(LH_PUBLIC_DIR . '/uploads/user.jpg') !== 'KEEP_IMG') { exit(33); }
-if (trim((string) file_get_contents(LH_ROOT . '/.env')) !== 'KEEP_ENV=1') { exit(34); }
-lh_updater_rollback($res['backup_id']);
-if (strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'OLD_APP') === false) { exit(35); }
-if ((string) file_get_contents(LH_PUBLIC_DIR . '/marker.txt') !== 'OLD_PUB') { exit(36); }
+if (!is_file(LH_APP_DIR . '/added_v2.php') || !is_file(LH_PUBLIC_DIR . '/added_dir/extra.js')) { exit(32); }
+if ((string) file_get_contents(LH_PUBLIC_DIR . '/marker.txt') !== 'NEW_PUB') { exit(33); }
+if ((string) file_get_contents(LH_PUBLIC_DIR . '/uploads/user.jpg') !== 'KEEP_IMG') { exit(34); }
+if (trim((string) file_get_contents(LH_ROOT . '/.env')) !== 'KEEP_ENV=1') { exit(35); }
+$rb = lh_updater_rollback($res['backup_id']);
+if (strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'OLD_APP') === false) { exit(36); }
+if ((string) file_get_contents(LH_PUBLIC_DIR . '/marker.txt') !== 'OLD_PUB') { exit(37); }
+if (file_exists(LH_APP_DIR . '/added_v2.php') || file_exists(LH_PUBLIC_DIR . '/added_dir/extra.js') || is_dir(LH_PUBLIC_DIR . '/added_dir')) { exit(38); }
+if ((int) ($rb['removed_files'] ?? 0) !== 2) { exit(39); }
 echo "UPD_ZIP_OK\\n";
 PHP;
     $tmpUpdScript = $tmpUpdRoot . '/run_upd.php';
@@ -391,6 +396,51 @@ PHP;
     }
 } else {
     lh_updater_delete_dir($tmpUpdRoot);
+}
+
+// Photos history lookup must not be truncated by >100 snapshots from other kinds
+$tmpHistSto = sys_get_temp_dir() . '/lh_hist_scope_' . bin2hex(random_bytes(4));
+mkdir($tmpHistSto, 0750, true);
+$runHistScope = <<<'PHP'
+$storage = getenv('LH_TEST_STORAGE');
+define('STORAGE_DIR', $storage);
+require getenv('LH_TEST_ROOT') . '/app/bootstrap.php';
+$dbPath = LH_STORAGE_DIR . '/data/hist.sqlite';
+lh_ensure_dir(dirname($dbPath), 0750);
+lh_db_write_config(['driver' => 'sqlite', 'sqlite' => $dbPath, 'prefix' => 'lh_']);
+lh_db_config(true);
+$pdo = lh_db_pdo();
+lh_db_init_schema($pdo, 'sqlite', 'lh_');
+$ins = $pdo->prepare('INSERT INTO lh_history (id, kind, created_at, created_unix, label, checksum, payload, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+$photoData = [['id' => 'alb_keep', 'photos' => [['url' => 'uploads/photo_wall/keep.jpg']]]];
+$pJson = lh_encode_json($photoData);
+$ins->execute(['20261201000000_photos_aaaaaaaaaaaa', 'photos', '2026-12-01T00:00:00Z', 1000.0, 'old_photos', hash('sha256', $pJson), $pJson, strlen($pJson)]);
+$cJson = lh_encode_json(['site_name' => 'Test']);
+$cSum = hash('sha256', $cJson);
+for ($i = 1; $i <= 110; $i++) {
+    $id = sprintf('20261202%06d_content_%012x', $i, $i);
+    $ins->execute([$id, 'content', '2026-12-02T00:00:00Z', 2000.0 + $i, 'other', $cSum, $cJson, strlen($cJson)]);
+}
+$topGlobal = lh_versions();
+$allPhotos = lh_versions('photos', null);
+if (count($topGlobal) !== 100) { exit(41); }
+foreach ($topGlobal as $row) {
+    if ($row['kind'] === 'photos') { exit(42); }
+}
+if (count($allPhotos) !== 1 || $allPhotos[0]['id'] !== '20261201000000_photos_aaaaaaaaaaaa') { exit(43); }
+echo "HIST_SCOPE_OK\\n";
+PHP;
+$tmpHistScript = $tmpHistSto . '/run_hist.php';
+file_put_contents($tmpHistScript, "<?php\\n" . $runHistScope);
+$envHist = array_merge(getenv(), ['LH_TEST_STORAGE' => $tmpHistSto, 'LH_TEST_ROOT' => '${rootFwd}']);
+$procHist = proc_open(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmpHistScript), $procSpec, $pipesHist, null, $envHist);
+fclose($pipesHist[0]);
+$hOut = stream_get_contents($pipesHist[1]); fclose($pipesHist[1]);
+$hErr = stream_get_contents($pipesHist[2]); fclose($pipesHist[2]);
+$hRc = proc_close($procHist);
+lh_updater_delete_dir($tmpHistSto);
+if ($hRc !== 0 || strpos($hOut, 'HIST_SCOPE_OK') === false) {
+    fwrite(STDERR, "FAIL history kind scope subtest rc=$hRc out=$hOut err=$hErr\\n"); exit(24);
 }
 
 echo "UNIT_OK\\n";
@@ -460,6 +510,7 @@ async function runDriverSuite(driver) {
     // 3. Relative announcement link, contact/friends privacy switches, music autoplay/volume=30 & default_lang
     const ovCheck = (await admin.request('GET', '/admin/api.php?action=get_overview')).json();
     assert.ok(ovCheck.data.env.upload_max_bytes > 0 && ovCheck.data.env.post_max_bytes > 0, 'Overview must report server upload limits');
+    assert.ok(ovCheck.data.env.max_file_uploads >= 3, 'Overview must report max_file_uploads >= 3');
 
     await admin.request('POST', '/admin/api.php?action=save_content', {
         json: {

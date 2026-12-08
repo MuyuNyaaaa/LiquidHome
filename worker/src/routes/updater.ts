@@ -358,37 +358,71 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
 
         let mergeStatus = 'skipped_same_repo';
         let mergeMessage = '当前配置为上游主仓库，已跳过 Fork 同步步骤。';
+        let dispatchPayload: Record<string, unknown> = { ref: 'main' };
 
         if (repoInfo.slug.toLowerCase() !== UPSTREAM_SLUG.toLowerCase()) {
-            const mergeRes = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${repoInfo.slug}/merge-upstream`, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({ branch: 'main' }),
+            const repoMeta = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${repoInfo.slug}`, {
+                headers: buildGithubHeaders(token),
             });
-            if (mergeRes.ok) {
-                mergeStatus = String(mergeRes.data?.merge_type || 'merged');
-                mergeMessage = String(mergeRes.data?.message || '已将上游 main 分支同步到你的仓库。');
-            } else if (mergeRes.status === 409) {
-                await logOperation(env, ip, auth.session.username, 'cf_update', `合并上游发生冲突：${repoInfo.slug}`, 'failed');
+            if (!repoMeta.ok) {
+                await logOperation(env, ip, auth.session.username, 'cf_update', `读取仓库信息失败(${repoMeta.status})：${repoMeta.message}`, 'failed');
                 return jsonResponse({
                     success: false,
-                    message: '你的 Fork 仓库存在与上游冲突的修改，无法自动快进合并，请前往 GitHub 仓库页面手动解决后点 Sync fork。',
-                }, 409);
-            } else {
-                await logOperation(env, ip, auth.session.username, 'cf_update', `merge-upstream 失败(${mergeRes.status})：${mergeRes.message}`, 'failed');
-                return jsonResponse({
-                    success: false,
-                    message: `同步上游仓库失败（HTTP ${mergeRes.status}）：${mergeRes.message}`,
+                    message: repoMeta.status === 404
+                        ? `未找到 GitHub 仓库 ${repoInfo.slug}，请检查 GITHUB_REPO 拼写或 Token 仓库授权范围。`
+                        : `读取仓库 ${repoInfo.slug} 信息失败（HTTP ${repoMeta.status}）：${repoMeta.message}`,
                 }, 502);
+            }
+
+            if (Boolean(repoMeta.data?.fork)) {
+                const mergeRes = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${repoInfo.slug}/merge-upstream`, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ branch: 'main' }),
+                });
+                if (mergeRes.ok) {
+                    mergeStatus = String(mergeRes.data?.merge_type || 'merged');
+                    mergeMessage = String(mergeRes.data?.message || '已将上游 main 分支同步到你的 Fork 仓库。');
+                } else if (mergeRes.status === 409) {
+                    await logOperation(env, ip, auth.session.username, 'cf_update', `合并上游发生冲突：${repoInfo.slug}`, 'failed');
+                    return jsonResponse({
+                        success: false,
+                        message: '你的 Fork 仓库存在与上游冲突的修改，无法自动快进合并，请前往 GitHub 仓库页面手动解决后点 Sync fork。',
+                    }, 409);
+                } else {
+                    await logOperation(env, ip, auth.session.username, 'cf_update', `merge-upstream 失败(${mergeRes.status})：${mergeRes.message}`, 'failed');
+                    return jsonResponse({
+                        success: false,
+                        message: `同步上游 Fork 失败（HTTP ${mergeRes.status}）：${mergeRes.message}`,
+                    }, 502);
+                }
+            } else {
+                // Deploy to Cloudflare 按钮生成的独立仓库副本（非 GitHub Fork），通过工作流输入参数在 Runner 内快进同步上游
+                mergeStatus = 'standalone_sync_requested';
+                mergeMessage = '检测到独立仓库副本，已请求部署工作流自动拉取上游最新 main 提交并重部署。';
+                dispatchPayload = { ref: 'main', inputs: { sync_upstream: true } };
             }
         }
 
         const dispatchUrl = `${GITHUB_API_BASE}/repos/${repoInfo.slug}/actions/workflows/${encodeURIComponent(deployWorkflow)}/dispatches`;
-        const dispRes = await fetchGithubJson(dispatchUrl, {
+        let dispRes = await fetchGithubJson(dispatchUrl, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ ref: 'main' }),
+            body: JSON.stringify(dispatchPayload),
         });
+
+        // 兼容旧版未定义 sync_upstream 输入参数的工作流
+        if (!dispRes.ok && dispRes.status === 422 && dispatchPayload.inputs) {
+            dispRes = await fetchGithubJson(dispatchUrl, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ ref: 'main' }),
+            });
+            if (dispRes.ok || dispRes.status === 204) {
+                mergeStatus = 'standalone_redeploy_only';
+                mergeMessage = '检测到独立仓库的工作流仍为旧版，本次仅触发重新部署；请同步最新 .github/workflows/deploy-cloudflare.yml 以开启全自动拉取上游更新。';
+            }
+        }
 
         if (!dispRes.ok && dispRes.status !== 204) {
             let hint = `触发部署工作流失败（HTTP ${dispRes.status}）：${dispRes.message}`;
@@ -401,10 +435,16 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
             return jsonResponse({ success: false, message: hint }, 502);
         }
 
-        await logOperation(env, ip, auth.session.username, 'cf_update', `已同步 ${repoInfo.slug} 并触发工作流 ${deployWorkflow}`, 'ok');
+        const successMsg = mergeStatus === 'standalone_redeploy_only'
+            ? mergeMessage
+            : (mergeStatus === 'standalone_sync_requested'
+                ? '已触发独立仓库副本的上游同步与 Cloudflare 自动部署工作流，通常 1–2 分钟内完成生效。'
+                : '已触发 GitHub 同步与 Cloudflare 自动构建部署，通常 1–2 分钟内完成生效。');
+
+        await logOperation(env, ip, auth.session.username, 'cf_update', `已同步 ${repoInfo.slug} (${mergeStatus}) 并触发工作流 ${deployWorkflow}`, 'ok');
         return jsonResponse({
             success: true,
-            message: '已触发 GitHub 同步与 Cloudflare 自动构建部署，通常 1–2 分钟内完成生效。',
+            message: successMsg,
             data: {
                 github_repo: repoInfo.slug,
                 deploy_workflow: deployWorkflow,

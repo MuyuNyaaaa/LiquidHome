@@ -336,6 +336,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                         upload_max_bytes: 12 * 1024 * 1024,
                         post_max_bytes: 32 * 1024 * 1024,
                         upload_max_label: '12 MB',
+                        max_file_uploads: 30,
                     },
                     vrc_secret_configured: vrcSecret.length >= 32,
                 },

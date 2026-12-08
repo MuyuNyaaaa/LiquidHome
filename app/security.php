@@ -467,6 +467,7 @@ function lh_server_upload_limits(): array
         'upload_max_bytes' => $effective,
         'post_max_bytes'   => $postBytes > 0 ? $postBytes : (64 * 1024 * 1024),
         'upload_max_label' => $label,
+        'max_file_uploads' => max(3, (int) (ini_get('max_file_uploads') ?: 20)),
     ];
 }
 

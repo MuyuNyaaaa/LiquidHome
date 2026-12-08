@@ -64,7 +64,8 @@ Cloudflare 免费赠送的 `*.workers.dev` 子域名在中国大陆部分地区�
 使用 Cloudflare 无服务器部署时，你无需登录服务器手动解压或覆盖文件。你可以直接进入网页后台 **安全与维护 → 在线更新** 检查上游最新版本；如需在后台点击按钮**一键同步上游仓库并触发 Cloudflare 自动重部署**，只需完成下面三步：
 
 1. **确认你拥有自己的 GitHub 仓库副本**：
-   - 使用官方 **Deploy to Cloudflare** 按钮部署时，Cloudflare 已自动把仓库克隆到你的 GitHub 账号下（例如 `你的用户名/LiquidHome`）；如果是手动 Fork 的仓库同理。
+   - 使用官方 **Deploy to Cloudflare** 按钮部署时，Cloudflare 会在你的 GitHub 下生成一个**独立克隆仓库**（非 GitHub Fork）；如果是自己在 GitHub 点击 Fork，则是 **Fork 仓库**。两者均支持后台一键更新（Fork 仓库由 GitHub API 直接 `merge-upstream`；独立克隆仓库通过下方第 2 步的 `.github/workflows/deploy-cloudflare.yml` 在 Actions 中自动快进同步上游并推回你的仓库）。
+   - 如果你的独立克隆仓库是在旧版本时创建的，建议先手动把本仓库最新版 `.github/workflows/deploy-cloudflare.yml` 同步一次到你的仓库，之后即可全自动一键升级。
 2. **给 GitHub 仓库配置自动化部署密钥**：
    - 打开你自己的 GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret**：
      - 添加 `CLOUDFLARE_API_TOKEN`（在 Cloudflare 控制台 → `My Profile → API Tokens` 使用 **Edit Cloudflare Workers** 模板生成）。

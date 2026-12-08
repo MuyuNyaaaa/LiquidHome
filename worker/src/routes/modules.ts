@@ -4,8 +4,10 @@ import {
     createCheckpoint,
     getAppSecret,
     getHistoryEntry,
+    isPostsDeltaSnapshot,
     listHistory,
     logOperation,
+    mergeRestoredPosts,
     readKind,
     replaceAllPosts,
     updateKind,
@@ -1188,7 +1190,11 @@ async function callNeteaseApi(
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (cookie) headers.Cookie = cookie;
-    const res = await fetch(url.toString(), { headers, redirect: 'error', signal: AbortSignal.timeout(10000) });
+    const res = await fetch(url.toString(), { headers, redirect: 'manual', signal: AbortSignal.timeout(10000) });
+    if (res.status >= 300 && res.status < 400) {
+        if (res.body) void res.body.cancel().catch(() => {});
+        throw new Error(`出于安全限制，网易云接口不允许重定向 (${res.status})。`);
+    }
     if (!res.ok) {
         if (res.body) void res.body.cancel().catch(() => {});
         throw new Error(`网易云服务响应异常 (${res.status})。`);
@@ -1524,9 +1530,12 @@ export async function handleContentHistory(req: Request, env: Env): Promise<Resp
         }
         if (action === 'preview') {
             const current = await readKind<unknown>(env.DB, entry.kind, {});
+            const deltaSnap = entry.kind === 'posts' && isPostsDeltaSnapshot(entry.data) ? entry.data : null;
+            const isDelta = Boolean(deltaSnap);
+            const snapPayload = deltaSnap ? deltaSnap.posts : entry.data;
             const countEntries = (v: unknown) => (Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : 0));
-            const titles = Array.isArray(entry.data)
-                ? entry.data
+            const titles = Array.isArray(snapPayload)
+                ? snapPayload
                       .slice(0, 20)
                       .map((x: Record<string, unknown>) => String(x?.title || x?.name || x?.username || x?.message || x?.id || '').slice(0, 80))
                       .filter(Boolean)
@@ -1538,9 +1547,9 @@ export async function handleContentHistory(req: Request, env: Env): Promise<Resp
                     kind: entry.kind,
                     created_at: entry.created_at,
                     label: entry.label,
-                    entries: countEntries(entry.data),
+                    entries: countEntries(snapPayload),
                     current_entries: countEntries(current),
-                    summary: `${entry.kind} (${countEntries(entry.data)} 项)`,
+                    summary: `${entry.kind}${isDelta ? ' 增量' : ''} (${countEntries(snapPayload)} 项)`,
                     current_summary: `${entry.kind} (${countEntries(current)} 项)`,
                     titles,
                 },
@@ -1568,18 +1577,27 @@ export async function handleContentHistory(req: Request, env: Env): Promise<Resp
         if (!timingSafeEqual(sum, entry.checksum)) {
             return jsonResponse({ success: false, message: '快照校验失败，无法恢复。' }, 422);
         }
+        const deltaSnap = entry.kind === 'posts' && isPostsDeltaSnapshot(entry.data) ? entry.data : null;
+        const isDelta = Boolean(deltaSnap);
         let sanitized: unknown;
         try {
-            sanitized = sanitizeRestoredKind(entry.kind, entry.data);
+            sanitized = sanitizeRestoredKind(entry.kind, deltaSnap ? deltaSnap.posts : entry.data);
         } catch (error) {
             return jsonResponse({ success: false, message: (error as Error).message }, 422);
         }
         if (entry.kind === 'posts') {
-            await replaceAllPosts(env, sanitized as PostItem[], '恢复历史版本前');
+            if (isDelta) {
+                await mergeRestoredPosts(env, sanitized as PostItem[], '恢复增量快照前');
+            } else {
+                await replaceAllPosts(env, sanitized as PostItem[], '恢复历史版本前');
+            }
         } else {
             await updateKind<unknown>(env.DB, entry.kind, null, () => sanitized, true, '恢复历史版本前', env.MEDIA);
         }
-        return jsonResponse({ success: true, message: '版本已恢复，恢复前的内容已自动保留为快照。' });
+        return jsonResponse({
+            success: true,
+            message: isDelta ? '增量文章快照已合并恢复（原有其余文章已保留）。' : '版本已恢复，恢复前的内容已自动保留为快照。',
+        });
     }
     return jsonResponse({ success: false, message: 'Unknown action.' }, 400);
 }

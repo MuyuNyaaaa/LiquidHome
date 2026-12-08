@@ -352,10 +352,10 @@ function lh_snapshot(string $kind, array $data, string $label = '内容修改前
     return $id;
 }
 
-function lh_versions(): array
+function lh_versions(?string $kind = null, ?int $limit = 100): array
 {
     if (lh_storage_driver() !== 'file') {
-        return lh_db_list_versions();
+        return lh_db_list_versions($kind, $limit);
     }
     $output = [];
     foreach (glob(lh_history_dir() . '/*.json') ?: [] as $path) {
@@ -366,6 +366,9 @@ function lh_versions(): array
         try {
             $v = lh_read_json_file($path);
             if (!isset($v['kind'], $v['created_at'], $v['checksum'])) {
+                continue;
+            }
+            if ($kind !== null && $kind !== '' && (string) $v['kind'] !== $kind) {
                 continue;
             }
             $output[] = [
@@ -384,6 +387,9 @@ function lh_versions(): array
     usort($output, static function (array $a, array $b): int {
         return ($b['created_unix'] <=> $a['created_unix']) ?: strcmp($b['id'], $a['id']);
     });
+    if ($limit !== null && $limit > 0 && count($output) > $limit) {
+        return array_slice($output, 0, $limit);
+    }
     return $output;
 }
 
