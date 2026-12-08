@@ -12,9 +12,12 @@ export interface Env {
     RESEND_FROM_EMAIL?: string;
     RESEND_FROM_NAME?: string;
     ALLOW_PRIVATE_NETEASE_ENDPOINT?: string;
+    GITHUB_REPO?: string;
+    GITHUB_UPDATE_TOKEN?: string;
+    GITHUB_DEPLOY_WORKFLOW?: string;
 }
 
-export const LH_APP_VERSION = '2.0.0-cf';
+export const LH_APP_VERSION = '1.5.0';
 
 export const ALLOWED_SNAPSHOT_KINDS = [
     'posts',

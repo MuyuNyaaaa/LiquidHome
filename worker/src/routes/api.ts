@@ -1,4 +1,4 @@
-import { AdminConfig, ALLOWED_SNAPSHOT_KINDS, BACKUP_KINDS, Env } from '../types';
+import { AdminConfig, ALLOWED_SNAPSHOT_KINDS, BACKUP_KINDS, Env, LH_APP_VERSION } from '../types';
 import {
     batchDeletePosts,
     batchUpdatePostsStatus,
@@ -323,7 +323,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                     env: {
                         runtime: 'cloudflare',
                         php_version: 'Workers Edge Runtime',
-                        app_version: '2.0.0-cf',
+                        app_version: LH_APP_VERSION,
                         storage_driver: 'cloudflare-d1',
                         gd_enabled: true,
                         webp_enabled: true,

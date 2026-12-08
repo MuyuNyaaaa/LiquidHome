@@ -27,6 +27,7 @@ import {
     handleSignedImgProxy,
 } from './routes/modules';
 import { handleVrcIngest, handleVrcStatus } from './routes/vrc';
+import { handleUpdater } from './routes/updater';
 
 const UPLOAD_EXT_MIME: Record<string, string> = {
     jpg: 'image/jpeg',
@@ -194,6 +195,8 @@ export default {
                         return await handleVrcStatus(request, env);
                     case '/admin/vrc-ingest.php':
                         return await handleVrcIngest(request, env);
+                    case '/admin/updater.php':
+                        return await handleUpdater(request, env);
                     default:
                         return withSecurityHeaders(await env.ASSETS.fetch(request));
                 }

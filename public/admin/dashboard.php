@@ -28,7 +28,7 @@ $pageNonce = lh_admin_page_nonce();
     <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
     <link rel="stylesheet" href="../style/admin-glass.css?v=20261209-1">
     <script src="../js/site-library.js?v=20261208-2" defer></script>
-    <script src="assets/admin-app.js?v=20261209-1" defer></script>
+    <script src="assets/admin-app.js?v=20261209-2" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -602,6 +602,7 @@ $pageNonce = lh_admin_page_nonce();
                     <button type="button" class="lh-tab" data-subtab="sec-backup">内容数据备份与恢复</button>
                     <button type="button" class="lh-tab" data-subtab="sec-logs">操作审计日志</button>
                     <button type="button" class="lh-tab" data-subtab="sec-pass">修改管理员密码</button>
+                    <button type="button" class="lh-tab" data-subtab="sec-update">在线更新</button>
                 </div>
 
                 <div class="lh-card" data-subpane="sec-history">
@@ -640,6 +641,65 @@ $pageNonce = lh_admin_page_nonce();
                         <div class="lh-field"><label>确认新密码</label><input class="lh-input" id="confirmPassInput" type="password"></div>
                     </div>
                     <button type="button" class="lh-btn lh-btn-primary" id="changePassBtn">确认修改密码</button>
+                </div>
+
+                <div class="lh-card" data-subpane="sec-update" hidden>
+                    <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+                        <div>
+                            <h2 class="lh-card-title" style="margin:0;">在线更新中心</h2>
+                            <div class="lh-muted" id="updaterEnvSummary" style="margin-top:4px;">正在读取当前版本与运行模式...</div>
+                        </div>
+                        <div class="lh-row" style="gap:8px;">
+                            <button type="button" class="lh-btn lh-btn-sm" id="refreshUpdaterBtn">刷新状态</button>
+                            <button type="button" class="lh-btn lh-btn-primary lh-btn-sm" id="checkUpdateBtn">检查最新版本</button>
+                        </div>
+                    </div>
+
+                    <div class="lh-item" id="updaterCheckBox" style="margin-bottom:16px;">
+                        <div class="lh-item-body">
+                            <div class="lh-item-title" id="updaterCheckTitle">点击右上角「检查最新版本」可获取上游 GitHub Release 或最新提交动态</div>
+                            <div class="lh-item-meta" id="updaterCheckMeta"></div>
+                            <div id="updaterCheckNotes" style="margin-top:8px;white-space:pre-wrap;font-size:13px;line-height:1.6;"></div>
+                        </div>
+                    </div>
+
+                    <div class="lh-field" style="max-width:340px;margin-bottom:16px;">
+                        <label>身份验证：当前管理员密码（执行更新/回滚操作必填）</label>
+                        <input class="lh-input" id="updaterPassInput" type="password" placeholder="输入当前管理员密码确认身份">
+                    </div>
+
+                    <!-- Cloudflare 无服务器更新区块 -->
+                    <div id="updaterCfBox" hidden>
+                        <div class="lh-item" style="margin-bottom:14px;">
+                            <div class="lh-item-body">
+                                <div class="lh-item-title">Cloudflare 无服务器云端更新</div>
+                                <div id="updaterCfConfigHint" class="lh-muted" style="margin-top:6px;line-height:1.6;"></div>
+                                <div class="lh-row" style="gap:10px;margin-top:12px;flex-wrap:wrap;">
+                                    <button type="button" class="lh-btn lh-btn-primary" id="triggerCfUpdateBtn">一键同步上游并触发重部署</button>
+                                    <button type="button" class="lh-btn" id="refreshDeployStatusBtn">刷新部署工作流进度</button>
+                                </div>
+                            </div>
+                        </div>
+                        <h3 class="lh-card-title" style="font-size:15px;margin:14px 0 8px;">GitHub Actions 最近部署记录</h3>
+                        <div class="lh-list" id="cfDeployRunsList"></div>
+                    </div>
+
+                    <!-- 传统 PHP 服务器更新区块 -->
+                    <div id="updaterPhpBox" hidden>
+                        <div class="lh-item" style="margin-bottom:14px;">
+                            <div class="lh-item-body">
+                                <div class="lh-item-title">PHP 服务器本地代码更新与回滚</div>
+                                <div id="updaterPhpConfigHint" class="lh-muted" style="margin-top:6px;line-height:1.6;"></div>
+                                <div class="lh-row" style="gap:10px;margin-top:12px;flex-wrap:wrap;">
+                                    <button type="button" class="lh-btn lh-btn-primary" id="applyPhpReleaseBtn">一键拉取并更新至最新 Release</button>
+                                    <button type="button" class="lh-btn" id="uploadPhpZipBtn">手动上传发布包 (.zip) 更新</button>
+                                    <input type="file" id="phpUpdateZipInput" accept=".zip" hidden>
+                                </div>
+                            </div>
+                        </div>
+                        <h3 class="lh-card-title" style="font-size:15px;margin:14px 0 8px;">更新前程序备份与一键回滚</h3>
+                        <div class="lh-list" id="phpUpdaterBackupsList"></div>
+                    </div>
                 </div>
             </section>
         </div>

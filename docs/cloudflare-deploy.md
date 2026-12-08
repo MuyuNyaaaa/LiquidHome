@@ -59,7 +59,31 @@ Cloudflare 免费赠送的 `*.workers.dev` 子域名在中国大陆部分地区�
 
 ---
 
-## 五、本地开发与端到端测试
+## 五、后台一键在线更新与自动部署（可选）
+
+使用 Cloudflare 无服务器部署时，你无需登录服务器手动解压或覆盖文件。你可以直接进入网页后台 **安全与维护 → 在线更新** 检查上游最新版本；如需在后台点击按钮**一键同步上游仓库并触发 Cloudflare 自动重部署**，只需完成下面三步：
+
+1. **确认你拥有自己的 GitHub 仓库副本**：
+   - 使用官方 **Deploy to Cloudflare** 按钮部署时，Cloudflare 已自动把仓库克隆到你的 GitHub 账号下（例如 `你的用户名/LiquidHome`）；如果是手动 Fork 的仓库同理。
+2. **给 GitHub 仓库配置自动化部署密钥**：
+   - 打开你自己的 GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret**：
+     - 添加 `CLOUDFLARE_API_TOKEN`（在 Cloudflare 控制台 → `My Profile → API Tokens` 使用 **Edit Cloudflare Workers** 模板生成）。
+     - （可选，多账号时必填）添加 `CLOUDFLARE_ACCOUNT_ID`（你的 Cloudflare 账号 ID）。
+   - 配置后，每次仓库推送代码或被工作流触发时，[`.github/workflows/deploy-cloudflare.yml`](../.github/workflows/deploy-cloudflare.yml) 会自动执行 `npm run cf:prepare && npx wrangler deploy`。
+3. **（可选）打通网页后台一键触发按钮**：
+   - 前往 GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens**，创建一个只授权该仓库以下权限的 Token：
+     - **Contents**：`Read and write`（用于自动同步上游最新提交）
+     - **Actions**：`Read and write`（用于触发并查询部署工作流进度）
+   - 回到 Cloudflare Worker 控制台 → **Settings → Variables and Secrets** 添加：
+     - `GITHUB_REPO`（Text）：填你的仓库名，例如 `你的用户名/LiquidHome`
+     - `GITHUB_UPDATE_TOKEN`（Secret）：填入上面生成的 GitHub Token
+   - 如不配置第 3 步，也可随时在 GitHub 仓库首页点一次 **Sync fork → Update branch**，或使用 **Deploy to Cloudflare** 关联的 GitHub 自动构建触发更新。
+
+> 💡 **静态资源构建与数据安全说明**：后台触发更新只会更新代码与静态前端资产，**D1 数据库与 R2 存储桶中的文章、图片、配置和管理员账号密码都会完整保留**，无需任何手动迁移操作。
+
+---
+
+## 六、本地开发与端到端测试
 
 ```bash
 npm install

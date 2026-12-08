@@ -614,6 +614,22 @@ async function main() {
             })).status, 200);
         }
 
+        // 11. 在线更新端点安全与配置状态验证
+        assert.equal((await anon.request('GET', '/admin/updater.php?action=status')).status, 401);
+        const cfUpdStatus = await admin.request('GET', '/admin/updater.php?action=status');
+        assert.equal(cfUpdStatus.status, 200);
+        assert.equal(cfUpdStatus.json().data.runtime, 'cloudflare');
+        assert.equal(cfUpdStatus.json().data.current_version, '1.5.0');
+        assert.equal(cfUpdStatus.json().data.cf_one_click_ready, false);
+        assert.equal((await admin.request('POST', '/admin/updater.php?action=trigger_cf_update', {
+            json: { current_password: 'WrongPassword!' },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 401);
+        assert.equal((await admin.request('POST', '/admin/updater.php?action=trigger_cf_update', {
+            json: { current_password: 'CfPassword!2026' },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 422);
+
         console.log('[cf-e2e] ALL CLOUDFLARE WORKERS + D1 + R2 E2E SUITES PASSED!');
     } finally {
         await stop();

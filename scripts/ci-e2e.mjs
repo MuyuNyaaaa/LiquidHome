@@ -308,6 +308,91 @@ if ($sRc !== 0 || strpos($sOut, 'ATOMIC_SQLITE_OK') === false) {
     fwrite(STDERR, "FAIL atomic sqlite subtest rc=$sRc out=$sOut err=$sErr\\n"); exit(18);
 }
 
+// Updater security checks (disabled by default, traversal rejection, protected files & rollback)
+require_once '${rootFwd}/app/updater.php';
+if (lh_updater_enabled() !== false) {
+    fwrite(STDERR, "FAIL lh_updater_enabled must default to false\\n"); exit(19);
+}
+if (lh_updater_compare_version('1.6.0', '1.5.0') !== 1 || lh_updater_compare_version('1.5.0', '1.5.0') !== 0) {
+    fwrite(STDERR, "FAIL lh_updater_compare_version invalid\\n"); exit(20);
+}
+$travCaught = false;
+$tSize = 0; $tCount = 0;
+try {
+    lh_updater_validate_zip_entry('../evil.php', 10, 0, $tSize, $tCount);
+} catch (RuntimeException $e) {
+    $travCaught = true;
+}
+if (!$travCaught) {
+    fwrite(STDERR, "FAIL zip traversal not rejected\\n"); exit(21);
+}
+$symCaught = false;
+$sSize = 0; $sCount = 0;
+try {
+    lh_updater_validate_zip_entry('public/sym.php', 10, (0120000 << 16), $sSize, $sCount);
+} catch (RuntimeException $e) {
+    $symCaught = true;
+}
+if (!$symCaught) {
+    fwrite(STDERR, "FAIL zip symlink not rejected\\n"); exit(22);
+}
+
+$tmpUpdRoot = sys_get_temp_dir() . '/lh_upd_test_' . bin2hex(random_bytes(4));
+mkdir($tmpUpdRoot . '/app', 0750, true);
+mkdir($tmpUpdRoot . '/public/uploads', 0750, true);
+mkdir($tmpUpdRoot . '/storage', 0750, true);
+copy('${rootFwd}/app/bootstrap.php', $tmpUpdRoot . '/app/bootstrap.php');
+copy('${rootFwd}/app/database.php', $tmpUpdRoot . '/app/database.php');
+copy('${rootFwd}/app/storage.php', $tmpUpdRoot . '/app/storage.php');
+copy('${rootFwd}/app/security.php', $tmpUpdRoot . '/app/security.php');
+copy('${rootFwd}/app/auth.php', $tmpUpdRoot . '/app/auth.php');
+copy('${rootFwd}/app/content.php', $tmpUpdRoot . '/app/content.php');
+copy('${rootFwd}/app/updater.php', $tmpUpdRoot . '/app/updater.php');
+file_put_contents($tmpUpdRoot . '/app/marker.php', "<?php // OLD_APP\\n");
+file_put_contents($tmpUpdRoot . '/public/marker.txt', 'OLD_PUB');
+file_put_contents($tmpUpdRoot . '/public/uploads/user.jpg', 'KEEP_IMG');
+file_put_contents($tmpUpdRoot . '/storage/keep.json', 'KEEP_STO');
+file_put_contents($tmpUpdRoot . '/.env', "KEEP_ENV=1\\n");
+
+if (class_exists('ZipArchive')) {
+    $zipFile = $tmpUpdRoot . '/upd.zip';
+    $z = new ZipArchive();
+    $z->open($zipFile, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $z->addFromString('LiquidHome-v1.6.0/app/marker.php', "<?php // NEW_APP\\n");
+    $z->addFromString('LiquidHome-v1.6.0/public/marker.txt', 'NEW_PUB');
+    $z->addFromString('LiquidHome-v1.6.0/public/uploads/user.jpg', 'OVERWRITE_BAD');
+    $z->addFromString('LiquidHome-v1.6.0/.env', 'OVERWRITE_ENV');
+    $z->close();
+
+    $runUpdSub = <<<'PHP'
+require getenv('LH_UPD_ROOT') . '/app/bootstrap.php';
+require_once LH_APP_DIR . '/updater.php';
+$res = lh_updater_apply_zip(getenv('LH_UPD_ZIP'), 'unit_test');
+if (strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'NEW_APP') === false) { exit(31); }
+if ((string) file_get_contents(LH_PUBLIC_DIR . '/marker.txt') !== 'NEW_PUB') { exit(32); }
+if ((string) file_get_contents(LH_PUBLIC_DIR . '/uploads/user.jpg') !== 'KEEP_IMG') { exit(33); }
+if (trim((string) file_get_contents(LH_ROOT . '/.env')) !== 'KEEP_ENV=1') { exit(34); }
+lh_updater_rollback($res['backup_id']);
+if (strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'OLD_APP') === false) { exit(35); }
+if ((string) file_get_contents(LH_PUBLIC_DIR . '/marker.txt') !== 'OLD_PUB') { exit(36); }
+echo "UPD_ZIP_OK\\n";
+PHP;
+    $tmpUpdScript = $tmpUpdRoot . '/run_upd.php';
+    file_put_contents($tmpUpdScript, "<?php\\n" . $runUpdSub);
+    $envUpd = array_merge(getenv(), ['LH_UPD_ROOT' => $tmpUpdRoot, 'LH_UPD_ZIP' => $zipFile]);
+    $procUpd = proc_open(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmpUpdScript), $procSpec, $pipesUpd, null, $envUpd);
+    fclose($pipesUpd[0]);
+    $uOut = stream_get_contents($pipesUpd[1]); fclose($pipesUpd[1]);
+    $uErr = stream_get_contents($pipesUpd[2]); fclose($pipesUpd[2]);
+    $uRc = proc_close($procUpd);
+    lh_updater_delete_dir($tmpUpdRoot);
+    if ($uRc !== 0 || strpos($uOut, 'UPD_ZIP_OK') === false) {
+        fwrite(STDERR, "FAIL updater zip/rollback subtest rc=$uRc out=$uOut err=$uErr\\n"); exit(23);
+    }
+} else {
+    lh_updater_delete_dir($tmpUpdRoot);
+}
+
 echo "UNIT_OK\\n";
 `;
     const r = spawnSync(PHP_BIN, ['-d', 'memory_limit=64M', '-r', code], { encoding: 'utf8' });
@@ -827,6 +912,18 @@ async function runDriverSuite(driver) {
     const loginCsrf = loginHtml.match(/name="csrf_token"\s+value="([a-f0-9]+)"/)[1];
     assert.ok([301, 302].includes((await admin2.request('POST', '/admin/index.php', { form: { csrf_token: loginCsrf, username: 'ciadmin', password: 'StrongPass!2026' } })).status));
     assert.equal((await admin2.request('GET', '/admin/api.php?action=get_overview')).status, 200);
+
+    // Online updater endpoint security checks (auth + disabled write gate by default)
+    assert.equal((await anon.request('GET', '/admin/updater.php?action=status')).status, 401);
+    const updStatusRes = await admin.request('GET', '/admin/updater.php?action=status');
+    assert.equal(updStatusRes.status, 200);
+    assert.equal(updStatusRes.json().data.runtime, 'php');
+    assert.equal(updStatusRes.json().data.current_version, '1.5.0');
+    assert.equal(updStatusRes.json().data.web_updater_enabled, false);
+    assert.equal((await admin.request('POST', '/admin/updater.php?action=apply_release', {
+        json: { current_password: 'StrongPass!2026' },
+        headers: { 'X-CSRF-Token': csrf },
+    })).status, 403, 'PHP online updater writes must return 403 unless ENABLE_WEB_UPDATER=true');
 
     assert.equal((await admin.request('POST', '/admin/api.php?action=change_password', {
         json: { old_password: 'StrongPass!2026', new_password: 'NewStrongPass!2026' },

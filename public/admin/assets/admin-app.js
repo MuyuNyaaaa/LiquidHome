@@ -2895,15 +2895,176 @@
     }
 
     // ---------- 8. 数据与安全 ----------
+    const updaterState = {
+        status: null,
+        check: null,
+        deployRuns: [],
+        pollTimer: null,
+    };
+
+    function safeGithubUrl(url) {
+        const s = String(url || '').trim();
+        return /^https:\/\/github\.com\/[a-zA-Z0-9_.\-\/=?&#]+$/.test(s) ? s : '';
+    }
+
+    function renderUpdaterStatus() {
+        const st = updaterState.status;
+        if (!st) return;
+
+        const isCf = st.runtime === 'cloudflare';
+        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.0')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
+
+        $('#updaterCfBox').hidden = !isCf;
+        $('#updaterPhpBox').hidden = isCf;
+
+        if (isCf) {
+            const repoBadge = st.github_repo
+                ? (st.github_repo_valid ? `<code>${esc(st.github_repo)}</code>` : `<span style="color:#b91c1c;">格式无效：${esc(st.github_repo)}</span>`)
+                : '未配置 <code>GITHUB_REPO</code>';
+            const tokenBadge = st.has_github_token ? '已配置 <code>GITHUB_UPDATE_TOKEN</code>' : '未配置 <code>GITHUB_UPDATE_TOKEN</code>';
+            $('#updaterCfConfigHint').innerHTML = `当前部署仓库：${repoBadge} &nbsp;|&nbsp; 授权令牌：${tokenBadge}<br>`
+                + (st.cf_one_click_ready
+                    ? '✅ 云端一键同步与自动部署已就绪。更新过程仅刷新代码与静态资源，<b>D1 数据库与 R2 文件完整保留</b>。'
+                    : 'ℹ️ 如需直接在此点击按钮自动同步 Fork 并重部署，请在 Cloudflare Worker 环境变量中配置 <code>GITHUB_REPO</code> 与 <code>GITHUB_UPDATE_TOKEN</code>（并在你的 GitHub 仓库配置 <code>CLOUDFLARE_API_TOKEN</code>），详见 <code>docs/cloudflare-deploy.md</code>；未配置时也可直接去 GitHub 仓库点击 Sync fork。');
+            $('#triggerCfUpdateBtn').disabled = !st.cf_one_click_ready;
+            $('#refreshDeployStatusBtn').disabled = !st.cf_one_click_ready;
+            renderCfDeployRuns();
+        } else {
+            const enabledText = st.web_updater_enabled ? '✅ 已开启 (ENABLE_WEB_UPDATER=true)' : '🔒 已锁定 (需在 .env / 环境变量设置 ENABLE_WEB_UPDATER=true)';
+            const writeText = st.writable_ok ? '✅ 目录可写' : '⚠️ app/ 或 public/ 或 storage/ 不可写';
+            const zipText = st.zip_extension_ok ? '✅ ZipArchive 可用' : '⚠️ 缺少 php-zip 扩展';
+            const layoutText = st.flat_layout ? '扁平部署目录' : '标准分离目录';
+            $('#updaterPhpConfigHint').innerHTML = `Web 写入开关：${enabledText} &nbsp;|&nbsp; 目录权限：${writeText} &nbsp;|&nbsp; 压缩支持：${zipText}（${layoutText}）<br>更新会自动跳过并保护 <code>.env</code>、<code>.htaccess</code>、<code>storage/</code>、<code>uploads/</code>，并先行创建代码快照以便回滚。`;
+            const canWrite = Boolean(st.web_updater_enabled && st.writable_ok && st.zip_extension_ok);
+            $('#applyPhpReleaseBtn').disabled = !canWrite;
+            $('#uploadPhpZipBtn').disabled = !canWrite;
+            const backups = Array.isArray(st.backups) ? st.backups : [];
+            $('#phpUpdaterBackupsList').innerHTML = backups.length
+                ? backups.map((b) => `
+                    <div class="lh-item" data-upd-bk="${esc(b.id)}">
+                        <div class="lh-item-body">
+                            <div class="lh-item-title">${esc(b.id)}（原版本 v${esc(b.version || '')}）</div>
+                            <div class="lh-item-meta"><span>${esc(b.created_at || '')}</span><span>${Number(b.file_count || 0)} 个文件</span><span>${esc(b.note || '')}</span></div>
+                        </div>
+                        <div class="lh-item-actions">
+                            <button type="button" class="lh-btn lh-btn-sm upd-rollback-btn"${st.web_updater_enabled && st.writable_ok ? '' : ' disabled'}>回滚到此版本</button>
+                        </div>
+                    </div>
+                `).join('')
+                : '<div class="lh-empty">暂无更新前程序备份记录</div>';
+        }
+    }
+
+    function renderUpdaterCheckResult() {
+        const chk = updaterState.check;
+        if (!chk) return;
+        const safeLink = safeGithubUrl(chk.html_url);
+        const linkHtml = safeLink ? `<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">在 GitHub 查看 ↗</a>` : '';
+        if (chk.source === 'main-branch') {
+            $('#updaterCheckTitle').innerHTML = `当前跟踪上游 main 分支（最新提交：<code>${esc(chk.commit_short || '')}</code>）`;
+            $('#updaterCheckMeta').innerHTML = `<span>本地版本：v${esc(chk.current_version || '')}</span><span>提交时间：${esc(chk.published_at || '')}</span>${linkHtml ? `<span>${linkHtml}</span>` : ''}`;
+            $('#updaterCheckNotes').textContent = chk.release_notes || '上游尚未发布正式 Release Tag；如使用 Cloudflare 模式，可直接点击下方按钮同步 main 分支最新改进。';
+            return;
+        }
+        const badge = chk.has_update
+            ? `<span style="color:#15803d;font-weight:600;">发现新版本 ${esc(chk.tag_name || chk.latest_version || '')}</span>`
+            : `<span style="color:#4b5563;">当前已是最新正式版本（${esc(chk.tag_name || '')}）</span>`;
+        $('#updaterCheckTitle').innerHTML = `${badge} — ${esc(chk.release_name || '')}`;
+        $('#updaterCheckMeta').innerHTML = `<span>当前：v${esc(chk.current_version || '')}</span><span>发布时间：${esc(chk.published_at || '')}</span><span>完整性校验：${chk.has_checksum ? '✅ SHA256SUMS.txt' : '无'}</span>${linkHtml ? `<span>${linkHtml}</span>` : ''}`;
+        $('#updaterCheckNotes').textContent = chk.release_notes || '无额外更新说明。';
+    }
+
+    function renderCfDeployRuns() {
+        const box = $('#cfDeployRunsList');
+        if (!box) return;
+        const st = updaterState.status;
+        if (!st || !st.cf_one_click_ready) {
+            box.innerHTML = '<div class="lh-empty">配置 GITHUB_REPO 与 GITHUB_UPDATE_TOKEN 后可在此实时查看 GitHub Actions 部署进度</div>';
+            return;
+        }
+        const runs = Array.isArray(updaterState.deployRuns) ? updaterState.deployRuns : [];
+        if (!runs.length) {
+            box.innerHTML = '<div class="lh-empty">暂无最近工作流运行记录，可点击「刷新部署工作流进度」获取</div>';
+            return;
+        }
+        box.innerHTML = runs.map((r) => {
+            const safeLink = safeGithubUrl(r.html_url);
+            const stateLabel = r.status === 'completed'
+                ? (r.conclusion === 'success' ? '✅ 部署成功' : `❌ 结束 (${esc(r.conclusion || 'unknown')})`)
+                : `⏳ 进行中 (${esc(r.status || 'queued')})`;
+            return `
+                <div class="lh-item">
+                    <div class="lh-item-body">
+                        <div class="lh-item-title">${stateLabel} — 提交 <code>${esc(r.head_sha || '')}</code>（${esc(r.event || '')}）</div>
+                        <div class="lh-item-meta"><span>触发：${esc(r.created_at || '')}</span><span>更新：${esc(r.updated_at || '')}</span>${safeLink ? `<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">查看日志 ↗</a>` : ''}</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    async function loadUpdaterStatus() {
+        const res = await request('updater.php?action=status');
+        updaterState.status = res.data || null;
+        renderUpdaterStatus();
+        if (updaterState.status && updaterState.status.cf_one_click_ready) {
+            loadDeployRuns().catch(() => {});
+        }
+    }
+
+    async function loadDeployRuns() {
+        const res = await request('updater.php?action=deploy_status');
+        if (res.data && Array.isArray(res.data.runs)) {
+            updaterState.deployRuns = res.data.runs;
+            renderCfDeployRuns();
+        }
+        return res.data?.runs || [];
+    }
+
+    function stopDeployPolling() {
+        if (updaterState.pollTimer) {
+            clearInterval(updaterState.pollTimer);
+            updaterState.pollTimer = null;
+        }
+    }
+
+    function startDeployPolling() {
+        stopDeployPolling();
+        let attempts = 0;
+        updaterState.pollTimer = setInterval(async () => {
+            attempts++;
+            try {
+                const runs = await loadDeployRuns();
+                const latest = runs[0];
+                if (latest && latest.status === 'completed' && attempts >= 2) {
+                    stopDeployPolling();
+                    toast(latest.conclusion === 'success' ? 'Cloudflare 云端自动部署已完成！刷新页面即可生效。' : `部署工作流已结束：${latest.conclusion || 'unknown'}`, latest.conclusion !== 'success');
+                    return;
+                }
+            } catch {}
+            if (attempts >= 24) {
+                stopDeployPolling();
+            }
+        }, 5000);
+    }
+
     async function loadSecurity() {
-        const [hRes, bRes, lRes] = await Promise.all([
+        const [hRes, bRes, lRes, uRes] = await Promise.all([
             request('content-history.php?action=list'),
             request('api.php?action=list_backups'),
             request('api.php?action=get_operation_logs'),
+            request('updater.php?action=status').catch(() => ({ data: null })),
         ]);
         state.history = hRes.data || [];
         state.backups = bRes.data || [];
         state.logs = lRes.data || [];
+        if (uRes && uRes.data) {
+            updaterState.status = uRes.data;
+            renderUpdaterStatus();
+            if (updaterState.status.cf_one_click_ready) {
+                loadDeployRuns().catch(() => {});
+            }
+        }
 
         $('#historyList').innerHTML = state.history.length
             ? state.history.map((h) => `
@@ -3037,6 +3198,123 @@
                 $('#confirmPassInput').value = '';
                 toast(res.message);
             } catch (e) { toast(e.message, true); }
+        });
+
+        $('#refreshUpdaterBtn').addEventListener('click', () => {
+            loadUpdaterStatus().then(() => toast('更新器状态已刷新')).catch((e) => toast(e.message, true));
+        });
+        $('#checkUpdateBtn').addEventListener('click', async () => {
+            const btn = $('#checkUpdateBtn');
+            btn.disabled = true;
+            btn.textContent = '检查中...';
+            try {
+                const res = await request('updater.php?action=check');
+                updaterState.check = res.data || null;
+                renderUpdaterCheckResult();
+                toast('已完成上游版本检查');
+            } catch (e) {
+                toast(e.message, true);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '检查最新版本';
+            }
+        });
+        $('#triggerCfUpdateBtn').addEventListener('click', async () => {
+            const currentPassword = $('#updaterPassInput').value;
+            if (!currentPassword) return toast('请先输入当前管理员密码进行身份确认', true);
+            if (!confirm('确认同步上游仓库并触发 Cloudflare 重新构建部署？')) return;
+            const btn = $('#triggerCfUpdateBtn');
+            btn.disabled = true;
+            try {
+                const res = await request('updater.php?action=trigger_cf_update', {
+                    method: 'POST',
+                    json: { current_password: currentPassword },
+                });
+                $('#updaterPassInput').value = '';
+                toast(res.message);
+                await loadDeployRuns().catch(() => {});
+                startDeployPolling();
+            } catch (e) {
+                toast(e.message, true);
+            } finally {
+                btn.disabled = !(updaterState.status && updaterState.status.cf_one_click_ready);
+            }
+        });
+        $('#refreshDeployStatusBtn').addEventListener('click', () => {
+            loadDeployRuns().then(() => toast('部署工作流状态已更新')).catch((e) => toast(e.message, true));
+        });
+        $('#applyPhpReleaseBtn').addEventListener('click', async () => {
+            const currentPassword = $('#updaterPassInput').value;
+            if (!currentPassword) return toast('请先输入当前管理员密码进行身份确认', true);
+            if (!confirm('确认从 GitHub Release 拉取最新更新包并覆盖程序文件？（.env/storage/uploads 将自动保留，并在更新前自动备份当前代码）')) return;
+            const btn = $('#applyPhpReleaseBtn');
+            btn.disabled = true;
+            try {
+                const res = await request('updater.php?action=apply_release', {
+                    method: 'POST',
+                    json: { current_password: currentPassword },
+                });
+                $('#updaterPassInput').value = '';
+                toast(res.message);
+                await loadUpdaterStatus();
+            } catch (e) {
+                toast(e.message, true);
+            } finally {
+                renderUpdaterStatus();
+            }
+        });
+        $('#uploadPhpZipBtn').addEventListener('click', () => {
+            if (!$('#updaterPassInput').value) {
+                toast('请先填写当前管理员密码后再选择更新包', true);
+                return;
+            }
+            $('#phpUpdateZipInput').click();
+        });
+        $('#phpUpdateZipInput').addEventListener('change', async () => {
+            const f = $('#phpUpdateZipInput').files[0];
+            if (!f) return;
+            const currentPassword = $('#updaterPassInput').value;
+            if (!currentPassword) {
+                $('#phpUpdateZipInput').value = '';
+                return toast('请先输入当前管理员密码', true);
+            }
+            if (!confirm(`确认使用上传的更新包 "${f.name}" 更新当前站点程序文件？`)) {
+                $('#phpUpdateZipInput').value = '';
+                return;
+            }
+            const fd = new FormData();
+            fd.append('package', f);
+            fd.append('current_password', currentPassword);
+            fd.append('csrf_token', csrfToken);
+            try {
+                const res = await request('updater.php?action=apply_zip', { method: 'POST', body: fd });
+                $('#updaterPassInput').value = '';
+                toast(res.message);
+                await loadUpdaterStatus();
+            } catch (e) {
+                toast(e.message, true);
+            }
+            $('#phpUpdateZipInput').value = '';
+        });
+        $('#phpUpdaterBackupsList').addEventListener('click', async (e) => {
+            if (!e.target.classList.contains('upd-rollback-btn')) return;
+            const row = e.target.closest('[data-upd-bk]');
+            if (!row) return;
+            const backupId = row.getAttribute('data-upd-bk');
+            const currentPassword = $('#updaterPassInput').value;
+            if (!currentPassword) return toast('请先输入当前管理员密码进行身份确认', true);
+            if (!confirm(`确认回滚程序文件到备份 ${backupId}？`)) return;
+            try {
+                const res = await request('updater.php?action=rollback', {
+                    method: 'POST',
+                    json: { backup_id: backupId, current_password: currentPassword },
+                });
+                $('#updaterPassInput').value = '';
+                toast(res.message);
+                await loadUpdaterStatus();
+            } catch (err) {
+                toast(err.message, true);
+            }
         });
     }
 

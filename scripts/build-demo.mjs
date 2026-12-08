@@ -540,6 +540,61 @@ function buildDemoMockJs() {
         if (ep === 'save-background.php') return jsonRes({ success: true, message: '演示环境背景已模拟保存', data: { bg_mode: 'default', bg_image: '' } });
         if (ep === 'private-media.php') return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#2d213c"/><text x="60" y="45" fill="#efbdff" font-size="12" text-anchor="middle">Demo Image</text></svg>', { status: 200, headers: { 'Content-Type': 'image/svg+xml' } });
         if (ep === 'logout.php') return jsonRes({ success: true, message: '已退出演示后台' });
+        if (ep === 'updater.php') {
+            if (action === 'status') {
+                return jsonRes({
+                    success: true,
+                    data: {
+                        runtime: 'cloudflare',
+                        current_version: '1.5.0',
+                        upstream_repo: 'XiGuaOhh/LiquidHome',
+                        github_repo: 'demo-user/LiquidHome',
+                        github_repo_valid: true,
+                        has_github_token: true,
+                        deploy_workflow: 'deploy-cloudflare.yml',
+                        cf_one_click_ready: true,
+                        web_updater_enabled: false,
+                        writable_ok: false,
+                        zip_extension_ok: false,
+                        can_rollback: false,
+                        backups: []
+                    }
+                });
+            }
+            if (action === 'check') {
+                return jsonRes({
+                    success: true,
+                    data: {
+                        source: 'release',
+                        upstream_repo: 'XiGuaOhh/LiquidHome',
+                        current_version: '1.5.0',
+                        latest_version: '1.5.0',
+                        tag_name: 'v1.5.0',
+                        release_name: 'LiquidHome v1.5.0（静态演示）',
+                        release_notes: '在线更新中心已就绪（静态沙盒演示模式不会真实触发 GitHub API）。',
+                        published_at: '2026-12-09T00:00:00Z',
+                        html_url: 'https://github.com/XiGuaOhh/LiquidHome/releases',
+                        has_checksum: true,
+                        has_update: false
+                    }
+                });
+            }
+            if (action === 'deploy_status') {
+                return jsonRes({
+                    success: true,
+                    data: {
+                        configured: true,
+                        github_repo: 'demo-user/LiquidHome',
+                        deploy_workflow: 'deploy-cloudflare.yml',
+                        actions_url: 'https://github.com/XiGuaOhh/LiquidHome/actions',
+                        runs: [
+                            { id: 1001, status: 'completed', conclusion: 'success', event: 'workflow_dispatch', head_sha: '5abd156', created_at: '2026-12-09T00:00:00Z', updated_at: '2026-12-09T00:01:20Z', html_url: 'https://github.com/XiGuaOhh/LiquidHome/actions' }
+                        ]
+                    }
+                });
+            }
+            return jsonRes({ success: true, message: '演示环境已模拟触发同步与 Cloudflare 部署' });
+        }
 
         if (ep === 'api.php') {
             if (action === 'get_content' || action === 'get_admin_content') return jsonRes({ success: true, data: await getStore('content') });
