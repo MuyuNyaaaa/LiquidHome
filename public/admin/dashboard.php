@@ -119,6 +119,15 @@ $pageNonce = lh_admin_page_nonce();
                     <p class="lh-card-desc">确认隔离存储目录、上传目录权限及 PHP 核心扩展状态。</p>
                     <div class="lh-env-grid" id="envChecks"></div>
                 </div>
+                <div class="lh-card">
+                    <div class="lh-row" style="justify-content:space-between;align-items:center;gap:12px;">
+                        <div>
+                            <h2 class="lh-card-title" style="margin:0;">🎁 免费申领专属子域名（*.kipfel.fans）</h2>
+                            <p class="lh-card-desc" style="margin:6px 0 0;">使用 LiquidHome 原版或二次开发搭建主页，凭 GitHub 账号即可免费注册 1 个 <code>你的名字.kipfel.fans</code> 二级域名并自助管理 A / AAAA / CNAME / TXT 解析（适合 PHP/服务器部署及支持自定义域名的托管平台；Cloudflare Workers 跨账号 CNAME 指向 <code>*.workers.dev</code> 受平台 Error 1014 限制）。</p>
+                        </div>
+                        <a class="lh-btn lh-btn-primary lh-btn-sm" href="https://kipfel.fans" target="_blank" rel="noopener noreferrer" style="white-space:nowrap;">前往 kipfel.fans 免费申请 ↗</a>
+                    </div>
+                </div>
             </section>
 
             <!-- 2. 站点与外观 -->

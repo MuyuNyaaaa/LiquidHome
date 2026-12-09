@@ -2,6 +2,12 @@
 
 下载并解压源码。下文的「项目目录」是包含 `docker-compose.yml` 和 `public/` 的那一级目录。[下载源码 ZIP](https://github.com/XiGuaOhh/LiquidHome/archive/refs/heads/main.zip)
 
+> [!TIP]
+> **没有域名？可免费领一个 `你的名字.kipfel.fans`！**（支持 LiquidHome 原版与二改项目）
+> 1. 打开 **[https://kipfel.fans](https://kipfel.fans)**，用 GitHub 账号一键登录即可免费申领 **1 个**专属二级域名；
+> 2. 在分发面板添加一条指向你服务器公网 IP 的 `A`（或 `AAAA`）记录，立即生效；
+> 3. 在下方完成安装并配好 HTTPS 反代后，回分发面板点一次 **「立即验证」** 即可（深度二改站可填写仓库地址由站长豁免）。
+
 ## Docker Compose
 
 适合已经安装 Docker 和 Compose 的电脑或服务器。选 SQLite 就能用单个容器运行。

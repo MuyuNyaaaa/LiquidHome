@@ -27,6 +27,10 @@ Cloudflare 免费赠送的 `*.workers.dev` 子域名在中国大陆部分地区�
 2. 打开 **Cloudflare 控制台 -> Workers & Pages -> `liquid-home` -> 设置（Settings）-> 域与路由（Domains & Routes）**。
 3. 点击 **添加 -> 自定义域（Custom domain）**，填入例如 `home.你的域名.com`，Cloudflare 会自动签发免费 HTTPS 证书，通常 1 分钟生效。
 
+> [!TIP]
+> **没有个人域名？** 本项目同时提供 **[https://kipfel.fans](https://kipfel.fans)** 免费二级域名自助分发（凭 GitHub 账号每人可免费申领 **1 个** `你的名字.kipfel.fans`，支持原版与二改）。
+> 需注意由于 Cloudflare 平台禁止跨账号直接 `CNAME` 指向 `*.workers.dev`（会触发 Error 1014），`kipfel.fans` 更适合改用 **[服务器 / Docker / 1Panel 部署](php-deploy.md)** 或其他支持自定义域名的托管平台时绑定；使用 Cloudflare Workers 模式仍需绑定托管在自己 Cloudflare 账号下的域名。
+
 ---
 
 ## 三、环境变量（在 Cloudflare Worker 控制台设置）
