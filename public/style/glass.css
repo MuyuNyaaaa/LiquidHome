@@ -745,7 +745,10 @@ html body :is(.migrated-section .post-item, .social-posts .social-post-card, .ar
     box-shadow: var(--g-lq-shadow) !important;
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important; clip-path: none !important;
 }
-html body .comms-card { padding: clamp(18px, 3vw, 32px) !important; }
+html body :is(.comms-card, .replies-card) { padding: clamp(20px, 3vw, 32px) !important; box-sizing: border-box !important; overflow: hidden; }
+html body .replies-card .migrated-section-heading { margin-bottom: 14px; }
+html body .replies-card .page-eyebrow { margin-bottom: 8px; }
+html body .replies-card .replies-empty { padding: 18px 12px; }
 html body :is(.social-posts .social-post-card, .migrated-section .post-item, .archive-post-card, .wall-card, .album-cover, .photo-item) { transition: transform .55s var(--g-spring), box-shadow .3s var(--g-ease) !important; }
 @media (hover: hover) and (pointer: fine) {
     html body :is(.social-posts .social-post-card, .migrated-section .post-item, .archive-post-card, .wall-card):hover { transform: translateY(-4px); box-shadow: inset 0 1px 0 var(--g-rim), var(--g-shadow-lg) !important; }

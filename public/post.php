@@ -52,7 +52,7 @@ header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-sr
     <script src="js/pwa.js?v=20261013-3" defer></script>
 
     <link rel="stylesheet" href="style/glass-tokens.css?v=20261208-1">
-    <link rel="stylesheet" href="style/glass.css?v=20261209-2">
+    <link rel="stylesheet" href="style/glass.css?v=20261209-3">
     <script src="js/i18n.js?v=20261209-1" defer></script>
     <script src="js/glass.js?v=20261209-2" defer></script>
 </head>

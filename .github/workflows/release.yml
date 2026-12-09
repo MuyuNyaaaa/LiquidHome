@@ -25,7 +25,7 @@ jobs:
           ZIP_NAME="LiquidHome-${TAG_NAME}.zip"
           rm -rf "$PKG_DIR" "$ZIP_NAME" SHA256SUMS.txt
           mkdir -p "$PKG_DIR"
-          for item in app public worker docs scripts storage.example .env.example .htaccess package.json package-lock.json wrangler.jsonc tsconfig.json README.md LICENSE; do
+          for item in app public worker docs scripts storage.example .env.example .htaccess package.json package-lock.json wrangler.jsonc tsconfig.json README.md CHANGELOG.md LICENSE; do
             if [ -e "$item" ]; then
               cp -a "$item" "$PKG_DIR/"
             fi
@@ -37,10 +37,39 @@ jobs:
           sha256sum "$ZIP_NAME" > SHA256SUMS.txt
           ls -lh "$ZIP_NAME" SHA256SUMS.txt
 
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+          tag = os.environ["TAG_NAME"]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8") if pathlib.Path("CHANGELOG.md").exists() else ""
+          pattern = rf"(?ms)^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+          m = re.search(pattern, text)
+          body = m.group(1).strip() if m else ""
+          out_path = pathlib.Path("RELEASE_NOTES.md")
+          if body:
+              repo_slug = os.environ.get("GITHUB_REPOSITORY", "XiGuaOhh/LiquidHome")
+              compare_line = f"\n\n---\n- GitHub 标签对比与文件列表：[查看变更](https://github.com/{repo_slug}/releases/tag/{tag})"
+              out_path.write_text(body + compare_line + "\n", encoding="utf-8")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                  fh.write("has_notes=true\n")
+          else:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                  fh.write("has_notes=false\n")
+          PY
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
+          HAS_NOTES: ${{ steps.notes.outputs.has_notes }}
         run: |
           ZIP_NAME="LiquidHome-${TAG_NAME}.zip"
-          gh release create "$TAG_NAME" "$ZIP_NAME" SHA256SUMS.txt --title "LiquidHome ${TAG_NAME}" --generate-notes
+          if [ "$HAS_NOTES" = "true" ] && [ -s RELEASE_NOTES.md ]; then
+            gh release create "$TAG_NAME" "$ZIP_NAME" SHA256SUMS.txt --title "LiquidHome ${TAG_NAME}" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$TAG_NAME" "$ZIP_NAME" SHA256SUMS.txt --title "LiquidHome ${TAG_NAME}" --generate-notes
+          fi

@@ -253,48 +253,134 @@ function lh_updater_http_get(string $url, int $maxBytes = 2097152, int $timeout 
     return ['status' => $status, 'body' => $body];
 }
 
+function lh_updater_classify_level(string $text): string
+{
+    if (preg_match('/(?:安全修复|漏洞|安全加固|路径穿越|security|vulnerability|cve-\d+|xss|ssrf|csrf)/iu', $text)) {
+        return 'security';
+    }
+    if (preg_match('/(?:重要修复|重要更新|数据安全|死锁|回滚|崩溃|critical|hotfix|breaking)/iu', $text)) {
+        return 'important';
+    }
+    return 'normal';
+}
+
+function lh_updater_build_advisory(string $level, bool $hasUpdate, int $skippedCount): string
+{
+    if (!$hasUpdate) {
+        return '';
+    }
+    $countText = $skippedCount > 1 ? "（跨越 {$skippedCount} 个版本）" : '';
+    if ($level === 'security') {
+        return "⚠️ 强烈建议立即更新{$countText}：包含安全漏洞或安全加固修复。更新前建议先点击「一键生成整站数据备份」。";
+    }
+    if ($level === 'important') {
+        return "🟠 建议尽快更新{$countText}：包含重要 Bug 或数据安全修复。更新前建议先备份整站数据。";
+    }
+    return "💡 发现新版本{$countText}：包含功能或体验改进，建议更新前先备份数据。";
+}
+
 function lh_updater_check_remote(): array
 {
-    $relUrl = 'https://api.github.com/repos/' . LH_UPSTREAM_REPO . '/releases/latest';
+    $relUrl = 'https://api.github.com/repos/' . LH_UPSTREAM_REPO . '/releases?per_page=15';
     $res = lh_updater_http_get($relUrl, 2 * 1024 * 1024, 12);
 
     if ($res['status'] === 200) {
-        $rel = json_decode($res['body'], true);
-        if (is_array($rel) && !empty($rel['tag_name'])) {
-            $tag = (string) $rel['tag_name'];
-            $latestVersion = ltrim($tag, 'vV');
-            $assets = is_array($rel['assets'] ?? null) ? $rel['assets'] : [];
-            $zipAsset = null;
-            $shaAsset = null;
-            foreach ($assets as $a) {
-                $name = (string) ($a['name'] ?? '');
-                if ($zipAsset === null && str_ends_with(strtolower($name), '.zip') && !str_starts_with($name, '.')) {
-                    $zipAsset = $a;
-                } elseif ($name === 'SHA256SUMS.txt') {
-                    $shaAsset = $a;
+        $rawList = json_decode($res['body'], true);
+        if (is_array($rawList)) {
+            $stable = [];
+            foreach ($rawList as $r) {
+                if (!is_array($r) || !empty($r['draft']) || !empty($r['prerelease']) || empty($r['tag_name'])) {
+                    continue;
                 }
+                $tag = (string) $r['tag_name'];
+                $ver = ltrim($tag, 'vV');
+                if (!lh_updater_parse_semver($ver)['valid']) {
+                    continue;
+                }
+                $stable[] = ['raw' => $r, 'tag' => $tag, 'version' => $ver];
             }
-            return [
-                'source' => 'release',
-                'upstream_repo' => LH_UPSTREAM_REPO,
-                'current_version' => LH_APP_VERSION,
-                'latest_version' => $latestVersion,
-                'tag_name' => $tag,
-                'release_name' => (string) ($rel['name'] ?? $tag),
-                'release_notes' => lh_limit_str((string) ($rel['body'] ?? ''), 2500),
-                'published_at' => (string) ($rel['published_at'] ?? ''),
-                'html_url' => (string) ($rel['html_url'] ?? 'https://github.com/' . LH_UPSTREAM_REPO . '/releases'),
-                'zip_asset_name' => $zipAsset ? (string) ($zipAsset['name'] ?? '') : '',
-                'zip_download_url' => $zipAsset ? (string) ($zipAsset['browser_download_url'] ?? '') : '',
-                'zip_asset_size' => $zipAsset ? (int) ($zipAsset['size'] ?? 0) : 0,
-                'checksum_url' => $shaAsset ? (string) ($shaAsset['browser_download_url'] ?? '') : '',
-                'has_checksum' => $shaAsset !== null,
-                'has_update' => lh_updater_compare_version($latestVersion, LH_APP_VERSION) > 0,
-            ];
+            usort($stable, static fn(array $a, array $b): int => lh_updater_compare_version($b['version'], $a['version']));
+
+            if ($stable) {
+                $top = $stable[0];
+                $rel = $top['raw'];
+                $tag = $top['tag'];
+                $latestVersion = $top['version'];
+                $assets = is_array($rel['assets'] ?? null) ? $rel['assets'] : [];
+                $zipAsset = null;
+                $shaAsset = null;
+                foreach ($assets as $a) {
+                    $name = (string) ($a['name'] ?? '');
+                    if ($zipAsset === null && str_ends_with(strtolower($name), '.zip') && !str_starts_with($name, '.')) {
+                        $zipAsset = $a;
+                    } elseif ($name === 'SHA256SUMS.txt') {
+                        $shaAsset = $a;
+                    }
+                }
+
+                $pending = [];
+                foreach ($stable as $item) {
+                    if (lh_updater_compare_version($item['version'], LH_APP_VERSION) > 0) {
+                        $notes = lh_limit_str((string) ($item['raw']['body'] ?? ''), 1200);
+                        $pending[] = [
+                            'tag_name' => $item['tag'],
+                            'version' => $item['version'],
+                            'name' => (string) ($item['raw']['name'] ?? $item['tag']),
+                            'published_at' => (string) ($item['raw']['published_at'] ?? ''),
+                            'html_url' => (string) ($item['raw']['html_url'] ?? 'https://github.com/' . LH_UPSTREAM_REPO . '/releases/tag/' . rawurlencode($item['tag'])),
+                            'level' => lh_updater_classify_level((string) ($item['raw']['name'] ?? '') . "\n" . $notes),
+                            'notes' => $notes,
+                        ];
+                        if (count($pending) >= 10) {
+                            break;
+                        }
+                    }
+                }
+
+                $hasUpdate = lh_updater_compare_version($latestVersion, LH_APP_VERSION) > 0;
+                $latestNotes = lh_limit_str((string) ($rel['body'] ?? ''), 2500);
+                $updateLevel = lh_updater_classify_level((string) ($rel['name'] ?? '') . "\n" . $latestNotes);
+                if ($pending) {
+                    $updateLevel = 'normal';
+                    foreach ($pending as $p) {
+                        if ($p['level'] === 'security') {
+                            $updateLevel = 'security';
+                            break;
+                        }
+                        if ($p['level'] === 'important') {
+                            $updateLevel = 'important';
+                        }
+                    }
+                }
+
+                return [
+                    'source' => 'release',
+                    'upstream_repo' => LH_UPSTREAM_REPO,
+                    'current_version' => LH_APP_VERSION,
+                    'latest_version' => $latestVersion,
+                    'tag_name' => $tag,
+                    'release_name' => (string) ($rel['name'] ?? $tag),
+                    'release_notes' => $latestNotes,
+                    'published_at' => (string) ($rel['published_at'] ?? ''),
+                    'html_url' => (string) ($rel['html_url'] ?? 'https://github.com/' . LH_UPSTREAM_REPO . '/releases'),
+                    'zip_asset_name' => $zipAsset ? (string) ($zipAsset['name'] ?? '') : '',
+                    'zip_download_url' => $zipAsset ? (string) ($zipAsset['browser_download_url'] ?? '') : '',
+                    'zip_asset_size' => $zipAsset ? (int) ($zipAsset['size'] ?? 0) : 0,
+                    'checksum_url' => $shaAsset ? (string) ($shaAsset['browser_download_url'] ?? '') : '',
+                    'has_checksum' => $shaAsset !== null,
+                    'has_update' => $hasUpdate,
+                    'update_level' => $updateLevel,
+                    'advisory' => lh_updater_build_advisory($updateLevel, $hasUpdate, count($pending) ?: ($hasUpdate ? 1 : 0)),
+                    'backup_recommended' => $hasUpdate,
+                    'skipped_count' => count($pending),
+                    'compare_url' => $hasUpdate ? 'https://github.com/' . LH_UPSTREAM_REPO . '/compare/v' . rawurlencode(LH_APP_VERSION) . '...' . rawurlencode($tag) : '',
+                    'pending_releases' => $pending,
+                ];
+            }
         }
     }
 
-    if ($res['status'] === 404) {
+    if ($res['status'] === 404 || $res['status'] === 200) {
         $commitRes = lh_updater_http_get('https://api.github.com/repos/' . LH_UPSTREAM_REPO . '/commits/main', 1024 * 1024, 12);
         if ($commitRes['status'] === 200) {
             $c = json_decode($commitRes['body'], true);
@@ -313,6 +399,12 @@ function lh_updater_check_remote(): array
                 'commit_short' => substr($sha, 0, 7),
                 'has_checksum' => false,
                 'has_update' => false,
+                'update_level' => 'normal',
+                'advisory' => '',
+                'backup_recommended' => false,
+                'skipped_count' => 0,
+                'compare_url' => '',
+                'pending_releases' => [],
             ];
         }
     }

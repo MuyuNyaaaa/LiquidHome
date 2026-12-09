@@ -316,6 +316,12 @@ if (lh_updater_enabled() !== false) {
 if (lh_updater_compare_version('1.6.0', '1.5.0') !== 1 || lh_updater_compare_version('1.5.0', '1.5.0') !== 0) {
     fwrite(STDERR, "FAIL lh_updater_compare_version invalid\\n"); exit(20);
 }
+if (lh_updater_classify_level('Fix SSRF 安全漏洞') !== 'security' || lh_updater_classify_level('重要更新：修复死锁') !== 'important' || lh_updater_classify_level('样式微调') !== 'normal') {
+    fwrite(STDERR, "FAIL lh_updater_classify_level invalid\\n"); exit(24);
+}
+if (strpos(lh_updater_build_advisory('security', true, 2), '强烈建议立即更新') === false || lh_updater_build_advisory('security', false, 0) !== '') {
+    fwrite(STDERR, "FAIL lh_updater_build_advisory invalid\\n"); exit(25);
+}
 $travCaught = false;
 $tSize = 0; $tCount = 0;
 try {
@@ -969,7 +975,7 @@ async function runDriverSuite(driver) {
     const updStatusRes = await admin.request('GET', '/admin/updater.php?action=status');
     assert.equal(updStatusRes.status, 200);
     assert.equal(updStatusRes.json().data.runtime, 'php');
-    assert.equal(updStatusRes.json().data.current_version, '1.5.1');
+    assert.equal(updStatusRes.json().data.current_version, '1.5.2');
     assert.equal(updStatusRes.json().data.web_updater_enabled, false);
     assert.equal((await admin.request('POST', '/admin/updater.php?action=apply_release', {
         json: { current_password: 'StrongPass!2026' },

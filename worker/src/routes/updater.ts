@@ -97,6 +97,29 @@ async function fetchGithubJson(url: string, init: RequestInit = {}): Promise<{ o
     }
 }
 
+function classifyReleaseLevel(text: string): 'security' | 'important' | 'normal' {
+    const s = String(text || '');
+    if (/(?:安全修复|漏洞|安全加固|路径穿越|security|vulnerability|cve-\d+|xss|ssrf|csrf)/i.test(s)) {
+        return 'security';
+    }
+    if (/(?:重要修复|重要更新|数据安全|死锁|回滚|崩溃|critical|hotfix|breaking)/i.test(s)) {
+        return 'important';
+    }
+    return 'normal';
+}
+
+function buildUpdateAdvisory(level: 'security' | 'important' | 'normal', hasUpdate: boolean, skippedCount: number): string {
+    if (!hasUpdate) return '';
+    const countText = skippedCount > 1 ? `（跨越 ${skippedCount} 个版本）` : '';
+    if (level === 'security') {
+        return `⚠️ 强烈建议立即更新${countText}：包含安全漏洞或安全加固修复。执行前建议先在下方点击一次「一键生成整站数据备份」。`;
+    }
+    if (level === 'important') {
+        return `🟠 建议尽快更新${countText}：包含重要 Bug 或数据安全修复。更新前建议先备份数据以防万一。`;
+    }
+    return `💡 发现新版本${countText}：包含功能或体验改进，建议更新前先一键生成整站数据备份。`;
+}
+
 async function checkRemoteFallbackWithoutApi(): Promise<Record<string, unknown> | null> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
@@ -113,6 +136,7 @@ async function checkRemoteFallbackWithoutApi(): Promise<Record<string, unknown> 
             if (m && m[1]) {
                 const tagName = decodeURIComponent(m[1]);
                 const latestVersion = tagName.replace(/^v/i, '');
+                const hasUpdate = compareVersions(latestVersion, LH_APP_VERSION) > 0;
                 return {
                     source: 'release',
                     upstream_repo: UPSTREAM_SLUG,
@@ -126,7 +150,13 @@ async function checkRemoteFallbackWithoutApi(): Promise<Record<string, unknown> 
                     zip_asset_name: '',
                     zip_asset_size: 0,
                     has_checksum: false,
-                    has_update: compareVersions(latestVersion, LH_APP_VERSION) > 0,
+                    has_update: hasUpdate,
+                    update_level: 'important',
+                    advisory: hasUpdate ? buildUpdateAdvisory('important', true, 1) : '',
+                    backup_recommended: hasUpdate,
+                    skipped_count: hasUpdate ? 1 : 0,
+                    compare_url: hasUpdate ? `https://github.com/${UPSTREAM_SLUG}/compare/v${encodeURIComponent(LH_APP_VERSION)}...${encodeURIComponent(tagName)}` : '',
+                    pending_releases: [],
                 };
             }
         }
@@ -139,6 +169,7 @@ async function checkRemoteFallbackWithoutApi(): Promise<Record<string, unknown> 
             const pkg = await rawPkgRes.json().catch(() => null) as { version?: unknown } | null;
             const ver = typeof pkg?.version === 'string' ? pkg.version.trim().replace(/^v/i, '') : '';
             if (ver) {
+                const hasUpdate = compareVersions(ver, LH_APP_VERSION) > 0;
                 return {
                     source: 'release',
                     upstream_repo: UPSTREAM_SLUG,
@@ -152,7 +183,13 @@ async function checkRemoteFallbackWithoutApi(): Promise<Record<string, unknown> 
                     zip_asset_name: '',
                     zip_asset_size: 0,
                     has_checksum: false,
-                    has_update: compareVersions(ver, LH_APP_VERSION) > 0,
+                    has_update: hasUpdate,
+                    update_level: 'normal',
+                    advisory: hasUpdate ? buildUpdateAdvisory('normal', true, 1) : '',
+                    backup_recommended: hasUpdate,
+                    skipped_count: hasUpdate ? 1 : 0,
+                    compare_url: '',
+                    pending_releases: [],
                 };
             }
         }
@@ -164,34 +201,81 @@ async function checkRemoteFallbackWithoutApi(): Promise<Record<string, unknown> 
 
 async function checkRemoteUpstream(token?: string): Promise<Record<string, unknown>> {
     const headers = buildGithubHeaders(token);
-    const relRes = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${UPSTREAM_SLUG}/releases/latest`, { headers });
+    const listRes = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${UPSTREAM_SLUG}/releases?per_page=15`, { headers });
 
-    if (relRes.ok && relRes.data && typeof relRes.data.tag_name === 'string') {
-        const rel = relRes.data;
-        const latestVersion = String(rel.tag_name).replace(/^v/i, '');
-        const assets = Array.isArray(rel.assets) ? rel.assets : [];
-        const zipAsset = assets.find((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.zip') && !a.name.startsWith('.'));
-        const shaAsset = assets.find((a: any) => a?.name === 'SHA256SUMS.txt');
+    if (listRes.ok && Array.isArray(listRes.data)) {
+        const stable = listRes.data
+            .filter((r: any) => r && !r.draft && !r.prerelease && typeof r.tag_name === 'string')
+            .map((r: any) => ({
+                raw: r,
+                tag: String(r.tag_name),
+                version: String(r.tag_name).replace(/^v/i, ''),
+            }))
+            .filter((x) => parseSemver(x.version).valid)
+            .sort((a, b) => compareVersions(b.version, a.version));
 
-        return {
-            source: 'release',
-            upstream_repo: UPSTREAM_SLUG,
-            current_version: LH_APP_VERSION,
-            latest_version: latestVersion,
-            tag_name: rel.tag_name,
-            release_name: String(rel.name || rel.tag_name),
-            release_notes: limitStr(rel.body || '', 2500),
-            published_at: String(rel.published_at || ''),
-            html_url: String(rel.html_url || `https://github.com/${UPSTREAM_SLUG}/releases`),
-            zip_asset_name: zipAsset ? String(zipAsset.name) : '',
-            zip_asset_size: zipAsset ? Number(zipAsset.size || 0) : 0,
-            has_checksum: Boolean(shaAsset),
-            has_update: compareVersions(latestVersion, LH_APP_VERSION) > 0,
-        };
+        if (stable.length > 0) {
+            const top = stable[0];
+            const rel = top.raw;
+            const latestVersion = top.version;
+            const assets = Array.isArray(rel.assets) ? rel.assets : [];
+            const zipAsset = assets.find((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.zip') && !a.name.startsWith('.'));
+            const shaAsset = assets.find((a: any) => a?.name === 'SHA256SUMS.txt');
+
+            const pendingReleases = stable
+                .filter((x) => compareVersions(x.version, LH_APP_VERSION) > 0)
+                .slice(0, 10)
+                .map((x) => {
+                    const notes = limitStr(x.raw.body || '', 1200);
+                    return {
+                        tag_name: x.tag,
+                        version: x.version,
+                        name: String(x.raw.name || x.tag),
+                        published_at: String(x.raw.published_at || ''),
+                        html_url: String(x.raw.html_url || `https://github.com/${UPSTREAM_SLUG}/releases/tag/${encodeURIComponent(x.tag)}`),
+                        level: classifyReleaseLevel(`${x.raw.name || ''}\n${notes}`),
+                        notes,
+                    };
+                });
+
+            const hasUpdate = compareVersions(latestVersion, LH_APP_VERSION) > 0;
+            const latestNotes = limitStr(rel.body || '', 2500);
+            const latestLevel = classifyReleaseLevel(`${rel.name || ''}\n${latestNotes}`);
+            let updateLevel: 'security' | 'important' | 'normal' = latestLevel;
+            if (pendingReleases.length > 0) {
+                if (pendingReleases.some((p) => p.level === 'security')) updateLevel = 'security';
+                else if (pendingReleases.some((p) => p.level === 'important')) updateLevel = 'important';
+                else updateLevel = 'normal';
+            }
+
+            return {
+                source: 'release',
+                upstream_repo: UPSTREAM_SLUG,
+                current_version: LH_APP_VERSION,
+                latest_version: latestVersion,
+                tag_name: top.tag,
+                release_name: String(rel.name || top.tag),
+                release_notes: latestNotes,
+                published_at: String(rel.published_at || ''),
+                html_url: String(rel.html_url || `https://github.com/${UPSTREAM_SLUG}/releases`),
+                zip_asset_name: zipAsset ? String(zipAsset.name) : '',
+                zip_asset_size: zipAsset ? Number(zipAsset.size || 0) : 0,
+                has_checksum: Boolean(shaAsset),
+                has_update: hasUpdate,
+                update_level: updateLevel,
+                advisory: buildUpdateAdvisory(updateLevel, hasUpdate, pendingReleases.length || (hasUpdate ? 1 : 0)),
+                backup_recommended: hasUpdate,
+                skipped_count: pendingReleases.length,
+                compare_url: hasUpdate
+                    ? `https://github.com/${UPSTREAM_SLUG}/compare/v${encodeURIComponent(LH_APP_VERSION)}...${encodeURIComponent(top.tag)}`
+                    : '',
+                pending_releases: pendingReleases,
+            };
+        }
     }
 
     // 上游尚未发布正式 Release 时，回退查询 main 分支最新提交
-    if (relRes.status === 404) {
+    if (listRes.status === 404 || (listRes.ok && Array.isArray(listRes.data))) {
         const commitRes = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${UPSTREAM_SLUG}/commits/main`, { headers });
         if (commitRes.ok && commitRes.data?.sha) {
             const c = commitRes.data;
@@ -210,18 +294,24 @@ async function checkRemoteUpstream(token?: string): Promise<Record<string, unkno
                 commit_short: sha.slice(0, 7),
                 has_checksum: false,
                 has_update: false,
+                update_level: 'normal',
+                advisory: '',
+                backup_recommended: false,
+                skipped_count: 0,
+                compare_url: '',
+                pending_releases: [],
             };
         }
     }
 
-    if (relRes.status === 403 || relRes.status === 429) {
+    if (listRes.status === 403 || listRes.status === 429) {
         const fallback = await checkRemoteFallbackWithoutApi();
         if (fallback) {
             return fallback;
         }
         throw new Error('GitHub API 请求达到限额，请稍后再试或配置 GITHUB_UPDATE_TOKEN。');
     }
-    throw new Error(`检查上游更新失败：${relRes.message}`);
+    throw new Error(`检查上游更新失败：${listRes.message}`);
 }
 
 export async function handleUpdater(req: Request, env: Env): Promise<Response> {

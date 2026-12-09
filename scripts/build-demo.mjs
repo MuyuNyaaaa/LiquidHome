@@ -546,7 +546,7 @@ function buildDemoMockJs() {
                     success: true,
                     data: {
                         runtime: 'cloudflare',
-                        current_version: '1.5.1',
+                        current_version: '1.5.2',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
                         github_repo: 'demo-user/LiquidHome',
                         github_repo_valid: true,
@@ -567,15 +567,21 @@ function buildDemoMockJs() {
                     data: {
                         source: 'release',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
-                        current_version: '1.5.1',
-                        latest_version: '1.5.1',
-                        tag_name: 'v1.5.1',
-                        release_name: 'LiquidHome v1.5.1（静态演示）',
-                        release_notes: '在线更新中心已就绪（静态沙盒演示模式不会真实触发 GitHub API）。',
+                        current_version: '1.5.2',
+                        latest_version: '1.5.2',
+                        tag_name: 'v1.5.2',
+                        release_name: 'LiquidHome v1.5.2（静态演示）',
+                        release_notes: '包含更新日志汇总与安全告警、VRChat 状态显示优化、联系页回复卡片布局修复。',
                         published_at: '2026-12-09T00:00:00Z',
                         html_url: 'https://github.com/XiGuaOhh/LiquidHome/releases',
                         has_checksum: true,
-                        has_update: false
+                        has_update: false,
+                        update_level: 'important',
+                        advisory: '',
+                        backup_recommended: false,
+                        skipped_count: 0,
+                        compare_url: '',
+                        pending_releases: []
                     }
                 });
             }

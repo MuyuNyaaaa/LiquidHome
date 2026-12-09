@@ -2929,7 +2929,7 @@
         if (!st) return;
 
         const isCf = st.runtime === 'cloudflare';
-        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.1')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
+        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.2')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
 
         $('#updaterCfBox').hidden = !isCf;
         $('#updaterPhpBox').hidden = isCf;
@@ -2975,20 +2975,65 @@
     function renderUpdaterCheckResult() {
         const chk = updaterState.check;
         if (!chk) return;
+        const banner = $('#updaterAdvisoryBanner');
+        const pendingBox = $('#updaterPendingList');
         const safeLink = safeGithubUrl(chk.html_url);
+        const safeCompare = safeGithubUrl(chk.compare_url);
         const linkHtml = safeLink ? `<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">在 GitHub 查看 ↗</a>` : '';
+        const compareHtml = safeCompare ? `<a href="${esc(safeCompare)}" target="_blank" rel="noopener noreferrer">对比源码差异 ↗</a>` : '';
+
+        if (chk.advisory) {
+            const lvl = chk.update_level || 'normal';
+            const styleMap = {
+                security: 'background:rgba(220,38,38,.12);border:1px solid rgba(220,38,38,.38);color:#991b1b;',
+                important: 'background:rgba(217,119,6,.12);border:1px solid rgba(217,119,6,.36);color:#92400e;',
+                normal: 'background:rgba(37,99,235,.10);border:1px solid rgba(37,99,235,.28);color:#1e40af;',
+            };
+            banner.setAttribute('style', `${styleMap[lvl] || styleMap.normal}padding:10px 14px;border-radius:12px;margin-bottom:12px;font-size:13px;line-height:1.6;font-weight:600;`);
+            banner.textContent = chk.advisory;
+            banner.hidden = false;
+        } else {
+            banner.hidden = true;
+            banner.textContent = '';
+        }
+
         if (chk.source === 'main-branch') {
             $('#updaterCheckTitle').innerHTML = `当前跟踪上游 main 分支（最新提交：<code>${esc(chk.commit_short || '')}</code>）`;
             $('#updaterCheckMeta').innerHTML = `<span>本地版本：v${esc(chk.current_version || '')}</span><span>提交时间：${esc(chk.published_at || '')}</span>${linkHtml ? `<span>${linkHtml}</span>` : ''}`;
             $('#updaterCheckNotes').textContent = chk.release_notes || '上游尚未发布正式 Release Tag；如使用 Cloudflare 模式，可直接点击下方按钮同步 main 分支最新改进。';
+            pendingBox.innerHTML = '';
             return;
         }
         const badge = chk.has_update
             ? `<span style="color:#15803d;font-weight:600;">发现新版本 ${esc(chk.tag_name || chk.latest_version || '')}</span>`
             : `<span style="color:#4b5563;">当前已是最新正式版本（${esc(chk.tag_name || '')}）</span>`;
         $('#updaterCheckTitle').innerHTML = `${badge} — ${esc(chk.release_name || '')}`;
-        $('#updaterCheckMeta').innerHTML = `<span>当前：v${esc(chk.current_version || '')}</span><span>发布时间：${esc(chk.published_at || '')}</span><span>完整性校验：${chk.has_checksum ? '✅ SHA256SUMS.txt' : '无'}</span>${linkHtml ? `<span>${linkHtml}</span>` : ''}`;
-        $('#updaterCheckNotes').textContent = chk.release_notes || '无额外更新说明。';
+        $('#updaterCheckMeta').innerHTML = `<span>当前：v${esc(chk.current_version || '')}</span><span>发布时间：${esc(chk.published_at || '')}</span><span>完整性校验：${chk.has_checksum ? '✅ SHA256SUMS.txt' : '无'}</span>${compareHtml ? `<span>${compareHtml}</span>` : ''}${linkHtml ? `<span>${linkHtml}</span>` : ''}`;
+
+        const pending = Array.isArray(chk.pending_releases) ? chk.pending_releases : [];
+        if (chk.has_update && pending.length > 0) {
+            $('#updaterCheckNotes').textContent = `从当前 v${chk.current_version || ''} 升级到 ${chk.tag_name || ''} 共包含以下 ${pending.length} 个版本的改动报告：`;
+            const tagBadge = {
+                security: '<span style="display:inline-block;padding:1px 7px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;">安全修复</span>',
+                important: '<span style="display:inline-block;padding:1px 7px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:11px;font-weight:700;">重要更新</span>',
+                normal: '<span style="display:inline-block;padding:1px 7px;border-radius:999px;background:#e0e7ff;color:#3730a3;font-size:11px;font-weight:700;">常规更新</span>',
+            };
+            pendingBox.innerHTML = pending.map((rel) => {
+                const relUrl = safeGithubUrl(rel.html_url);
+                return `
+                    <div style="padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.35);border:1px solid rgba(15,23,42,.1);">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                            <strong style="font-size:13.5px;">${esc(rel.name || rel.tag_name || '')} ${tagBadge[rel.level] || tagBadge.normal}</strong>
+                            <span class="lh-muted" style="font-size:12px;">${esc(rel.published_at || '')}${relUrl ? ` · <a href="${esc(relUrl)}" target="_blank" rel="noopener noreferrer">详情 ↗</a>` : ''}</span>
+                        </div>
+                        <div style="white-space:pre-wrap;font-size:12.5px;line-height:1.6;">${esc(rel.notes || '无详细文字说明')}</div>
+                    </div>
+                `;
+            }).join('');
+        } else {
+            $('#updaterCheckNotes').textContent = chk.release_notes || '无额外更新说明。';
+            pendingBox.innerHTML = '';
+        }
     }
 
     function renderCfDeployRuns() {
@@ -3220,22 +3265,49 @@
         $('#refreshUpdaterBtn').addEventListener('click', () => {
             loadUpdaterStatus().then(() => toast('更新器状态已刷新')).catch((e) => toast(e.message, true));
         });
+        $('#updaterQuickBackupBtn').addEventListener('click', async () => {
+            const btn = $('#updaterQuickBackupBtn');
+            btn.disabled = true;
+            btn.textContent = '备份生成中...';
+            try {
+                const res = await request('api.php?action=export_backup', {
+                    method: 'POST',
+                    json: { note: '在线更新前备份' },
+                });
+                const fn = res.data?.filename || '';
+                const safeFile = /^[a-zA-Z0-9_.-]+$/.test(fn) ? fn : '';
+                $('#updaterQuickBackupHint').innerHTML = safeFile
+                    ? `✅ 已生成整站备份 <code>${esc(safeFile)}</code> —— <a href="api.php?action=download_backup&file=${encodeURIComponent(safeFile)}" target="_blank" rel="noopener noreferrer">点击立即下载到本地 ↗</a>`
+                    : '✅ 已生成整站数据备份（可在「内容数据备份与恢复」中下载）。';
+                toast('更新前整站数据备份已生成');
+                loadSecurity().catch(() => {});
+            } catch (e) {
+                toast(e.message, true);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '一键生成整站数据备份';
+            }
+        });
         $('#checkUpdateBtn').addEventListener('click', async () => {
             const btn = $('#checkUpdateBtn');
             btn.disabled = true;
             btn.textContent = '检查中...';
-            $('#updaterCheckTitle').innerHTML = '正在连接上游检查最新版本...';
+            $('#updaterAdvisoryBanner').hidden = true;
+            $('#updaterCheckTitle').innerHTML = '正在连接上游检查最新版本与变更报告...';
             $('#updaterCheckMeta').innerHTML = '';
             $('#updaterCheckNotes').textContent = '';
+            $('#updaterPendingList').innerHTML = '';
             try {
                 const res = await request('updater.php?action=check');
                 updaterState.check = res.data || null;
                 renderUpdaterCheckResult();
                 toast('已完成上游版本检查');
             } catch (e) {
+                $('#updaterAdvisoryBanner').hidden = true;
                 $('#updaterCheckTitle').innerHTML = `<span style="color:#b91c1c;font-weight:600;">检查失败：${esc(e.message || '请求异常')}</span>`;
                 $('#updaterCheckMeta').innerHTML = '';
                 $('#updaterCheckNotes').textContent = '若提示 GitHub API 请求达到限额，在 Worker 中配置 GITHUB_UPDATE_TOKEN 后即可解除匿名限流。';
+                $('#updaterPendingList').innerHTML = '';
                 toast(e.message, true);
             } finally {
                 btn.disabled = false;
