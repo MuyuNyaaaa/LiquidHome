@@ -1192,6 +1192,11 @@
         if (!STATUS[key]) key = 'unknown';
         return { key: key, label: STATUS[key] || '状态未知', desc: d.profile.status_description || '', world: d.profile.world_label || '', sync: sync };
     }
+    function vrcDisplayLabel(st, disp) {
+        var custom = (disp && disp.show_status_desc === false) ? '' : String(st.desc || '').trim();
+        if (custom && st.key !== 'offline' && st.key !== 'unknown') return custom;
+        return st.label;
+    }
     function vrcSyncText(d, st) {
         if (st.sync === 'fresh') return '实时';
         if (st.sync === 'delayed') return '同步稍慢';
@@ -2072,6 +2077,8 @@
     function openVrcModal(d) {
         if (!d || !d.configured || !d.available || !d.profile) return;
         var st = vrcState(d), p = d.profile || {}, disp = d.display || {};
+        var displayLabel = vrcDisplayLabel(st, disp);
+        var usedCustom = displayLabel !== st.label;
         if (disp.show_profile_card === false && disp.show_heatmap === false) return;
         var existing = $('#gVrcModal');
         if (existing) existing.remove();
@@ -2128,13 +2135,13 @@
                     '<div class="g-vrc-title">' +
                         '<h3 id="gVrcModalTitle">' + esc(p.display_name || 'VRChat 玩家') + '</h3>' +
                         '<div class="g-vrc-sub">' +
-                            '<span class="g-vrc-pill" data-state="' + esc(st.key) + '"><span class="g-dot"></span>' + esc(st.label) + '</span>' +
+                            '<span class="g-vrc-pill" data-state="' + esc(st.key) + '"><span class="g-dot"></span>' + esc(displayLabel) + '</span>' +
                             (p.pronouns ? '<span>' + esc(p.pronouns) + '</span>' : '') +
                             (p.joined_date ? '<span>加入于 ' + esc(p.joined_date) + '</span>' : '') +
                         '</div>' +
                     '</div>' +
                 '</div>' +
-                (st.desc ? '<p class="g-vrc-status-line">“' + esc(st.desc) + '”</p>' : '') +
+                (!usedCustom && disp.show_status_desc !== false && st.desc ? '<p class="g-vrc-status-line">“' + esc(st.desc) + '”</p>' : '') +
                 bioHtml + badgesHtml + groupsHtml + heatHtml +
             '</div>';
         document.body.appendChild(box);
@@ -2157,6 +2164,8 @@
     function renderVrcHome(d) {
         var pubOff = !isBlockEnabled('vrc');
         var st = vrcState(d), p = d && d.profile || {}, disp = (d && d.display) || {};
+        var displayLabel = vrcDisplayLabel(st, disp);
+        var usedCustom = displayLabel !== st.label;
         var me = $('#gMeStatus');
         var joinGlow = !pubOff && st.key === 'join-me' && disp.join_me_glow !== false;
         var mePill = $('.g-me');
@@ -2166,7 +2175,7 @@
             if (!pubOff) {
                 me.setAttribute('data-state', st.key);
                 var worldText = (disp.show_world !== false && st.world) ? ' <em>· ' + esc(st.world) + '</em>' : '';
-                $('#gMeText').innerHTML = st.key === 'unknown' ? 'VRChat 暂时连不上' : 'VRChat ' + esc(st.label) + worldText;
+                $('#gMeText').innerHTML = st.key === 'unknown' ? 'VRChat 暂时连不上' : 'VRChat ' + esc(displayLabel) + worldText;
             }
         }
         var card = $('#gStatus');
@@ -2179,16 +2188,19 @@
         card.classList.toggle('is-join-me', joinGlow);
         var live = $('.g-live', card);
         if (live) live.textContent = vrcSyncText(d, st);
-        $('#gState').textContent = st.label;
+        var stateEl = $('#gState');
+        stateEl.textContent = displayLabel;
+        var stateWrap = $('.g-status-state', card);
+        if (stateWrap) stateWrap.classList.toggle('is-long', Array.from(displayLabel).length > 6);
 
         var showDur = disp.show_duration !== false;
         var away = !showDur || st.key === 'offline' || st.key === 'unknown', today = vrcToday(d);
         card.classList.toggle('is-away', away);
         var mins = Math.floor((Number(today) || 0) / 60);
         var played = mins >= 60 ? Math.floor(mins / 60) + ' 小时' + (mins % 60 ? ' ' + (mins % 60) + ' 分' : '') : mins + ' 分钟';
-        var descText = (disp.show_status_desc !== false && st.desc)
+        var descText = (!usedCustom && disp.show_status_desc !== false && st.desc)
             ? '“' + st.desc + '”'
-            : joinGlow
+            : (joinGlow && !usedCustom)
                 ? '欢迎来找我玩！'
                 : (st.key === 'offline' && showDur ? (mins >= 1 ? '今天玩了 ' + played : '现在不在 VRChat 里') : '');
         $('#gDesc').textContent = descText;
