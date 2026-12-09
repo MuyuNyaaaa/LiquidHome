@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 在线演示沙盒（GitHub Pages）
+    url: https://xiguaohh.github.io/LiquidHome/
+    about: 可免登录体验前台页面与管理后台交互效果
+  - name: 安全策略（SECURITY.md）
+    url: https://github.com/XiGuaOhh/LiquidHome/blob/main/SECURITY.md
+    about: 如发现 XSS、CSRF、越权或 SSRF 等安全隐患，请勿公开细节，按安全策略私下联系维护者
+  - name: 免费申领 *.kipfel.fans 子域名
+    url: https://kipfel.fans
+    about: 仅限 LiquidHome 原版与二改站点申请专属二级域名

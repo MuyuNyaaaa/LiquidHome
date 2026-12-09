@@ -1,0 +1,51 @@
+name: Bug 反馈（Bug Report）
+description: 报告 LiquidHome 的程序错误、部署异常或安全问题以外的兼容性问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈问题！请尽量填写完整信息以便快速定位。
+        ⚠️ **切勿在公开 Issue 中粘贴任何 API Token、密码、`.env` 内容、Cookie 或私人邮箱**；若涉及安全漏洞，请先阅读 [安全策略 (SECURITY.md)](../../SECURITY.md) 私下联系维护者。
+
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: 运行环境
+      description: 请选择你的部署方式
+      options:
+        - Cloudflare Workers + D1 + R2
+        - Docker / Docker Compose
+        - 1Panel / 宝塔面板（PHP）
+        - 普通 PHP 8.3 主机（Nginx / OpenResty / Apache）
+        - 本地开发 / 其他
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 当前版本
+      description: 可在管理后台右上角或「安全与维护 → 在线更新」查看（例如 v1.5.7）
+      placeholder: v1.5.7
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请描述你进行了哪些操作、期望出现什么结果，以及实际发生了什么。
+      placeholder: |
+        1. 打开后台「...」
+        2. 点击「...」
+        3. 页面提示 / 控制台报错：...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关报错截图或脱敏日志（可选）
+      description: 请务必隐藏域名敏感接口、密钥与个人隐私信息。
