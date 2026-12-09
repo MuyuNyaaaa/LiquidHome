@@ -10,7 +10,7 @@ if (defined('LH_BOOTSTRAPPED')) {
     return;
 }
 define('LH_BOOTSTRAPPED', true);
-define('LH_APP_VERSION', '1.5.4');
+define('LH_APP_VERSION', '1.5.5');
 define('LH_ROOT', dirname(__DIR__));
 define('LH_PUBLIC_DIR', LH_ROOT . '/public');
 define('LH_APP_DIR', __DIR__);
@@ -125,3 +125,4 @@ require_once LH_APP_DIR . '/storage.php';
 require_once LH_APP_DIR . '/security.php';
 require_once LH_APP_DIR . '/auth.php';
 require_once LH_APP_DIR . '/content.php';
+require_once LH_APP_DIR . '/public_meta.php';

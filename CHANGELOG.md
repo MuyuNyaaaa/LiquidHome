@@ -5,6 +5,22 @@
 
 ---
 
+## [v1.5.5] - 2026-12-09
+
+**更新级别：`[重要修复]`**
+
+### 改动说明
+- **修复开源部署分享到 QQ / 微信 / Discord 时卡片仍显示作者名与默认图标的问题**：
+  - 清理 [public/index.html](public/index.html) 与 [public/manifest.webmanifest](public/manifest.webmanifest) 中的个人昵称硬编码，静态默认兜底统一改为中性 `LiquidHome`；
+  - **Cloudflare Workers & PHP 双端支持服务端动态注入社交 Meta 与 PWA Manifest**：在 `worker/src/routes/public-meta.ts`、`app/public_meta.php`、`public/index.php` 与 `public/post.php` 中按当前站点数据库配置实时渲染 `<title>`、`<meta name="description">`、`og:*`、`itemprop="name/description/image"`、`twitter:*` 及浏览器 Favicon；
+  - 分享缩略图 `og:image` / `itemprop="image"` 自动补全为 `https://...` 绝对地址（首页使用站点头像，文章阅读页优先使用文章封面图），彻底解决 QQ 爬虫不执行 JS 及不识别相对路径 SVG 导致的默认蓝图标与错误昵称问题；
+  - 同步更新 `deploy/nginx-openresty.conf` 与 `deploy/docker-nginx.conf` 默认首页索引顺序为 `index index.php index.html;`，优先经 PHP 动态渲染首页分享卡片。
+- **Cloudflare 配置同步与免费子域引导**：
+  - 在 `wrangler.jsonc` 同步补齐 `compatibility_flags: ["fetch_redirect_error"]`，防止重新部署冲掉网易云音乐接口兼容开关；
+  - 在文档与管理后台「概览与统计」新增 `*.kipfel.fans` 免费专属子域名申请指引。
+
+---
+
 ## [v1.5.4] - 2026-12-09
 
 **更新级别：`[重要修复]` / `[安全修复]`**

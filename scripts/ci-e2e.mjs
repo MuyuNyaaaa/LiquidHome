@@ -1094,12 +1094,37 @@ async function runDriverSuite(driver) {
     assert.equal((await anon.request('GET', '/admin/api.php?action=get_content')).json().data.avatar, av1Path);
     assert.equal((await anon.request('GET', '/' + av1Path)).status, 200);
 
+    // PHP 动态分享 Meta 验证（public/index.php 与 public/post.php）
+    const staticIndexHtml = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+    assert.ok(!staticIndexHtml.split('</head>')[0].includes('XiGua_Ohh'), 'Static index.html head must not hardcode author nickname');
+    assert.ok(staticIndexHtml.includes('<span class="xh-nav-brand-text">LiquidHome</span>'), 'Static index.html nav brand must be neutral');
+    assert.ok(!fs.readFileSync(path.join(PUBLIC_DIR, 'manifest.webmanifest'), 'utf8').includes('XiGua_Ohh'), 'Static manifest must not hardcode author nickname');
+    assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { site_name: 'PHP_Share_Site', intro: 'PHP Meta Intro $1 & <ok>', posts_enabled: true },
+        headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    const phpHome = await anon.request('GET', '/index.php');
+    assert.equal(phpHome.status, 200);
+    const phpHomeCsp = phpHome.headers.get('Content-Security-Policy') || '';
+    assert.ok(phpHomeCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(phpHomeCsp), 'PHP index.php must enforce strict script-src CSP');
+    assert.ok(!/<script(?![^>]*\bsrc=)/i.test(phpHome.text()), 'PHP index.php must not contain inline scripts');
+    assert.ok(phpHome.text().includes('<title>PHP_Share_Site</title>'));
+    assert.ok(phpHome.text().includes('itemprop="name" content="PHP_Share_Site"'));
+    assert.ok(phpHome.text().includes('PHP Meta Intro $1 &amp; &lt;ok&gt;'));
+    assert.ok(phpHome.text().includes(`content="${BASE}/${av1Path}"`), 'PHP index.php must inject absolute avatar share image URL');
+    assert.ok(phpHome.text().includes('<span class="xh-nav-brand-text">PHP_Share_Site</span>'));
+    assert.ok(!phpHome.text().split('</head>')[0].includes('XiGua_Ohh'), 'PHP index.php head must not leak author nickname');
+    const phpPostShare = await anon.request('GET', '/post.php?id=post_ci_xss');
+    assert.equal(phpPostShare.status, 200);
+    assert.ok(phpPostShare.text().includes('<span class="xh-nav-brand-text">PHP_Share_Site</span>') && phpPostShare.text().includes(`content="${BASE}/${av1Path}"`));
+    assert.ok(!phpPostShare.text().split('</head>')[0].includes('XiGua_Ohh'), 'PHP post.php head must not leak author nickname');
+
     // Online updater endpoint security checks (auth + disabled write gate by default)
     assert.equal((await anon.request('GET', '/admin/updater.php?action=status')).status, 401);
     const updStatusRes = await admin.request('GET', '/admin/updater.php?action=status');
     assert.equal(updStatusRes.status, 200);
     assert.equal(updStatusRes.json().data.runtime, 'php');
-    assert.equal(updStatusRes.json().data.current_version, '1.5.4');
+    assert.equal(updStatusRes.json().data.current_version, '1.5.5');
     assert.equal(updStatusRes.json().data.web_updater_enabled, false);
     assert.equal((await admin.request('POST', '/admin/updater.php?action=apply_release', {
         json: { current_password: 'StrongPass!2026' },

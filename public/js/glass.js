@@ -1247,7 +1247,7 @@
      * it, the line under it, the site background (flowing gradient or an uploaded picture),
      * posts on/off and the confirm step before opening a link. The last copy is kept in
      * localStorage so a reload can build the page with it straight away. */
-    var SETTINGS_KEY = 'gSiteSettings', SITE_NAME = 'XiGua_Ohh';
+    var SETTINGS_KEY = 'gSiteSettings', SITE_NAME = 'LiquidHome';
     var SETTING_KEYS = ['site_name', 'title_prefix', 'title',
         'accent_color', 'theme_preset', 'allow_visitor_theme', 'default_lang', 'icp_text', 'icp_url', 'announcement', 'vrc_public',
         'bg_mode', 'bg_image', 'bg_blur', 'bg_opacity', 'bg_updated_at', 'posts_enabled', 'favorability_enabled',
@@ -1328,8 +1328,9 @@
     function applyThemeBrandSetting() {
         var s = settings || {};
         if (s.site_name) {
-            SITE_NAME = String(s.site_name).trim() || 'XiGua_Ohh';
+            SITE_NAME = String(s.site_name).trim() || 'LiquidHome';
             $$('.xh-nav-brand-text').forEach(function (el) { el.textContent = SITE_NAME; });
+            $$('.lh-footer-copy').forEach(function (el) { el.textContent = '© 2026 ' + SITE_NAME; });
             if (isHome() && document.title.indexOf(' - ') === -1) document.title = SITE_NAME;
             else if (document.title.indexOf(' - ') !== -1) document.title = document.title.replace(/\s-\s[^-]+$/, ' - ' + SITE_NAME);
         }

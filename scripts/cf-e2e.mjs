@@ -209,7 +209,9 @@ async function main() {
         const homeCsp = homeRes.headers.get('Content-Security-Policy') || '';
         assert.ok(homeCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(homeCsp), 'Public HTML must enforce strict script-src CSP');
         assert.ok(!/<script(?![^>]*\bsrc=)/i.test(homeRes.text()), 'Public HTML must not contain inline scripts');
-        assert.ok(homeRes.text().includes('XiGua_Ohh'));
+        assert.ok(homeRes.text().includes('LiquidHome'));
+        assert.ok(!homeRes.text().split('</head>')[0].includes('XiGua_Ohh'), 'Static index.html head must not hardcode author nickname');
+        assert.ok(homeRes.text().includes('<span class="xh-nav-brand-text">LiquidHome</span>'), 'Static index.html nav brand must be neutral');
 
         // 未安装时进入登录页必须重定向安装页，且未安装 API 返回 503
         const preLogin = await admin.request('GET', '/admin/index.php');
@@ -429,6 +431,8 @@ async function main() {
         assert.ok(ssrCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(ssrCsp), 'SSR post.php must enforce strict script-src CSP');
         assert.ok(!/<script(?![^>]*\bsrc=)/i.test(ssrPost.text()), 'SSR post.php must not contain inline scripts');
         assert.ok(ssrPost.text().includes('Serverless Test Post'));
+        assert.ok(ssrPost.text().includes('<span class="xh-nav-brand-text">CF_Site</span>') && !ssrPost.text().split('</head>')[0].includes('XiGua_Ohh'), 'SSR post.php must render configured site_name');
+        assert.ok(ssrPost.text().includes('itemprop="name"') && ssrPost.text().includes(`content="${baseUrl}/${coverRel}"`), 'SSR post.php must inject absolute cover image for QQ/OG crawlers');
         assert.ok(ssrPost.text().includes('data-intro-off="1"'), 'SSR post.php must respect intro_animation=false');
 
         // 恶意 SVG 伪装成头像上传必须被 422 拒绝
@@ -619,7 +623,7 @@ async function main() {
         const cfUpdStatus = await admin.request('GET', '/admin/updater.php?action=status');
         assert.equal(cfUpdStatus.status, 200);
         assert.equal(cfUpdStatus.json().data.runtime, 'cloudflare');
-        assert.equal(cfUpdStatus.json().data.current_version, '1.5.4');
+        assert.equal(cfUpdStatus.json().data.current_version, '1.5.5');
         assert.equal(cfUpdStatus.json().data.cf_one_click_ready, false);
         assert.equal((await admin.request('POST', '/admin/updater.php?action=trigger_cf_update', {
             json: { current_password: 'WrongPassword!' },
@@ -751,6 +755,30 @@ async function main() {
         })).status, 200);
         assert.equal((await anon.request('GET', '/admin/api.php?action=get_content')).json().data.avatar, cfAv1);
         assert.equal((await anon.request('GET', '/' + cfAv1)).status, 200);
+
+        // 动态社交分享 Meta & PWA Manifest 验证（无 JS 爬虫可见）
+        assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+            json: { site_name: 'CF_Share_Site', intro: 'Share Meta Intro $1 & <safe>' },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        for (const p of ['/', '/index.html', '/posts.html']) {
+            const pageRes = await anon.request('GET', p);
+            assert.equal(pageRes.status, 200);
+            const html = pageRes.text();
+            const headHtml = html.split('</head>')[0];
+            assert.ok(headHtml.includes('CF_Share_Site'), `${p} head must inject configured site_name`);
+            assert.ok(html.includes('<span class="xh-nav-brand-text">CF_Share_Site</span>'), `${p} nav brand must inject configured site_name`);
+            assert.ok(!headHtml.includes('XiGua_Ohh'), `${p} head must not leak author nickname`);
+            assert.ok(html.includes(`content="${baseUrl}/${cfAv1}"`), `${p} must inject absolute avatar share image URL`);
+            assert.ok(html.includes(`href="${baseUrl}/${cfAv1}"`), `${p} must update icon href to uploaded raster avatar`);
+        }
+        const homeHtml = (await anon.request('GET', '/')).text();
+        assert.ok(homeHtml.includes('Share Meta Intro $1 &amp; &lt;safe&gt;'), 'Home meta description must safely escape HTML and preserve $1');
+        const manifestRes = await anon.request('GET', '/manifest.webmanifest');
+        assert.equal(manifestRes.status, 200);
+        const manifestJson = manifestRes.json();
+        assert.equal(manifestJson.name, 'CF_Share_Site');
+        assert.equal(manifestJson.icons[0].src, cfAv1);
 
         console.log('[cf-e2e] ALL CLOUDFLARE WORKERS + D1 + R2 E2E SUITES PASSED!');
     } finally {

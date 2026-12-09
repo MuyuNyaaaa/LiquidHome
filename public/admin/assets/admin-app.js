@@ -2929,7 +2929,7 @@
         if (!st) return;
 
         const isCf = st.runtime === 'cloudflare';
-        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.4')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
+        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.5')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
 
         $('#updaterCfBox').hidden = !isCf;
         $('#updaterPhpBox').hidden = isCf;

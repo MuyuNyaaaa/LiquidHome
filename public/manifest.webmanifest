@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "XiGua_Ohh · LiquidHome",
-  "short_name": "XiGua_Ohh",
+  "name": "LiquidHome",
+  "short_name": "LiquidHome",
   "description": "帖子、照片与日常记录的 Liquid Glass 个人主页",
   "start_url": "./index.html",
   "scope": "./",

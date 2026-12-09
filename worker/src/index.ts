@@ -28,6 +28,7 @@ import {
 } from './routes/modules';
 import { handleVrcIngest, handleVrcStatus } from './routes/vrc';
 import { handleUpdater } from './routes/updater';
+import { handleDynamicManifest, handlePublicHtmlPage } from './routes/public-meta';
 
 const UPLOAD_EXT_MIME: Record<string, string> = {
     jpg: 'image/jpeg',
@@ -130,9 +131,20 @@ export default {
         const path = url.pathname;
 
         try {
-            if (path === '/') {
-                const homeUrl = new URL('/index.html' + url.search, url);
-                return withSecurityHeaders(await env.ASSETS.fetch(new Request(homeUrl.toString(), request)));
+            if (path === '/' || path === '/index.html') {
+                return await handlePublicHtmlPage(request, env, '/index.html');
+            }
+            if (
+                path === '/posts.html'
+                || path === '/photowall.html'
+                || path === '/favorability.html'
+                || path === '/community.html'
+                || path === '/contact.html'
+            ) {
+                return await handlePublicHtmlPage(request, env, path);
+            }
+            if (path === '/manifest.webmanifest') {
+                return await handleDynamicManifest(request, env);
             }
             if (path === '/index.php') {
                 return Response.redirect(new URL('/index.html' + url.search, url).toString(), 302);

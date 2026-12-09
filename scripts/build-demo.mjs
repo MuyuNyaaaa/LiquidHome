@@ -31,7 +31,7 @@ function copyTree(src, dst) {
         const dPath = path.join(dst, entry.name);
         if (entry.isDirectory()) {
             copyTree(sPath, dPath);
-        } else if (src === PUBLIC_DIR && entry.name === 'post.php') {
+        } else if (src === PUBLIC_DIR && (entry.name === 'post.php' || entry.name === 'index.php')) {
             continue;
         } else {
             fs.copyFileSync(sPath, dPath);
@@ -73,6 +73,17 @@ function buildStaticPostHtml() {
     let html = fs.readFileSync(path.join(PUBLIC_DIR, 'post.php'), 'utf8');
     html = html.replace(/^<\?php[\s\S]*?\?>\s*/i, '');
     html = html
+        .replace(/<\?=\s*\$shareMetaHtml\s*\?>/g, [
+            '<meta name="description" content="XiGua_Ohh · LiquidHome 在线演示文章">',
+            '    <meta property="og:title" content="文章阅读">',
+            '    <meta property="og:description" content="XiGua_Ohh · LiquidHome 在线演示文章">',
+            '    <meta property="og:type" content="article">',
+        ].join('\n'))
+        .replace(/<\?=\s*\$faviconHtml\s*\?>/g, [
+            '<link rel="icon" href="assets/avatar-default.svg" type="image/svg+xml">',
+            '    <link rel="manifest" href="manifest.webmanifest">',
+            '    <link rel="apple-touch-icon" href="assets/app-icon.svg">',
+        ].join('\n'))
         .replace(/<\?=\s*\$escape\(lh_limit_str\(\$description,\s*160\)\)\s*\?>/g, 'XiGua_Ohh · LiquidHome 在线演示文章')
         .replace(/<\?=\s*\$escape\(\$title\)\s*\?>/g, '文章阅读')
         .replace(/<\?=\s*\$escape\(\$siteName\)\s*\?>/g, 'XiGua_Ohh')
@@ -546,7 +557,7 @@ function buildDemoMockJs() {
                     success: true,
                     data: {
                         runtime: 'cloudflare',
-                        current_version: '1.5.4',
+                        current_version: '1.5.5',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
                         github_repo: 'demo-user/LiquidHome',
                         github_repo_valid: true,
@@ -567,10 +578,10 @@ function buildDemoMockJs() {
                     data: {
                         source: 'release',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
-                        current_version: '1.5.4',
-                        latest_version: '1.5.4',
-                        tag_name: 'v1.5.4',
-                        release_name: 'LiquidHome v1.5.4（静态演示）',
+                        current_version: '1.5.5',
+                        latest_version: '1.5.5',
+                        tag_name: 'v1.5.5',
+                        release_name: 'LiquidHome v1.5.5（静态演示）',
                         release_notes: '包含 Round 7 数据无损恢复、PHP 回滚事务回撤与历史头像/背景保护等全部修复。',
                         published_at: '2026-12-09T00:00:00Z',
                         html_url: 'https://github.com/XiGuaOhh/LiquidHome/releases',

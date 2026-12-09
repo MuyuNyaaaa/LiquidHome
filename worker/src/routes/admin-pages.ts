@@ -43,6 +43,7 @@ import {
 } from '../security';
 import { DASHBOARD_TEMPLATE } from '../generated/dashboard-template';
 import { DEMO_SEED } from '../generated/demo-seed';
+import { isShareableImage, resolveAbsoluteShareImage } from './public-meta';
 
 const AUTH_BODY_MAX_BYTES = 64 * 1024;
 const ADMIN_USERNAME = /^[a-zA-Z0-9_.-]{3,40}$/;
@@ -470,7 +471,7 @@ export async function handleStandalonePostPage(req: Request, env: Env): Promise<
     const url = new URL(req.url);
     const id = url.searchParams.get('id') || '';
     const siteContent = await getPublicContent(env);
-    const siteName = String(siteContent.site_name || 'XiGua_Ohh');
+    const siteName = String(siteContent.site_name || '').trim() || 'LiquidHome';
     const introAnimEnabled = (siteContent.module_switches?.intro_animation ?? true) !== false;
     let post: Awaited<ReturnType<typeof getPublicPosts>>[number] | null = null;
     if (siteContent.posts_enabled) {
@@ -478,25 +479,42 @@ export async function handleStandalonePostPage(req: Request, env: Env): Promise<
         post = posts.find((p) => p.id === id) || null;
     }
     const title = post?.title || '帖子暂不可用';
-    const description = post?.subtitle || '这篇帖子不存在或尚未公开。';
+    const description = limitStr(post?.subtitle || '这篇帖子不存在或尚未公开。', 160);
     const status = post ? 200 : 404;
+    const avatarRaw = String(siteContent.avatar || '').trim();
+    const coverRaw = post && typeof post.cover === 'string' ? post.cover.trim() : '';
+    const shareImage = resolveAbsoluteShareImage(
+        isShareableImage(coverRaw) ? coverRaw : (isShareableImage(avatarRaw) ? avatarRaw : 'assets/app-icon.svg'),
+        url.origin
+    );
+    const faviconUrl = isShareableImage(avatarRaw) ? resolveAbsoluteShareImage(avatarRaw, url.origin) : '';
+    const canonicalUrl = `${url.origin}/post.php${post ? `?id=${encodeURIComponent(post.id)}` : ''}`;
 
     const html = `<!DOCTYPE html>
 <html lang="zh-CN"${introAnimEnabled ? '' : ' data-intro-off="1"'}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="description" content="${escapeHtml(limitStr(description, 160))}">
+    <meta name="description" content="${escapeHtml(description)}">
+    <meta itemprop="name" content="${escapeHtml(title)}">
+    <meta itemprop="description" content="${escapeHtml(description)}">
+    <meta itemprop="image" content="${escapeHtml(shareImage)}">
     <meta property="og:title" content="${escapeHtml(title)}">
-    <meta property="og:description" content="${escapeHtml(limitStr(description, 160))}">
+    <meta property="og:description" content="${escapeHtml(description)}">
     <meta property="og:type" content="article">
+    <meta property="og:url" content="${escapeHtml(canonicalUrl)}">
+    <meta property="og:image" content="${escapeHtml(shareImage)}">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="${escapeHtml(title)}">
+    <meta name="twitter:description" content="${escapeHtml(description)}">
+    <meta name="twitter:image" content="${escapeHtml(shareImage)}">
     <meta name="color-scheme" content="light">
     <meta name="theme-color" content="#ddd8f4">
     <script src="js/theme-boot.js?v=20261208-1"></script>
     <title>${escapeHtml(title)} - ${escapeHtml(siteName)}</title>
-    <link rel="icon" href="assets/avatar-default.svg" type="image/svg+xml">
+    ${faviconUrl ? `<link rel="icon" href="${escapeHtml(faviconUrl)}">` : '<link rel="icon" href="assets/avatar-default.svg" type="image/svg+xml">'}
     <link rel="manifest" href="manifest.webmanifest">
-    <link rel="apple-touch-icon" href="assets/app-icon.svg">
+    ${faviconUrl ? `<link rel="apple-touch-icon" href="${escapeHtml(faviconUrl)}">` : '<link rel="apple-touch-icon" href="assets/app-icon.svg">'}
     <link rel="stylesheet" href="style/word.css?v=4">
     <link rel="stylesheet" href="style/new.css?v=2">
     <link rel="stylesheet" href="style/pages.css?v=20261207-1">
