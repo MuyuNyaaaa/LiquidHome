@@ -2180,7 +2180,7 @@
     function renderWall() {
         const filter = $('#wallFilter').value;
         const list = state.wall.filter((item) => {
-            if (filter === 'all') return true;
+            if (filter === 'all') return !item.deleted;
             if (filter === 'private') return item.visibility === 'private' && !item.deleted;
             return !item.deleted && item.status === filter && (filter !== 'approved' || item.visibility === 'public');
         });
@@ -2289,6 +2289,7 @@
                     const current = state.wall.find((w) => w.id === id);
                     await request('community.php?action=moderate', { method: 'POST', json: { id, pinned: !(current && current.pinned) } });
                 } else if (e.target.classList.contains('wall-del')) {
+                    if (!confirm('确定移除这条留言？')) return;
                     await request('community.php?action=moderate', { method: 'POST', json: { id, deleted: true } });
                 } else if (e.target.classList.contains('wall-reply')) {
                     const reply = prompt('输入站长回复内容：');
@@ -2929,7 +2930,7 @@
         if (!st) return;
 
         const isCf = st.runtime === 'cloudflare';
-        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.5')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
+        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.6')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
 
         $('#updaterCfBox').hidden = !isCf;
         $('#updaterPhpBox').hidden = isCf;

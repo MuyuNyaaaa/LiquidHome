@@ -5,6 +5,17 @@
 
 ---
 
+## [v1.5.6] - 2026-12-09
+
+**更新级别：`[重要修复]`**
+
+### 改动说明
+- **修复留言墙后台点击「移除」后前台消失但后台仍残留的问题**：
+  - 在 Cloudflare Workers（`worker/src/routes/modules.ts`）、PHP 后端（`public/admin/community.php`）及静态演示沙盒（`scripts/build-demo.mjs`）中，后台移除留言时改为从当前 `wall` 列表正式移除该条记录（同时照常生成变更前历史快照以便误删找回），并在管理列表接口与前端筛选中过滤历史软删除残留项；
+  - 在管理后台 [public/admin/assets/admin-app.js](public/admin/assets/admin-app.js) 点击留言墙「移除」时补充二次确认弹窗，避免误操作。
+
+---
+
 ## [v1.5.5] - 2026-12-09
 
 **更新级别：`[重要修复]`**

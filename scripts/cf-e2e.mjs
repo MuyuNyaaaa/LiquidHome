@@ -483,6 +483,14 @@ async function main() {
         });
         const wallPublic = (await anon.request('GET', '/admin/community.php?action=list')).json().data;
         assert.equal(wallPublic.find((item) => item.id === wallId)?.reply, 'Welcome');
+        assert.equal((await admin.request('POST', '/admin/community.php?action=moderate', {
+            json: { id: wallId, deleted: true },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        const wallPublicAfterDel = (await anon.request('GET', '/admin/community.php?action=list')).json().data;
+        const wallAdmAfterDel = (await admin.request('GET', '/admin/community.php?action=admin')).json().data;
+        assert.ok(!wallPublicAfterDel.some((item) => item.id === wallId), 'Deleted wall entry must disappear from public list');
+        assert.ok(!wallAdmAfterDel.some((item) => item.id === wallId), 'Deleted wall entry must disappear from admin list');
 
         const msgSave = (await anon.request('POST', '/admin/api.php?action=save_message', {
             json: { name: 'Alice', contact: 'alice@example.com', message: 'Private pic', image: `data:image/png;base64,${TINY_PNG.toString('base64')}` },
@@ -623,7 +631,7 @@ async function main() {
         const cfUpdStatus = await admin.request('GET', '/admin/updater.php?action=status');
         assert.equal(cfUpdStatus.status, 200);
         assert.equal(cfUpdStatus.json().data.runtime, 'cloudflare');
-        assert.equal(cfUpdStatus.json().data.current_version, '1.5.5');
+        assert.equal(cfUpdStatus.json().data.current_version, '1.5.6');
         assert.equal(cfUpdStatus.json().data.cf_one_click_ready, false);
         assert.equal((await admin.request('POST', '/admin/updater.php?action=trigger_cf_update', {
             json: { current_password: 'WrongPassword!' },

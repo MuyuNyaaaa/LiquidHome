@@ -78,7 +78,7 @@ try {
 
     if ($method === 'GET' && $action === 'admin') {
         lh_require_admin();
-        $items = array_values(array_filter(lh_read('wall'), 'is_array'));
+        $items = array_values(array_filter(lh_read('wall'), static fn($item): bool => is_array($item) && empty($item['deleted'])));
         foreach ($items as &$item) {
             unset($item['votes']);
         }
@@ -183,8 +183,24 @@ try {
     }
     $found = false;
     lh_update('wall', static function (array $items) use ($body, &$found): array {
+        $targetId = (string) ($body['id'] ?? '');
+        $remove = ($body['deleted'] ?? null) === true;
+        if ($remove) {
+            $next = [];
+            foreach ($items as $item) {
+                if (is_array($item) && ($item['id'] ?? '') === $targetId) {
+                    $found = true;
+                    continue;
+                }
+                $next[] = $item;
+            }
+            if (!$found) {
+                throw new InvalidArgumentException('目标留言不存在。');
+            }
+            return $next;
+        }
         foreach ($items as &$item) {
-            if (!is_array($item) || ($item['id'] ?? '') !== ($body['id'] ?? '')) {
+            if (!is_array($item) || ($item['id'] ?? '') !== $targetId) {
                 continue;
             }
             $found = true;

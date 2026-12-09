@@ -786,6 +786,30 @@ async function runDriverSuite(driver) {
     await admin.request('POST', '/admin/api.php?action=delete_message', { json: { id: msgId }, headers: { 'X-CSRF-Token': csrf } });
     assert.ok(!fs.existsSync(privPath));
 
+    // 4b. Community wall submit -> approve -> delete removes from both public and admin lists
+    assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { module_switches: { community: true } }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    const wallInit = (await anon.request('GET', '/admin/community.php?action=list')).json();
+    assert.ok(wallInit.token);
+    const wallSub = (await anon.request('POST', '/admin/community.php?action=submit', {
+        json: { name: 'CIWallUser', message: 'WallDeleteCheck', public: true },
+        headers: { 'X-Wall-Token': wallInit.token },
+    })).json();
+    assert.equal(wallSub.success, true);
+    const wallAdmList = (await admin.request('GET', '/admin/community.php?action=admin')).json().data;
+    const wallDelId = wallAdmList.find((w) => w.message === 'WallDeleteCheck')?.id;
+    assert.ok(wallDelId);
+    assert.equal((await admin.request('POST', '/admin/community.php?action=moderate', {
+        json: { id: wallDelId, status: 'approved' }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.ok((await anon.request('GET', '/admin/community.php?action=list')).json().data.some((w) => w.id === wallDelId));
+    assert.equal((await admin.request('POST', '/admin/community.php?action=moderate', {
+        json: { id: wallDelId, deleted: true }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.ok(!(await anon.request('GET', '/admin/community.php?action=list')).json().data.some((w) => w.id === wallDelId), 'PHP deleted wall item must not appear publicly');
+    assert.ok(!(await admin.request('GET', '/admin/community.php?action=admin')).json().data.some((w) => w.id === wallDelId), 'PHP deleted wall item must not remain in admin list');
+
     // 5. Draft post cover isolation (reverting published post to draft hides cover URL from public/)
     const covFd = new FormData();
     covFd.append('cover', new Blob([Buffer.from(PNG_1X1_B64, 'base64')], { type: 'image/png' }), 'cov.png');
@@ -1120,7 +1144,7 @@ async function runDriverSuite(driver) {
     const updStatusRes = await admin.request('GET', '/admin/updater.php?action=status');
     assert.equal(updStatusRes.status, 200);
     assert.equal(updStatusRes.json().data.runtime, 'php');
-    assert.equal(updStatusRes.json().data.current_version, '1.5.5');
+    assert.equal(updStatusRes.json().data.current_version, '1.5.6');
     assert.equal(updStatusRes.json().data.web_updater_enabled, false);
     assert.equal((await admin.request('POST', '/admin/updater.php?action=apply_release', {
         json: { current_password: 'StrongPass!2026' },

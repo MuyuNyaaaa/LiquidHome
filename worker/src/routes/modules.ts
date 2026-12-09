@@ -616,7 +616,11 @@ export async function handleCommunity(req: Request, env: Env): Promise<Response>
         const auth = await requireAdmin(req, env);
         if (!auth.ok) return auth.response;
         const list = await readKind<WallItem[]>(env.DB, 'wall', []);
-        const clean = (Array.isArray(list) ? [...list] : []).reverse().map(({ votes: _drop, ...rest }) => rest);
+        const clean = (Array.isArray(list) ? list : [])
+            .filter((w) => w && !w.deleted)
+            .slice()
+            .reverse()
+            .map(({ votes: _drop, ...rest }) => rest);
         return jsonResponse({ success: true, data: clean });
     }
 
@@ -746,9 +750,15 @@ export async function handleCommunity(req: Request, env: Env): Promise<Response>
             (list) => {
                 found = false;
                 errorMsg = '';
-                return (Array.isArray(list) ? list : []).map((w) => {
+                const existing = Array.isArray(list) ? list : [];
+                const targetItem = existing.find((w) => w && w.id === id);
+                if (!targetItem) return existing;
+                found = true;
+                if (body.deleted === true) {
+                    return existing.filter((w) => w && w.id !== id);
+                }
+                return existing.map((w) => {
                     if (!w || w.id !== id) return w;
-                    found = true;
                     const next = { ...w };
                     if (typeof body.status === 'string' && ['pending', 'approved', 'rejected'].includes(body.status)) {
                         if (body.status === 'approved' && w.visibility !== 'public') {
