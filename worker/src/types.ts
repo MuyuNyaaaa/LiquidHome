@@ -17,7 +17,7 @@ export interface Env {
     GITHUB_DEPLOY_WORKFLOW?: string;
 }
 
-export const LH_APP_VERSION = '1.5.6';
+export const LH_APP_VERSION = '1.5.7';
 
 export const ALLOWED_SNAPSHOT_KINDS = [
     'posts',

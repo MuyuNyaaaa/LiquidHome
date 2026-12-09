@@ -2624,6 +2624,7 @@
             ? `已绑定账号：${nc.profile.name}（共 ${nc.catalog.length} 个歌单）`
             : '尚未绑定网易云账号';
         $('#ncEnabled').checked = !!nc.enabled;
+        if ($('#ncUseCookieForTracks')) $('#ncUseCookieForTracks').checked = !!nc.use_cookie_for_tracks;
         const selected = new Set(nc.selected || []);
         const wrap = $('#ncCatalogList');
         if (!(nc.catalog || []).length) {
@@ -2749,7 +2750,15 @@
         $('#ncPublishBtn').addEventListener('click', async () => {
             try {
                 const selected = $$('.nc-pl-cb:checked').map((cb) => cb.value);
-                const res = await request('netease.php', { method: 'POST', json: { action: 'publish', enabled: $('#ncEnabled').checked, selected } });
+                const res = await request('netease.php', {
+                    method: 'POST',
+                    json: {
+                        action: 'publish',
+                        enabled: $('#ncEnabled').checked,
+                        use_cookie_for_tracks: Boolean($('#ncUseCookieForTracks') && $('#ncUseCookieForTracks').checked),
+                        selected,
+                    },
+                });
                 renderNetease(res.data);
                 toast(res.message);
             } catch (e) { toast(e.message, true); }
@@ -2930,7 +2939,7 @@
         if (!st) return;
 
         const isCf = st.runtime === 'cloudflare';
-        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.6')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
+        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.7')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
 
         $('#updaterCfBox').hidden = !isCf;
         $('#updaterPhpBox').hidden = isCf;

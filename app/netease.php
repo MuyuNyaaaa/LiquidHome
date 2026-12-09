@@ -8,12 +8,13 @@ declare(strict_types=1);
 function lh_nc_state(): array
 {
     return lh_read('netease', [
-        'endpoint' => '',
-        'revision' => '',
-        'enabled'  => false,
-        'selected' => [],
-        'catalog'  => [],
-        'tracks'   => [],
+        'endpoint'              => '',
+        'revision'              => '',
+        'enabled'               => false,
+        'use_cookie_for_tracks' => false,
+        'selected'              => [],
+        'catalog'               => [],
+        'tracks'                => [],
     ]);
 }
 
@@ -21,12 +22,13 @@ function lh_nc_update(callable $mutator): array
 {
     return lh_update('netease', static function (array $current) use ($mutator): array {
         $base = array_replace([
-            'endpoint' => '',
-            'revision' => '',
-            'enabled'  => false,
-            'selected' => [],
-            'catalog'  => [],
-            'tracks'   => [],
+            'endpoint'              => '',
+            'revision'              => '',
+            'enabled'               => false,
+            'use_cookie_for_tracks' => false,
+            'selected'              => [],
+            'catalog'               => [],
+            'tracks'                => [],
         ], $current);
         return $mutator($base);
     });
@@ -190,13 +192,14 @@ function lh_nc_catalog(array $state): array
 function lh_nc_admin_view(array $state): array
 {
     return [
-        'endpoint'  => (string) ($state['endpoint'] ?? ''),
-        'connected' => !empty($state['cookie']) && !empty($state['profile']),
-        'profile'   => $state['profile'] ?? null,
-        'enabled'   => !empty($state['enabled']),
-        'selected'  => $state['selected'] ?? [],
-        'catalog'   => $state['catalog'] ?? [],
-        'synced_at' => (string) ($state['synced_at'] ?? ''),
+        'endpoint'              => (string) ($state['endpoint'] ?? ''),
+        'connected'             => !empty($state['cookie']) && !empty($state['profile']),
+        'profile'               => $state['profile'] ?? null,
+        'enabled'               => !empty($state['enabled']),
+        'use_cookie_for_tracks' => !empty($state['use_cookie_for_tracks']),
+        'selected'              => $state['selected'] ?? [],
+        'catalog'               => $state['catalog'] ?? [],
+        'synced_at'             => (string) ($state['synced_at'] ?? ''),
     ];
 }
 
@@ -335,11 +338,11 @@ function lh_nc_public_song(string $id): array
     }
 
     lh_rate_limit('netease_upstream', 60, 60);
-    $result = lh_nc_api($state, 'song/url/v1', ['id' => $id, 'level' => 'standard', 'unblock' => 'false'], false);
+    $result = lh_nc_api($state, 'song/url/v1', ['id' => $id, 'level' => 'standard', 'unblock' => 'false'], !empty($state['use_cookie_for_tracks']));
     $track = $result['data'][0] ?? [];
     $url = lh_nc_media($track['url'] ?? '');
     if ($url === '') {
-        throw new RuntimeException('上游音乐平台暂不提供此曲目的直链播放。');
+        throw new DomainException('该曲目暂不提供可播直链（可能需 VIP 或无版权）。');
     }
     $lyrics = '';
     try {

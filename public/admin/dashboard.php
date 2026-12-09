@@ -495,6 +495,7 @@ $pageNonce = lh_admin_page_nonce();
                     </div>
                     <div id="ncQrWrap" hidden style="margin-bottom:14px;"><img id="ncQrImg" alt="网易云登录二维码" style="width:180px;border-radius:14px;border:1px solid var(--g-rim);"><p id="ncQrState" style="font-size:13px;color:var(--g-text-2);"></p></div>
                     <div class="lh-row" style="margin-bottom:10px;"><label class="lh-switch"><input type="checkbox" id="ncEnabled"><span>公开启用网易云歌单替换本地歌单</span></label></div>
+                    <div class="lh-row" style="margin-bottom:10px;"><label class="lh-switch"><input type="checkbox" id="ncUseCookieForTracks"><span>取曲目直链时携带已绑定账号 Cookie（解锁 VIP/需登录曲目；默认关闭，高频公网访问可能触发账号风控）</span></label></div>
                     <div class="lh-list" id="ncCatalogList" style="margin-bottom:14px;"></div>
                     <button type="button" class="lh-btn lh-btn-primary" id="ncPublishBtn">保存歌单展示设置</button>
                 </div>

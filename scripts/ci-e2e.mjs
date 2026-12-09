@@ -1144,7 +1144,7 @@ async function runDriverSuite(driver) {
     const updStatusRes = await admin.request('GET', '/admin/updater.php?action=status');
     assert.equal(updStatusRes.status, 200);
     assert.equal(updStatusRes.json().data.runtime, 'php');
-    assert.equal(updStatusRes.json().data.current_version, '1.5.6');
+    assert.equal(updStatusRes.json().data.current_version, '1.5.7');
     assert.equal(updStatusRes.json().data.web_updater_enabled, false);
     assert.equal((await admin.request('POST', '/admin/updater.php?action=apply_release', {
         json: { current_password: 'StrongPass!2026' },

@@ -1138,6 +1138,7 @@ interface NeteaseState {
     cookie?: string;
     profile?: { id: string; name: string; avatar: string } | null;
     enabled: boolean;
+    use_cookie_for_tracks?: boolean;
     selected: string[];
     catalog: NeteaseCatalogItem[];
     tracks: Record<string, { fetched_at: number; playlist: string; tracks: NeteaseTrackItem[]; truncated: boolean }>;
@@ -1145,7 +1146,7 @@ interface NeteaseState {
 }
 
 function defaultNeteaseState(): NeteaseState {
-    return { endpoint: '', revision: '', cookie: '', profile: null, enabled: false, selected: [], catalog: [], tracks: {}, synced_at: '' };
+    return { endpoint: '', revision: '', cookie: '', profile: null, enabled: false, use_cookie_for_tracks: false, selected: [], catalog: [], tracks: {}, synced_at: '' };
 }
 
 function ncSafeMediaUrl(raw: unknown): string {
@@ -1166,6 +1167,7 @@ function ncAdminView(s: NeteaseState) {
         connected: Boolean(s.cookie && s.profile),
         profile: s.profile || null,
         enabled: Boolean(s.enabled),
+        use_cookie_for_tracks: Boolean(s.use_cookie_for_tracks),
         selected: Array.isArray(s.selected) ? s.selected : [],
         catalog: Array.isArray(s.catalog) ? s.catalog : [],
         synced_at: s.synced_at || '',
@@ -1381,8 +1383,11 @@ export async function handleNeteaseAdmin(req: Request, env: Env): Promise<Respon
                 if (!st.cookie) return jsonResponse({ success: false, message: '请先扫码绑定网易云账号。' }, 422);
                 if (!selected.length) return jsonResponse({ success: false, message: '请至少勾选 1 个公开歌单。' }, 422);
             }
+            const useCookieForTracks = typeof body.use_cookie_for_tracks === 'boolean'
+                ? body.use_cookie_for_tracks
+                : Boolean(st.use_cookie_for_tracks);
             const next = await updateNeteaseRevision(env, st, (current) => ({
-                ...current, enabled, selected, tracks: {}, revision: randomHex(8),
+                ...current, enabled, use_cookie_for_tracks: useCookieForTracks, selected, tracks: {}, revision: randomHex(8),
             }));
             return jsonResponse({ success: true, data: ncAdminView(next), message: '网易云歌单展示设置已保存。' });
         }
@@ -1484,8 +1489,9 @@ export async function handleNeteasePublic(req: Request, env: Env): Promise<Respo
             return jsonResponse({ success: false, message: '请求过于频繁。' }, 429);
         }
         try {
+            const trackCookie = st.use_cookie_for_tracks === true ? (st.cookie || '') : '';
             const [uRes, lRes] = await Promise.all([
-                callNeteaseApi(env, st.endpoint, 'song/url/v1', { id, level: 'standard', unblock: 'false' }),
+                callNeteaseApi(env, st.endpoint, 'song/url/v1', { id, level: 'standard', unblock: 'false' }, trackCookie),
                 callNeteaseApi(env, st.endpoint, 'lyric', { id }),
             ]);
             const latest = await readKind<NeteaseState>(env.DB, 'netease', defaultNeteaseState());
@@ -1494,6 +1500,13 @@ export async function handleNeteasePublic(req: Request, env: Env): Promise<Respo
             }
             const uItem = Array.isArray(uRes.data) ? (uRes.data[0] as Record<string, unknown> | undefined) : undefined;
             const songUrl = ncSafeMediaUrl(uItem?.url);
+            if (!songUrl) {
+                return jsonResponse({
+                    success: false,
+                    code: 'TRACK_UNAVAILABLE',
+                    message: '该曲目暂不提供可播直链（可能需 VIP 或无版权）。',
+                }, 422);
+            }
             const lyrics = String((lRes.lrc as Record<string, unknown> | undefined)?.lyric || '');
             const trial = Boolean(uItem?.freeTrialInfo);
             return jsonResponse({ success: true, data: { url: songUrl, lyrics, trial } });

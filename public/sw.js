@@ -1,5 +1,5 @@
 'use strict';
-var CACHE = 'liquidhome-public-v1.5.6';
+var CACHE = 'liquidhome-public-v1.5.7';
 var PREFIX = 'liquidhome-public-';
 var BASE = self.registration.scope;
 var SHELL = [
@@ -13,7 +13,7 @@ var SHELL = [
     'style/glass-tokens.css?v=20261208-1', 'style/glass.css?v=20261209-3', 'js/glass.js?v=20261209-2',
 
     'js/global-shell.js?v=20261209-1', 'js/global-nav.js?v=20261107-2',
-    'js/music-player.js?v=20261209-1', 'js/music-tools.js?v=20261012-4', 'js/pages.js?v=20261208-1',
+    'js/music-player.js?v=20261210-1', 'js/music-tools.js?v=20261012-4', 'js/pages.js?v=20261208-1',
     'js/page-content.js?v=20261209-1', 'js/top-nav.js?v=20261006', 
     'js/favorability.js?v=20261207-1'
 ];

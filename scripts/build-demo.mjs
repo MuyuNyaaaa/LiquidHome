@@ -546,7 +546,7 @@ function buildDemoMockJs() {
         }
 
         if (ep === 'netease-public.php') return jsonRes({ success: true, data: { enabled: false, playlists: [] } });
-        if (ep === 'netease.php') return jsonRes({ success: true, data: { endpoint: '', connected: false, profile: null, enabled: false, selected: [], catalog: [], synced_at: '' }, message: '演示环境未连接外部网易云服务' });
+        if (ep === 'netease.php') return jsonRes({ success: true, data: { endpoint: '', connected: false, profile: null, enabled: false, use_cookie_for_tracks: false, selected: [], catalog: [], synced_at: '' }, message: '演示环境未连接外部网易云服务' });
         if (ep === 'content-history.php') {
             if (action === 'list') return jsonRes({ success: true, data: await getStore('history'), storage: { temporary: false, message: '' } });
             return jsonRes({ success: true, message: '演示快照操作已完成' });
@@ -560,7 +560,7 @@ function buildDemoMockJs() {
                     success: true,
                     data: {
                         runtime: 'cloudflare',
-                        current_version: '1.5.6',
+                        current_version: '1.5.7',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
                         github_repo: 'demo-user/LiquidHome',
                         github_repo_valid: true,
@@ -581,10 +581,10 @@ function buildDemoMockJs() {
                     data: {
                         source: 'release',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
-                        current_version: '1.5.6',
-                        latest_version: '1.5.6',
-                        tag_name: 'v1.5.6',
-                        release_name: 'LiquidHome v1.5.6（静态演示）',
+                        current_version: '1.5.7',
+                        latest_version: '1.5.7',
+                        tag_name: 'v1.5.7',
+                        release_name: 'LiquidHome v1.5.7（静态演示）',
                         release_notes: '包含 Round 7 数据无损恢复、PHP 回滚事务回撤与历史头像/背景保护等全部修复。',
                         published_at: '2026-12-09T00:00:00Z',
                         html_url: 'https://github.com/XiGuaOhh/LiquidHome/releases',
