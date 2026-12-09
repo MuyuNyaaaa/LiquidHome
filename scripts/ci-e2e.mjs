@@ -347,13 +347,9 @@ $tmpUpdRoot = sys_get_temp_dir() . '/lh_upd_test_' . bin2hex(random_bytes(4));
 mkdir($tmpUpdRoot . '/app', 0750, true);
 mkdir($tmpUpdRoot . '/public/uploads', 0750, true);
 mkdir($tmpUpdRoot . '/storage', 0750, true);
-copy('${rootFwd}/app/bootstrap.php', $tmpUpdRoot . '/app/bootstrap.php');
-copy('${rootFwd}/app/database.php', $tmpUpdRoot . '/app/database.php');
-copy('${rootFwd}/app/storage.php', $tmpUpdRoot . '/app/storage.php');
-copy('${rootFwd}/app/security.php', $tmpUpdRoot . '/app/security.php');
-copy('${rootFwd}/app/auth.php', $tmpUpdRoot . '/app/auth.php');
-copy('${rootFwd}/app/content.php', $tmpUpdRoot . '/app/content.php');
-copy('${rootFwd}/app/updater.php', $tmpUpdRoot . '/app/updater.php');
+foreach (glob('${rootFwd}/app/*.php') ?: [] as $appFile) {
+    copy($appFile, $tmpUpdRoot . '/app/' . basename($appFile));
+}
 file_put_contents($tmpUpdRoot . '/app/marker.php', "<?php // OLD_APP\\n");
 file_put_contents($tmpUpdRoot . '/public/marker.txt', 'OLD_PUB');
 file_put_contents($tmpUpdRoot . '/public/uploads/user.jpg', 'KEEP_IMG');
