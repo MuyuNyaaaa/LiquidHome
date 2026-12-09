@@ -112,12 +112,12 @@ function buildUpdateAdvisory(level: 'security' | 'important' | 'normal', hasUpda
     if (!hasUpdate) return '';
     const countText = skippedCount > 1 ? `（跨越 ${skippedCount} 个版本）` : '';
     if (level === 'security') {
-        return `⚠️ 强烈建议立即更新${countText}：包含安全漏洞或安全加固修复。执行前建议先在下方点击一次「一键生成整站数据备份」。`;
+        return `⚠️ 强烈建议立即更新${countText}：包含安全漏洞或安全加固修复。执行前建议先在下方点击「一键生成内容 JSON 备份」。`;
     }
     if (level === 'important') {
-        return `🟠 建议尽快更新${countText}：包含重要 Bug 或数据安全修复。更新前建议先备份数据以防万一。`;
+        return `🟠 建议尽快更新${countText}：包含重要 Bug 或数据安全修复。更新前建议先备份内容 JSON 数据（媒体保留在 R2）。`;
     }
-    return `💡 发现新版本${countText}：包含功能或体验改进，建议更新前先一键生成整站数据备份。`;
+    return `💡 发现新版本${countText}：包含功能或体验改进，建议更新前先一键生成内容 JSON 备份。`;
 }
 
 async function checkRemoteFallbackWithoutApi(): Promise<Record<string, unknown> | null> {
@@ -388,8 +388,55 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
                     created_at: String(r.created_at || ''),
                     updated_at: String(r.updated_at || ''),
                     html_url: String(r.html_url || ''),
+                    deploy_step_status: '',
+                    deploy_step_conclusion: '',
                 }))
                 : [];
+
+            const requestedRunIdRaw = (url.searchParams.get('run_id') || '').trim();
+            const requestedRunId = /^\d{1,20}$/.test(requestedRunIdRaw) ? requestedRunIdRaw : '';
+            let trackedRun = requestedRunId
+                ? (runs.find((r: any) => String(r.id) === requestedRunId) || null)
+                : (runs[0] || null);
+
+            if (!trackedRun && requestedRunId) {
+                const singleRes = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${repoInfo.slug}/actions/runs/${requestedRunId}`, {
+                    headers: buildGithubHeaders(token),
+                });
+                if (singleRes.ok && singleRes.data?.id) {
+                    const r = singleRes.data;
+                    trackedRun = {
+                        id: r.id,
+                        status: String(r.status || ''),
+                        conclusion: r.conclusion ? String(r.conclusion) : '',
+                        event: String(r.event || ''),
+                        head_sha: String(r.head_sha || '').slice(0, 7),
+                        created_at: String(r.created_at || ''),
+                        updated_at: String(r.updated_at || ''),
+                        html_url: String(r.html_url || ''),
+                        deploy_step_status: '',
+                        deploy_step_conclusion: '',
+                    };
+                }
+            }
+
+            if (trackedRun) {
+                const jobsRes = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${repoInfo.slug}/actions/runs/${trackedRun.id}/jobs?per_page=10`, {
+                    headers: buildGithubHeaders(token),
+                });
+                if (jobsRes.ok && Array.isArray(jobsRes.data?.jobs)) {
+                    for (const job of jobsRes.data.jobs) {
+                        const steps = Array.isArray(job?.steps) ? job.steps : [];
+                        const deployStep = steps.find((s: any) => typeof s?.name === 'string' && s.name.includes('Deploy Worker with Wrangler'));
+                        if (deployStep) {
+                            trackedRun.deploy_step_status = String(deployStep.status || '');
+                            trackedRun.deploy_step_conclusion = deployStep.conclusion ? String(deployStep.conclusion) : '';
+                            break;
+                        }
+                    }
+                }
+            }
+
             return jsonResponse({
                 success: true,
                 data: {
@@ -398,6 +445,7 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
                     deploy_workflow: deployWorkflow,
                     actions_url: `https://github.com/${repoInfo.slug}/actions`,
                     runs,
+                    tracked_run: trackedRun,
                 },
             });
         } catch (err) {
@@ -494,6 +542,17 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
             }
         }
 
+        const dispatchedAt = new Date().toISOString();
+        let prevRunId = 0;
+        try {
+            const prevRunsRes = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${repoInfo.slug}/actions/workflows/${encodeURIComponent(deployWorkflow)}/runs?per_page=1`, {
+                headers: buildGithubHeaders(token),
+            });
+            if (prevRunsRes.ok && Array.isArray(prevRunsRes.data?.workflow_runs) && prevRunsRes.data.workflow_runs[0]?.id) {
+                prevRunId = Number(prevRunsRes.data.workflow_runs[0].id) || 0;
+            }
+        } catch {}
+
         const dispatchUrl = `${GITHUB_API_BASE}/repos/${repoInfo.slug}/actions/workflows/${encodeURIComponent(deployWorkflow)}/dispatches`;
         let dispRes = await fetchGithubJson(dispatchUrl, {
             method: 'POST',
@@ -541,6 +600,8 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
                 merge_status: mergeStatus,
                 merge_message: mergeMessage,
                 actions_url: `https://github.com/${repoInfo.slug}/actions`,
+                prev_run_id: prevRunId,
+                dispatched_at: dispatchedAt,
             },
         });
     }

@@ -28,7 +28,7 @@ $pageNonce = lh_admin_page_nonce();
     <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
     <link rel="stylesheet" href="../style/admin-glass.css?v=20261209-1">
     <script src="../js/site-library.js?v=20261208-2" defer></script>
-    <script src="assets/admin-app.js?v=20261209-5" defer></script>
+    <script src="assets/admin-app.js?v=20261209-6" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -667,12 +667,12 @@ $pageNonce = lh_admin_page_nonce();
 
                     <div class="lh-item" style="margin-bottom:16px;background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.22);">
                         <div class="lh-item-body">
-                            <div class="lh-item-title">更新前数据安全建议</div>
-                            <div class="lh-muted" style="margin-top:4px;line-height:1.6;">虽然更新仅刷新代码和静态资源（D1 / R2 与上传媒体完整保留），但跨版本升级前仍强烈建议先保存一份整站 JSON 备份以防意外。</div>
+                            <div class="lh-item-title">更新前内容备份建议（不含媒体文件）</div>
+                            <div class="lh-muted" style="margin-top:4px;line-height:1.6;">虽然更新仅刷新代码和静态资源（D1 / R2 与上传媒体完整保留），仍建议在跨版本升级前保存一份<strong>内容 JSON 备份</strong>（含文章、相册元数据、配置、留言与好感度；上传的图片/音频等媒体文件独立存放于 R2 / uploads 目录，不含在 JSON 内）。</div>
                             <div id="updaterQuickBackupHint" class="lh-muted" style="margin-top:6px;line-height:1.6;"></div>
                         </div>
                         <div class="lh-item-actions">
-                            <button type="button" class="lh-btn lh-btn-sm" id="updaterQuickBackupBtn">一键生成整站数据备份</button>
+                            <button type="button" class="lh-btn lh-btn-sm" id="updaterQuickBackupBtn">一键生成内容 JSON 备份</button>
                         </div>
                     </div>
 

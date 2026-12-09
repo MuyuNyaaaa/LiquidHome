@@ -5,6 +5,8 @@ const hash = /^[a-f0-9]{64}$/i;
 const id = /^[a-zA-Z0-9_-]{1,120}$/;
 const day = /^\d{4}-\d{2}-\d{2}$/;
 const reactions = ['heart', 'hug', 'sparkles'] as const;
+const MAX_SINGLE_POST_BYTES = 1500 * 1024;
+const textEncoder = new TextEncoder();
 
 function record(value: unknown): Record<string, unknown> {
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -45,18 +47,33 @@ export function sanitizeRestoredKind(kind: string, value: unknown): unknown {
         case 'content':
             return applyContentSettings(defaultContent(), body);
         case 'posts':
-            return rows(value, 5000).filter((p) => typeof p.id === 'string' && id.test(p.id)).map((p): PostItem => ({
-                id: String(p.id), title: limitStr(p.title, 150), subtitle: limitStr(p.subtitle, 250),
-                category: limitStr(p.category, 40) || '默认',
-                post_type: ['article', 'moment', 'note'].includes(String(p.post_type)) ? String(p.post_type) : 'article',
-                format: p.format === 'markdown' ? 'markdown' : 'html',
-                content_md: p.format === 'markdown' ? limitStr(p.content_md, 200000) : '',
-                content: sanitizeHtml(limitStr(p.content, 400000)),
-                cover: safeUrl(p.cover, true), tags: Array.isArray(p.tags) ? p.tags.slice(0, 12).map((t) => limitStr(t, 30)) : [],
-                published: p.published === true, pinned: p.pinned === true, novel_mode: p.novel_mode === true,
-                chars_per_page: number(p.chars_per_page || 1800, 300, 10000),
-                scheduled_at: limitStr(p.scheduled_at, 40), created_at: limitStr(p.created_at, 40), updated_at: limitStr(p.updated_at, 40),
-            }));
+            return rows(value, 5000).filter((p) => typeof p.id === 'string' && id.test(p.id)).map((p): PostItem => {
+                const format = p.format === 'markdown' ? 'markdown' : 'html';
+                const rawMd = format === 'markdown' ? String(p.content_md ?? '').trim() : '';
+                if (format === 'markdown' && Array.from(rawMd).length > 200000) {
+                    throw new Error('备份中的 Markdown 文章内容超过 200,000 字符上限。');
+                }
+                const rawContent = String(p.content ?? '');
+                if (textEncoder.encode(rawContent).byteLength > MAX_SINGLE_POST_BYTES * 2) {
+                    throw new Error('备份中的单篇文章 HTML 内容过大，超过允许上限。');
+                }
+                const item: PostItem = {
+                    id: String(p.id), title: limitStr(p.title, 150), subtitle: limitStr(p.subtitle, 250),
+                    category: limitStr(p.category, 40) || '默认',
+                    post_type: ['article', 'moment', 'note'].includes(String(p.post_type)) ? String(p.post_type) : 'article',
+                    format,
+                    content_md: rawMd,
+                    content: sanitizeHtml(rawContent),
+                    cover: safeUrl(p.cover, true), tags: Array.isArray(p.tags) ? p.tags.slice(0, 12).map((t) => limitStr(t, 30)) : [],
+                    published: p.published === true, pinned: p.pinned === true, novel_mode: p.novel_mode === true,
+                    chars_per_page: number(p.chars_per_page || 1800, 300, 10000),
+                    scheduled_at: limitStr(p.scheduled_at, 40), created_at: limitStr(p.created_at, 40), updated_at: limitStr(p.updated_at, 40),
+                };
+                if (textEncoder.encode(JSON.stringify(item)).byteLength > MAX_SINGLE_POST_BYTES) {
+                    throw new Error(`备份中的文章 "${item.title || item.id}" 体积超过 1.5 MB 限制。`);
+                }
+                return item;
+            });
         case 'photos':
             return rows(value, 500).map((a) => ({
                 id: limitStr(a.id, 120), title: limitStr(a.title, 120), description: limitStr(a.description, 500), date: limitStr(a.date, 40),

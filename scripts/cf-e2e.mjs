@@ -619,7 +619,7 @@ async function main() {
         const cfUpdStatus = await admin.request('GET', '/admin/updater.php?action=status');
         assert.equal(cfUpdStatus.status, 200);
         assert.equal(cfUpdStatus.json().data.runtime, 'cloudflare');
-        assert.equal(cfUpdStatus.json().data.current_version, '1.5.2');
+        assert.equal(cfUpdStatus.json().data.current_version, '1.5.3');
         assert.equal(cfUpdStatus.json().data.cf_one_click_ready, false);
         assert.equal((await admin.request('POST', '/admin/updater.php?action=trigger_cf_update', {
             json: { current_password: 'WrongPassword!' },
@@ -684,7 +684,32 @@ async function main() {
             json: { id: deltaSnap.id }, headers: { 'X-CSRF-Token': csrf },
         })).status, 200);
         const postDeltaRestore = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
-        assert.ok(postDeltaRestore.some((p) => p.id === 'cf_mega_18') && postDeltaRestore.some((p) => p.id === 'cf_mega_0'), 'Restoring delta snapshot must restore deleted post while keeping existing posts');
+        const restoredMega = postDeltaRestore.find((p) => p.id === 'cf_mega_18');
+        assert.ok(restoredMega && postDeltaRestore.some((p) => p.id === 'cf_mega_0'), 'Restoring delta snapshot must restore deleted post while keeping existing posts');
+        assert.equal(restoredMega.content, `<p>${megaChunk}</p>`, 'Long post content >400KB must preserve full text without silent truncation');
+
+        // 13. 超 20 MiB 文章现状下恢复有效旧备份（分块生成 posts_delta） & 超 1.5 MiB 单篇拒绝校验
+        const fd85Again = new FormData();
+        fd85Again.append('backup', new Blob([JSON.stringify(batch85Bundle)], { type: 'application/json' }), 'backup85_over20m.json');
+        fd85Again.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: fd85Again })).status, 200, 'Valid backup restore must succeed even when current posts exceed 20 MiB');
+        const restored85AfterMega = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
+        assert.equal(restored85AfterMega.length, 85);
+        const histChunked = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+        assert.ok(histChunked.some((h) => h.kind === 'posts' && h.label.includes('增量分块')), 'Restoring over >20 MiB posts must emit chunked posts_delta snapshots');
+
+        const oversizeHtml = 'Z'.repeat(1700000); // > 1.5 MiB
+        tplBackup.data.posts = [{ id: 'cf_too_big', title: 'Too Big', format: 'html', content: `<p>${oversizeHtml}</p>`, published: true }];
+        const oversizeBundle = {
+            format: 'liquidhome-backup-v1',
+            created_at: new Date().toISOString(),
+            checksum: crypto.createHash('sha256').update(JSON.stringify(tplBackup.data)).digest('hex'),
+            data: tplBackup.data,
+        };
+        const fdOversize = new FormData();
+        fdOversize.append('backup', new Blob([JSON.stringify(oversizeBundle)], { type: 'application/json' }), 'oversize.json');
+        fdOversize.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: fdOversize })).status, 422, 'Backup containing a post exceeding 1.5 MiB must be rejected instead of silently truncated');
 
         console.log('[cf-e2e] ALL CLOUDFLARE WORKERS + D1 + R2 E2E SUITES PASSED!');
     } finally {

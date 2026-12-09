@@ -2929,7 +2929,7 @@
         if (!st) return;
 
         const isCf = st.runtime === 'cloudflare';
-        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.2')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
+        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.3')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
 
         $('#updaterCfBox').hidden = !isCf;
         $('#updaterPhpBox').hidden = isCf;
@@ -3051,8 +3051,14 @@
         }
         box.innerHTML = runs.map((r) => {
             const safeLink = safeGithubUrl(r.html_url);
+            const deployStepDone = r.deploy_step_conclusion === 'success';
+            const deployStepSkipped = r.deploy_step_conclusion === 'skipped';
             const stateLabel = r.status === 'completed'
-                ? (r.conclusion === 'success' ? '✅ 部署成功' : `❌ 结束 (${esc(r.conclusion || 'unknown')})`)
+                ? (deployStepSkipped
+                    ? '⚠️ 未实际部署（部署步骤已跳过）'
+                    : (r.conclusion === 'success' && (!r.deploy_step_conclusion || deployStepDone)
+                        ? '✅ 部署成功'
+                        : `❌ 结束 (${esc(r.deploy_step_conclusion || r.conclusion || 'unknown')})`))
                 : `⏳ 进行中 (${esc(r.status || 'queued')})`;
             return `
                 <div class="lh-item">
@@ -3074,13 +3080,18 @@
         }
     }
 
-    async function loadDeployRuns() {
-        const res = await request('updater.php?action=deploy_status');
+    async function loadDeployRuns(runId = '') {
+        const qs = runId ? `updater.php?action=deploy_status&run_id=${encodeURIComponent(String(runId))}` : 'updater.php?action=deploy_status';
+        const res = await request(qs);
         if (res.data && Array.isArray(res.data.runs)) {
             updaterState.deployRuns = res.data.runs;
+            if (res.data.tracked_run) {
+                const idx = updaterState.deployRuns.findIndex((x) => String(x.id) === String(res.data.tracked_run.id));
+                if (idx >= 0) updaterState.deployRuns[idx] = res.data.tracked_run;
+            }
             renderCfDeployRuns();
         }
-        return res.data?.runs || [];
+        return res.data || { runs: [], tracked_run: null };
     }
 
     function stopDeployPolling() {
@@ -3090,22 +3101,47 @@
         }
     }
 
-    function startDeployPolling() {
+    function startDeployPolling(prevRunId = 0, dispatchedAt = '') {
         stopDeployPolling();
         let attempts = 0;
+        let targetRunId = '';
         updaterState.pollTimer = setInterval(async () => {
             attempts++;
             try {
-                const runs = await loadDeployRuns();
-                const latest = runs[0];
-                if (latest && latest.status === 'completed' && attempts >= 2) {
+                const data = await loadDeployRuns(targetRunId);
+                const runs = Array.isArray(data.runs) ? data.runs : [];
+                if (!targetRunId) {
+                    const matched = runs.find((r) => {
+                        if (prevRunId && Number(r.id) > Number(prevRunId)) return true;
+                        if (dispatchedAt && r.created_at && r.event === 'workflow_dispatch') {
+                            return Date.parse(r.created_at) >= (Date.parse(dispatchedAt) - 10000);
+                        }
+                        return false;
+                    });
+                    if (matched && matched.id) {
+                        targetRunId = String(matched.id);
+                    }
+                }
+                const tracked = targetRunId
+                    ? ((data.tracked_run && String(data.tracked_run.id) === targetRunId)
+                        ? data.tracked_run
+                        : runs.find((r) => String(r.id) === targetRunId))
+                    : null;
+                if (tracked && tracked.status === 'completed') {
                     stopDeployPolling();
-                    toast(latest.conclusion === 'success' ? 'Cloudflare 云端自动部署已完成！刷新页面即可生效。' : `部署工作流已结束：${latest.conclusion || 'unknown'}`, latest.conclusion !== 'success');
+                    if (tracked.deploy_step_conclusion === 'skipped') {
+                        toast('工作流已运行结束，但 Deploy Worker with Wrangler 步骤被跳过，请检查 Actions Secret 是否已配置 CLOUDFLARE_API_TOKEN。', true);
+                    } else if (tracked.conclusion === 'success' && tracked.deploy_step_conclusion === 'success') {
+                        toast('Cloudflare 云端自动部署已实际完成！刷新页面即可生效。');
+                    } else {
+                        toast(`部署工作流未成功完成（${tracked.deploy_step_conclusion || tracked.conclusion || 'unknown'}），请查看 GitHub Actions 日志。`, true);
+                    }
                     return;
                 }
             } catch {}
-            if (attempts >= 24) {
+            if (attempts >= 36) {
                 stopDeployPolling();
+                toast('部署轮询已超时，请点击「刷新部署工作流进度」或前往 GitHub Actions 查看结果。', true);
             }
         }, 5000);
     }
@@ -3272,20 +3308,20 @@
             try {
                 const res = await request('api.php?action=export_backup', {
                     method: 'POST',
-                    json: { note: '在线更新前备份' },
+                    json: { note: '在线更新前内容备份' },
                 });
                 const fn = res.data?.filename || '';
                 const safeFile = /^[a-zA-Z0-9_.-]+$/.test(fn) ? fn : '';
                 $('#updaterQuickBackupHint').innerHTML = safeFile
-                    ? `✅ 已生成整站备份 <code>${esc(safeFile)}</code> —— <a href="api.php?action=download_backup&file=${encodeURIComponent(safeFile)}" target="_blank" rel="noopener noreferrer">点击立即下载到本地 ↗</a>`
-                    : '✅ 已生成整站数据备份（可在「内容数据备份与恢复」中下载）。';
-                toast('更新前整站数据备份已生成');
+                    ? `✅ 已生成内容 JSON 备份（不含媒体文件）<code>${esc(safeFile)}</code> —— <a href="api.php?action=download_backup&file=${encodeURIComponent(safeFile)}" target="_blank" rel="noopener noreferrer">点击立即下载到本地 ↗</a>`
+                    : '✅ 已生成内容 JSON 备份（可在「内容 JSON 备份与恢复」中下载）。';
+                toast('更新前内容 JSON 备份已生成');
                 loadSecurity().catch(() => {});
             } catch (e) {
                 toast(e.message, true);
             } finally {
                 btn.disabled = false;
-                btn.textContent = '一键生成整站数据备份';
+                btn.textContent = '一键生成内容 JSON 备份';
             }
         });
         $('#checkUpdateBtn').addEventListener('click', async () => {
@@ -3328,7 +3364,7 @@
                 $('#updaterPassInput').value = '';
                 toast(res.message);
                 await loadDeployRuns().catch(() => {});
-                startDeployPolling();
+                startDeployPolling(res.data?.prev_run_id || 0, res.data?.dispatched_at || '');
             } catch (e) {
                 toast(e.message, true);
             } finally {

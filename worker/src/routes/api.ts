@@ -13,6 +13,7 @@ import {
     listBackups,
     logOperation,
     readKind,
+    snapshotKindBeforeRestore,
     togglePostPin,
     updateKind,
     upsertPost,
@@ -813,7 +814,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 if (!(ALLOWED_SNAPSHOT_KINDS as readonly string[]).includes(kind)) continue;
                 const current = await readKind<unknown>(env.DB, kind, null);
                 if (current !== null) {
-                    await insertSnapshot(env, kind, current, '恢复整站备份前');
+                    await snapshotKindBeforeRestore(env, kind, current, '恢复内容 JSON 备份前');
                 }
             }
             await writeKindsAtomic(env.DB, staged);

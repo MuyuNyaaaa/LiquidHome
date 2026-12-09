@@ -271,12 +271,12 @@ function lh_updater_build_advisory(string $level, bool $hasUpdate, int $skippedC
     }
     $countText = $skippedCount > 1 ? "（跨越 {$skippedCount} 个版本）" : '';
     if ($level === 'security') {
-        return "⚠️ 强烈建议立即更新{$countText}：包含安全漏洞或安全加固修复。更新前建议先点击「一键生成整站数据备份」。";
+        return "⚠️ 强烈建议立即更新{$countText}：包含安全漏洞或安全加固修复。更新前建议先生成一次内容 JSON 备份（媒体文件请另保留 uploads/）。";
     }
     if ($level === 'important') {
-        return "🟠 建议尽快更新{$countText}：包含重要 Bug 或数据安全修复。更新前建议先备份整站数据。";
+        return "🟠 建议尽快更新{$countText}：包含重要 Bug 或数据安全修复。更新前建议先生成内容 JSON 备份。";
     }
-    return "💡 发现新版本{$countText}：包含功能或体验改进，建议更新前先备份数据。";
+    return "💡 发现新版本{$countText}：包含功能或体验改进，更新前建议先备份内容数据。";
 }
 
 function lh_updater_check_remote(): array
@@ -707,13 +707,41 @@ function lh_updater_rollback(string $backupId): array
         throw new RuntimeException('备份清单损坏，无法回滚。');
     }
 
+    // 阶段一：严格校验并预读目标备份的全部源文件（任一缺失或损坏均立即中止，绝不动任何线上文件）
     $targetFileSet = [];
+    $toRestore = [];
     foreach ($manifest['files'] as $entry) {
+        if (!is_array($entry)) {
+            throw new RuntimeException('备份清单条目格式损坏，已中止回滚且未修改任何线上文件。');
+        }
         $area = (string) ($entry['area'] ?? '');
         $rel = (string) ($entry['rel'] ?? '');
-        if ($area !== '' && $rel !== '') {
-            $targetFileSet[$area . '/' . $rel] = true;
+        if (!in_array($area, ['app', 'public'], true) || $rel === '' || str_contains($rel, '..') || lh_updater_is_protected_relpath($rel)) {
+            throw new RuntimeException('备份清单包含非法或受保护路径，已中止回滚：' . $area . '/' . $rel);
         }
+        $src = $bkDir . '/files/' . $area . '/' . $rel;
+        if (!is_file($src) || is_link($src) || !is_readable($src)) {
+            throw new RuntimeException('回滚备份不完整（缺失或不可读文件：' . $area . '/' . $rel . '），已中止回滚且未修改任何线上文件。');
+        }
+        $bytes = @file_get_contents($src);
+        if ($bytes === false) {
+            throw new RuntimeException('读取回滚备份文件失败：' . $area . '/' . $rel . '，已中止回滚。');
+        }
+        $targetFileSet[$area . '/' . $rel] = true;
+        $toRestore[] = [
+            'dest' => rtrim($area === 'app' ? LH_APP_DIR : LH_PUBLIC_DIR, '/\\') . '/' . $rel,
+            'bytes' => $bytes,
+        ];
+    }
+    if (!$toRestore) {
+        throw new RuntimeException('回滚备份中没有任何有效程序文件，已中止回滚。');
+    }
+
+    // 阶段二：确认整份备份完整无缺后，先写入全部旧版文件，再清理新版引入的新增文件
+    $restored = 0;
+    foreach ($toRestore as $item) {
+        lh_updater_atomic_copy_bytes($item['dest'], $item['bytes']);
+        $restored++;
     }
 
     // 清理目标备份及其之后升级过程中新增的、且不在目标备份清单内的文件
@@ -744,27 +772,6 @@ function lh_updater_rollback(string $backupId): array
                 lh_updater_prune_empty_parents($dest, $destBase);
             }
         }
-    }
-
-    $restored = 0;
-    foreach ($manifest['files'] as $entry) {
-        $area = (string) ($entry['area'] ?? '');
-        $rel = (string) ($entry['rel'] ?? '');
-        if (!in_array($area, ['app', 'public'], true) || $rel === '' || str_contains($rel, '..') || lh_updater_is_protected_relpath($rel)) {
-            continue;
-        }
-        $src = $bkDir . '/files/' . $area . '/' . $rel;
-        if (!is_file($src)) {
-            continue;
-        }
-        $destBase = $area === 'app' ? LH_APP_DIR : LH_PUBLIC_DIR;
-        $dest = rtrim($destBase, '/\\') . '/' . $rel;
-        $bytes = @file_get_contents($src);
-        if ($bytes === false) {
-            throw new RuntimeException('读取备份文件失败：' . $area . '/' . $rel);
-        }
-        lh_updater_atomic_copy_bytes($dest, $bytes);
-        $restored++;
     }
 
     if (function_exists('opcache_reset')) {

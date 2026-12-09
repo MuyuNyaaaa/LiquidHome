@@ -223,6 +223,7 @@ function lh_file_restore_kinds_atomic(array $staged, string $snapshotLabel = '�
 
         $written = [];
         $createdSnapshots = [];
+        $snapshotKinds = [];
         try {
             foreach ($staged as $kind => $payload) {
                 $base = $baselines[$kind];
@@ -230,7 +231,8 @@ function lh_file_restore_kinds_atomic(array $staged, string $snapshotLabel = '�
                     continue;
                 }
                 if ($base['existed'] && in_array((string) $kind, lh_snapshot_kinds(), true)) {
-                    $createdSnapshots[] = lh_snapshot((string) $kind, $base['previous'], $snapshotLabel);
+                    $createdSnapshots[] = lh_snapshot((string) $kind, $base['previous'], $snapshotLabel, true);
+                    $snapshotKinds[] = (string) $kind;
                 }
                 lh_atomic_write_raw($base['path'], $encodedMap[$kind], 0600);
                 $written[] = (string) $kind;
@@ -251,6 +253,11 @@ function lh_file_restore_kinds_atomic(array $staged, string $snapshotLabel = '�
                 @unlink(lh_history_dir() . '/' . $sid . '.json');
             }
             throw $e;
+        }
+
+        // 仅在全部栏目写入完成后才淘汰旧历史快照，避免中途失败导致既有快照被误删
+        foreach (array_unique($snapshotKinds) as $pruneKind) {
+            lh_prune_history($pruneKind);
         }
     } finally {
         foreach (array_reverse($locks) as $h) {
@@ -319,7 +326,21 @@ function lh_history_dir(): string
     return $dir;
 }
 
-function lh_snapshot(string $kind, array $data, string $label = '内容修改前'): string
+function lh_prune_history(string $kind): void
+{
+    if (lh_storage_driver() !== 'file') {
+        return;
+    }
+    $existing = glob(lh_history_dir() . '/*_' . $kind . '_*.json') ?: [];
+    if (count($existing) > 40) {
+        rsort($existing, SORT_STRING);
+        foreach (array_slice($existing, 40) as $oldFile) {
+            @unlink($oldFile);
+        }
+    }
+}
+
+function lh_snapshot(string $kind, array $data, string $label = '内容修改前', bool $deferPrune = false): string
 {
     if (!in_array($kind, lh_snapshot_kinds(), true)) {
         throw new InvalidArgumentException('不支持为该类型创建内容快照。');
@@ -341,13 +362,9 @@ function lh_snapshot(string $kind, array $data, string $label = '内容修改前
         'data'         => $data,
     ], 0600);
 
-    // 每个分类最多保留最近 40 个快照，自动淘汰更早的历史文件
-    $existing = glob(lh_history_dir() . '/*_' . $kind . '_*.json') ?: [];
-    if (count($existing) > 40) {
-        rsort($existing, SORT_STRING);
-        foreach (array_slice($existing, 40) as $oldFile) {
-            @unlink($oldFile);
-        }
+    // 每个分类最多保留最近 40 个快照，原子恢复阶段延后至写入全部成功后统一裁剪
+    if (!$deferPrune) {
+        lh_prune_history($kind);
     }
     return $id;
 }

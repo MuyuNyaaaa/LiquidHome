@@ -119,18 +119,17 @@ async function migrateLegacyPostsIfNeeded(db: D1Database): Promise<PostItem[] | 
         return null;
     }
     if (!Array.isArray(parsed)) return null;
-    const list = parsed.filter((p): p is PostItem => Boolean(p && typeof p === 'object' && typeof (p as PostItem).id === 'string' && (p as PostItem).id));
+    const list = deduplicatePosts(parsed);
     const now = new Date().toISOString();
-    if (list.length > 0) {
-        const stmts = list.map((p, idx) =>
-            db.prepare('INSERT OR IGNORE INTO lh_posts (id, sort_order, payload, updated_at) VALUES (?, ?, ?, ?)')
-                .bind(p.id, idx, JSON.stringify(p), now)
-        );
-        for (let i = 0; i < stmts.length; i += 50) {
-            await db.batch(stmts.slice(i, i + 50));
+    const { batchId, swapStmts } = await stagePostsForAtomicSwap(db, list, now);
+    try {
+        await db.batch(swapStmts);
+    } catch (error) {
+        if (batchId) {
+            await db.prepare('DELETE FROM lh_posts_staging WHERE batch_id = ?').bind(batchId).run().catch(() => undefined);
         }
+        throw error;
     }
-    await db.prepare('DELETE FROM lh_store WHERE kind = ?').bind('posts').run();
     return list;
 }
 
@@ -355,9 +354,11 @@ async function insertPostsSnapshotSafe(
     prevPosts: PostItem[],
     affectedPosts: PostItem[],
     action: string,
-    label: string
+    label: string,
+    throwOnError = false
 ): Promise<void> {
-    const fullBytes = new TextEncoder().encode(JSON.stringify(prevPosts)).byteLength;
+    const enc = new TextEncoder();
+    const fullBytes = enc.encode(JSON.stringify(prevPosts)).byteLength;
     if (fullBytes <= MAX_HISTORY_BYTES) {
         await insertSnapshot(env, 'posts', prevPosts, label);
         return;
@@ -365,31 +366,62 @@ async function insertPostsSnapshotSafe(
     if (!affectedPosts.length) {
         return;
     }
-    const deltaItems: PostItem[] = [];
+    const maxChunkBytes = MAX_HISTORY_BYTES - 2 * 1024 * 1024;
+    const chunks: PostItem[][] = [];
+    let currentChunk: PostItem[] = [];
     let approxBytes = 128;
+
     for (const p of affectedPosts) {
-        const size = new TextEncoder().encode(JSON.stringify(p)).byteLength + 4;
-        if (deltaItems.length > 0 && approxBytes + size > MAX_HISTORY_BYTES - 1024 * 1024) {
-            break;
+        const size = enc.encode(JSON.stringify(p)).byteLength + 4;
+        if (size > maxChunkBytes) {
+            continue;
         }
-        if (size <= MAX_HISTORY_BYTES - 1024 * 1024) {
-            deltaItems.push(p);
-            approxBytes += size;
+        if (currentChunk.length > 0 && approxBytes + size > maxChunkBytes) {
+            chunks.push(currentChunk);
+            currentChunk = [];
+            approxBytes = 128;
         }
+        currentChunk.push(p);
+        approxBytes += size;
     }
-    if (!deltaItems.length) {
+    if (currentChunk.length > 0) {
+        chunks.push(currentChunk);
+    }
+    if (!chunks.length) {
         return;
     }
-    const delta: PostsDeltaSnapshot = {
-        __lh_snapshot_mode: 'posts_delta',
-        action,
-        posts: deltaItems,
-    };
-    try {
-        await insertSnapshot(env, 'posts', delta, `${label}（增量）`);
-    } catch {
-        // 总量超限时优先保障管理员编辑/删除可用，不因快照失败造成死锁
+    for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        const delta: PostsDeltaSnapshot = {
+            __lh_snapshot_mode: 'posts_delta',
+            action,
+            posts: chunk,
+        };
+        const chunkLabel = chunks.length > 1
+            ? `${label}（增量分块 ${i + 1}/${chunks.length}）`
+            : `${label}（增量）`;
+        try {
+            await insertSnapshot(env, 'posts', delta, chunkLabel);
+        } catch (error) {
+            if (throwOnError) {
+                throw error;
+            }
+            // 总量超限时优先保障管理员日常编辑/删除可用，不因快照失败造成死锁
+        }
     }
+}
+
+export async function snapshotKindBeforeRestore(
+    env: Env,
+    kind: string,
+    current: unknown,
+    label = '恢复内容 JSON 备份前'
+): Promise<void> {
+    if (kind === 'posts' && Array.isArray(current)) {
+        await insertPostsSnapshotSafe(env, current as PostItem[], current as PostItem[], 'restore_backup', label, true);
+        return;
+    }
+    await insertSnapshot(env, kind, current, label);
 }
 
 export async function upsertPost(env: Env, post: PostItem, snapshotLabel = '保存文章前'): Promise<PostItem> {

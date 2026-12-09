@@ -26,10 +26,15 @@ jobs:
         id: check_secret
         env:
           CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ -z "$CF_API_TOKEN" ]; then
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "::error::CLOUDFLARE_API_TOKEN secret is not configured; cannot deploy to Cloudflare."
+              exit 1
+            fi
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "CLOUDFLARE_API_TOKEN secret is not configured; skipping automatic Cloudflare deploy."
+            echo "CLOUDFLARE_API_TOKEN secret is not configured; skipping automatic Cloudflare deploy on push."
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
@@ -43,6 +48,8 @@ jobs:
 
       - name: Sync standalone clone with upstream main
         if: steps.check_secret.outputs.ready == 'true' && github.event_name == 'workflow_dispatch' && inputs.sync_upstream == true && github.repository != 'XiGuaOhh/LiquidHome'
+        env:
+          UPSTREAM_SYNC_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
         run: |
           git remote add upstream https://github.com/XiGuaOhh/LiquidHome.git || git remote set-url upstream https://github.com/XiGuaOhh/LiquidHome.git
           git fetch upstream main
@@ -50,7 +57,11 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git merge --ff-only upstream/main
-            git push origin HEAD:main
+            if [ -n "$UPSTREAM_SYNC_TOKEN" ]; then
+              git push "https://x-access-token:${UPSTREAM_SYNC_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main || echo "::warning::UPSTREAM_SYNC_TOKEN push failed; continuing Cloudflare deploy from fetched upstream commit."
+            else
+              git push origin HEAD:main || echo "::warning::Default GITHUB_TOKEN cannot push workflow file changes back to origin/main; continuing Cloudflare deploy from fetched upstream commit. Set UPSTREAM_SYNC_TOKEN secret to also mirror workflow updates back to your repo."
+            fi
           else
             echo "Standalone clone is already up to date with upstream/main."
           fi

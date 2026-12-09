@@ -386,6 +386,18 @@ if (strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'OLD_APP') ==
 if ((string) file_get_contents(LH_PUBLIC_DIR . '/marker.txt') !== 'OLD_PUB') { exit(37); }
 if (file_exists(LH_APP_DIR . '/added_v2.php') || file_exists(LH_PUBLIC_DIR . '/added_dir/extra.js') || is_dir(LH_PUBLIC_DIR . '/added_dir')) { exit(38); }
 if ((int) ($rb['removed_files'] ?? 0) !== 2) { exit(39); }
+
+// 再次应用更新包后故意破坏备份缺失文件，验证两阶段回滚直接报错且不删新版文件
+$res2 = lh_updater_apply_zip(getenv('LH_UPD_ZIP'), 'unit_test_corrupt');
+@unlink(lh_updater_backups_dir() . '/' . $res2['backup_id'] . '/files/public/marker.txt');
+$corruptCaught = false;
+try {
+    lh_updater_rollback($res2['backup_id']);
+} catch (RuntimeException $e) {
+    $corruptCaught = true;
+}
+if (!$corruptCaught) { exit(40); }
+if (!is_file(LH_APP_DIR . '/added_v2.php') || strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'NEW_APP') === false) { exit(41); }
 echo "UPD_ZIP_OK\\n";
 PHP;
     $tmpUpdScript = $tmpUpdRoot . '/run_upd.php';
@@ -447,6 +459,54 @@ $hRc = proc_close($procHist);
 lh_updater_delete_dir($tmpHistSto);
 if ($hRc !== 0 || strpos($hOut, 'HIST_SCOPE_OK') === false) {
     fwrite(STDERR, "FAIL history kind scope subtest rc=$hRc out=$hOut err=$hErr\\n"); exit(24);
+}
+
+// JSON 文件模式下原子恢复中途失败不得淘汰既有的 40 条历史快照
+$tmpDeferSto = sys_get_temp_dir() . '/lh_defer_prune_' . bin2hex(random_bytes(4));
+mkdir($tmpDeferSto, 0750, true);
+$runDeferSub = <<<'PHP'
+$storage = getenv('LH_TEST_STORAGE');
+define('STORAGE_DIR', $storage);
+require getenv('LH_TEST_ROOT') . '/app/bootstrap.php';
+lh_atomic_write(LH_STORAGE_DIR . '/content.json', ['site_name' => 'OrigContent'], 0600);
+lh_atomic_write(LH_STORAGE_DIR . '/posts.json', [], 0600);
+$keepIds = [];
+for ($i = 0; $i < 40; $i++) {
+    $id = sprintf('20261201%06d_content_%012x', $i, $i + 1);
+    $keepIds[] = $id;
+    lh_atomic_write(lh_history_dir() . '/' . $id . '.json', ['id' => $id, 'kind' => 'content', 'created_unix' => 1000 + $i, 'data' => ['site_name' => 'S' . $i]], 0600);
+}
+// 制造第二个栏目写入失败（posts.json 为目录）
+unlink(LH_STORAGE_DIR . '/posts.json');
+mkdir(LH_STORAGE_DIR . '/posts.json', 0750, true);
+$threw = false;
+try {
+    lh_write_kinds_atomic([
+        'content' => ['site_name' => 'NewContent'],
+        'posts' => [['id' => 'p1', 'title' => 'T']],
+    ], 'rollback_prune_check');
+} catch (Throwable $e) {
+    $threw = true;
+}
+if (!$threw) { exit(51); }
+foreach ($keepIds as $kid) {
+    if (!is_file(lh_history_dir() . '/' . $kid . '.json')) { exit(52); }
+}
+if (count(glob(lh_history_dir() . '/*_content_*.json') ?: []) !== 40) { exit(53); }
+if ((lh_read('content')['site_name'] ?? '') !== 'OrigContent') { exit(54); }
+echo "DEFER_PRUNE_OK\\n";
+PHP;
+$tmpDeferScript = $tmpDeferSto . '/run_defer.php';
+file_put_contents($tmpDeferScript, "<?php\\n" . $runDeferSub);
+$envDefer = array_merge(getenv(), ['STORAGE_DIR' => $tmpDeferSto, 'LH_TEST_STORAGE' => $tmpDeferSto, 'LH_TEST_ROOT' => '${rootFwd}']);
+$procDefer = proc_open(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmpDeferScript), $procSpec, $pipesDefer, null, $envDefer);
+fclose($pipesDefer[0]);
+$dOut = stream_get_contents($pipesDefer[1]); fclose($pipesDefer[1]);
+$dErr = stream_get_contents($pipesDefer[2]); fclose($pipesDefer[2]);
+$dRc = proc_close($procDefer);
+lh_updater_delete_dir($tmpDeferSto);
+if ($dRc !== 0 || strpos($dOut, 'DEFER_PRUNE_OK') === false) {
+    fwrite(STDERR, "FAIL deferred history prune subtest rc=$dRc out=$dOut err=$dErr\\n"); exit(25);
 }
 
 echo "UNIT_OK\\n";
@@ -975,7 +1035,7 @@ async function runDriverSuite(driver) {
     const updStatusRes = await admin.request('GET', '/admin/updater.php?action=status');
     assert.equal(updStatusRes.status, 200);
     assert.equal(updStatusRes.json().data.runtime, 'php');
-    assert.equal(updStatusRes.json().data.current_version, '1.5.2');
+    assert.equal(updStatusRes.json().data.current_version, '1.5.3');
     assert.equal(updStatusRes.json().data.web_updater_enabled, false);
     assert.equal((await admin.request('POST', '/admin/updater.php?action=apply_release', {
         json: { current_password: 'StrongPass!2026' },

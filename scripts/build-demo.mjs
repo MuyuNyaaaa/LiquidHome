@@ -546,7 +546,7 @@ function buildDemoMockJs() {
                     success: true,
                     data: {
                         runtime: 'cloudflare',
-                        current_version: '1.5.2',
+                        current_version: '1.5.3',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
                         github_repo: 'demo-user/LiquidHome',
                         github_repo_valid: true,
@@ -567,11 +567,11 @@ function buildDemoMockJs() {
                     data: {
                         source: 'release',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
-                        current_version: '1.5.2',
-                        latest_version: '1.5.2',
-                        tag_name: 'v1.5.2',
-                        release_name: 'LiquidHome v1.5.2（静态演示）',
-                        release_notes: '包含更新日志汇总与安全告警、VRChat 状态显示优化、联系页回复卡片布局修复。',
+                        current_version: '1.5.3',
+                        latest_version: '1.5.3',
+                        tag_name: 'v1.5.3',
+                        release_name: 'LiquidHome v1.5.3（静态演示）',
+                        release_notes: '包含 Round 6 全部高/中优先级数据安全与升级稳定性修复。',
                         published_at: '2026-12-09T00:00:00Z',
                         html_url: 'https://github.com/XiGuaOhh/LiquidHome/releases',
                         has_checksum: true,
@@ -594,8 +594,9 @@ function buildDemoMockJs() {
                         deploy_workflow: 'deploy-cloudflare.yml',
                         actions_url: 'https://github.com/XiGuaOhh/LiquidHome/actions',
                         runs: [
-                            { id: 1001, status: 'completed', conclusion: 'success', event: 'workflow_dispatch', head_sha: '5abd156', created_at: '2026-12-09T00:00:00Z', updated_at: '2026-12-09T00:01:20Z', html_url: 'https://github.com/XiGuaOhh/LiquidHome/actions' }
-                        ]
+                            { id: 1001, status: 'completed', conclusion: 'success', deploy_step_status: 'completed', deploy_step_conclusion: 'success', event: 'workflow_dispatch', head_sha: 'ad07ba2', created_at: '2026-12-09T00:00:00Z', updated_at: '2026-12-09T00:01:20Z', html_url: 'https://github.com/XiGuaOhh/LiquidHome/actions' }
+                        ],
+                        tracked_run: { id: 1001, status: 'completed', conclusion: 'success', deploy_step_status: 'completed', deploy_step_conclusion: 'success' }
                     }
                 });
             }
