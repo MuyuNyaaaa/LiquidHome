@@ -894,6 +894,66 @@ export async function createCheckpoint(env: Env, label = '手动保存检查点'
 const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
 const BACKUP_FILENAME = /^backup_\d{8}_\d{6}_[a-f0-9]{8}\.json$/;
 
+export async function cleanupOrphanedContentMedia(
+    env: Env,
+    prefix: 'uploads/avatars/' | 'uploads/backgrounds/',
+    candidateKey = ''
+): Promise<void> {
+    await ensureSchema(env.DB);
+    const field = prefix === 'uploads/avatars/' ? 'avatar' : 'bg_image';
+    const keep = new Set<string>();
+
+    const current = await readKind<Record<string, unknown>>(env.DB, 'content', {});
+    const curVal = typeof current?.[field] === 'string' ? current[field].trim() : '';
+    if (curVal.startsWith(prefix)) {
+        keep.add(curVal);
+    }
+
+    const histRows = await env.DB
+        .prepare("SELECT id FROM lh_history WHERE kind = 'content' ORDER BY created_unix DESC LIMIT 50")
+        .all<{ id: string }>();
+    for (const row of histRows.results || []) {
+        try {
+            const snap = await getHistoryEntry(env, row.id);
+            const snapData = snap && snap.data && typeof snap.data === 'object' && !Array.isArray(snap.data)
+                ? (snap.data as Record<string, unknown>)
+                : null;
+            const ref = typeof snapData?.[field] === 'string' ? snapData[field].trim() : '';
+            if (ref.startsWith(prefix)) {
+                keep.add(ref);
+            }
+        } catch {
+            if (candidateKey && candidateKey.startsWith(prefix)) {
+                keep.add(candidateKey);
+            }
+        }
+    }
+
+    const toDelete = new Set<string>();
+    if (candidateKey && candidateKey.startsWith(prefix) && !keep.has(candidateKey)) {
+        toDelete.add(candidateKey);
+    }
+
+    try {
+        let cursor: string | undefined = undefined;
+        do {
+            const listed = await env.MEDIA.list({ prefix, cursor, limit: 1000 });
+            for (const obj of listed.objects || []) {
+                if (obj?.key && obj.key.startsWith(prefix) && !keep.has(obj.key)) {
+                    toDelete.add(obj.key);
+                }
+            }
+            cursor = listed.truncated ? listed.cursor : undefined;
+        } while (cursor);
+    } catch {
+        // list 不可用时至少处理传入的 candidateKey
+    }
+
+    if (toDelete.size > 0) {
+        await env.MEDIA.delete([...toDelete]).catch(() => undefined);
+    }
+}
+
 function backupObjectKey(filename: string): string {
     return `private/backups/${filename}`;
 }

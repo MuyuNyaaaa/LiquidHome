@@ -619,7 +619,7 @@ async function main() {
         const cfUpdStatus = await admin.request('GET', '/admin/updater.php?action=status');
         assert.equal(cfUpdStatus.status, 200);
         assert.equal(cfUpdStatus.json().data.runtime, 'cloudflare');
-        assert.equal(cfUpdStatus.json().data.current_version, '1.5.3');
+        assert.equal(cfUpdStatus.json().data.current_version, '1.5.4');
         assert.equal(cfUpdStatus.json().data.cf_one_click_ready, false);
         assert.equal((await admin.request('POST', '/admin/updater.php?action=trigger_cf_update', {
             json: { current_password: 'WrongPassword!' },
@@ -710,6 +710,47 @@ async function main() {
         fdOversize.append('backup', new Blob([JSON.stringify(oversizeBundle)], { type: 'application/json' }), 'oversize.json');
         fdOversize.append('csrf_token', csrf);
         assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: fdOversize })).status, 422, 'Backup containing a post exceeding 1.5 MiB must be rejected instead of silently truncated');
+
+        // 14. 5,001 篇短文恢复无静默截断 & 更换头像后旧头像被存活历史快照保留
+        const posts5001 = Array.from({ length: 5001 }, (_, i) => ({
+            id: `cf_p5001_${i}`,
+            title: `P${i}`,
+            format: 'html',
+            content: `<p>${i}</p>`,
+            published: true,
+        }));
+        tplBackup.data.posts = posts5001;
+        const bundle5001 = {
+            format: 'liquidhome-backup-v1',
+            created_at: new Date().toISOString(),
+            checksum: crypto.createHash('sha256').update(JSON.stringify(tplBackup.data)).digest('hex'),
+            data: tplBackup.data,
+        };
+        const fd5001 = new FormData();
+        fd5001.append('backup', new Blob([JSON.stringify(bundle5001)], { type: 'application/json' }), 'backup5001.json');
+        fd5001.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: fd5001 })).status, 200, 'Restoring 5,001 short posts must succeed without truncation');
+        const restored5001 = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
+        assert.equal(restored5001.length, 5001, 'All 5,001 restored posts must be preserved without truncating to 5,000');
+
+        const fdCfAv1 = new FormData();
+        fdCfAv1.append('avatar', new Blob([TINY_PNG], { type: 'image/png' }), 'cf_av1.png');
+        fdCfAv1.append('csrf_token', csrf);
+        const cfAv1 = (await admin.request('POST', '/admin/api.php?action=upload_avatar', { body: fdCfAv1 })).json().data.avatar;
+        const fdCfAv2 = new FormData();
+        fdCfAv2.append('avatar', new Blob([TINY_PNG], { type: 'image/png' }), 'cf_av2.png');
+        fdCfAv2.append('csrf_token', csrf);
+        const cfAv2 = (await admin.request('POST', '/admin/api.php?action=upload_avatar', { body: fdCfAv2 })).json().data.avatar;
+        assert.notEqual(cfAv2, cfAv1);
+        assert.equal((await anon.request('GET', '/' + cfAv1)).status, 200, 'CF old avatar referenced by surviving content snapshot must not be deleted');
+        const cfHistAv = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+        const cfAvSnap = cfHistAv.find((h) => h.kind === 'content' && h.label.includes('更换头像前'));
+        assert.ok(cfAvSnap);
+        assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+            json: { id: cfAvSnap.id }, headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        assert.equal((await anon.request('GET', '/admin/api.php?action=get_content')).json().data.avatar, cfAv1);
+        assert.equal((await anon.request('GET', '/' + cfAv1)).status, 200);
 
         console.log('[cf-e2e] ALL CLOUDFLARE WORKERS + D1 + R2 E2E SUITES PASSED!');
     } finally {

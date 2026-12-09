@@ -1,6 +1,7 @@
 import { ALLOWED_SNAPSHOT_KINDS, Env, SnapshotKind } from '../types';
 import {
     checkRateLimit,
+    cleanupOrphanedContentMedia,
     createCheckpoint,
     getAppSecret,
     getHistoryEntry,
@@ -476,9 +477,7 @@ export async function handleSaveBackground(req: Request, env: Env): Promise<Resp
         bg_opacity: prev.bg_opacity,
         bg_updated_at: prev.bg_updated_at,
     }), true, '更新背景设置前', env.MEDIA);
-    if (oldBg && oldBg !== bgImage && oldBg.startsWith('uploads/backgrounds/')) {
-        await env.MEDIA.delete(oldBg);
-    }
+    await cleanupOrphanedContentMedia(env, 'uploads/backgrounds/', oldBg && oldBg !== bgImage ? oldBg : '');
     return jsonResponse({
         success: true,
         message: '前台背景设置已保存。',

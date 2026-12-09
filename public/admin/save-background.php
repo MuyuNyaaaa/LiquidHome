@@ -59,9 +59,7 @@ try {
         return $current;
     }, true, '修改前台背景设置');
 
-    if ($oldBg !== '') {
-        lh_delete_local_upload($oldBg, 'backgrounds');
-    }
+    lh_cleanup_orphaned_content_media('backgrounds', $oldBg);
     lh_append_log('save_background', $mode === 'image' ? '更新前台背景图' : '切回默认流动背景');
 
     lh_json_response([

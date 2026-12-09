@@ -90,3 +90,4 @@ php -S 127.0.0.1:8080 -t public
 
 - **PHP 旧文章图片。** 更新 Web 服务器配置，让 `uploads/post_images` 和 `uploads/post_covers` 下的旧媒体经应用检查公开权限。也可以把旧文件迁移到 `storage/private_uploads/` 下对应的 `post_images` 和 `post_covers` 目录。清除仍可能缓存旧公开文件的 CDN 缓存。[部署配置](../deploy/)
 - **VRChat 联动。** 同时更新站点和 Bridge、VRCX 导入等签名发送端，以使用新版签名协议。[VRChat 联动指南](vrchat-bridge.md)
+- **大于 20 MiB 内容备份迁移。** 网页上传受服务器 `upload_max_filesize` / `post_max_size` 及单次 100 MiB 上限约束；迁移超大型备份时，请将导出的 `backup_*.json` 直接放入目标站点的私有目录 `storage/backups/`，随后登录后台「安全与维护 → 内容 JSON 备份与恢复」点击对应备份旁的「恢复」即可直接从服务端本地导入。

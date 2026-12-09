@@ -398,6 +398,20 @@ try {
 }
 if (!$corruptCaught) { exit(40); }
 if (!is_file(LH_APP_DIR . '/added_v2.php') || strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'NEW_APP') === false) { exit(41); }
+
+// 阶段二写入第二个文件失败时必须自动撤销第一个已覆盖的文件，绝不留下混合版本
+$res3 = lh_updater_apply_zip(getenv('LH_UPD_ZIP'), 'unit_test_midfail');
+@unlink(LH_PUBLIC_DIR . '/marker.txt');
+@mkdir(LH_PUBLIC_DIR . '/marker.txt', 0750, true);
+$midFailCaught = false;
+try {
+    lh_updater_rollback($res3['backup_id']);
+} catch (RuntimeException $e) {
+    $midFailCaught = true;
+}
+@rmdir(LH_PUBLIC_DIR . '/marker.txt');
+if (!$midFailCaught) { exit(42); }
+if (strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'NEW_APP') === false) { exit(43); }
 echo "UPD_ZIP_OK\\n";
 PHP;
     $tmpUpdScript = $tmpUpdRoot . '/run_upd.php';
@@ -507,6 +521,31 @@ $dRc = proc_close($procDefer);
 lh_updater_delete_dir($tmpDeferSto);
 if ($dRc !== 0 || strpos($dOut, 'DEFER_PRUNE_OK') === false) {
     fwrite(STDERR, "FAIL deferred history prune subtest rc=$dRc out=$dOut err=$dErr\\n"); exit(25);
+}
+
+// 1,001 张时间线照片恢复无静默截断 & 超 5,000 本相册抛错拒收
+$photos1001 = [];
+for ($pi = 0; $pi < 1001; $pi++) {
+    $photos1001[] = ['url' => 'uploads/photo_wall/p_' . $pi . '.jpg', 'caption' => 'c' . $pi];
+}
+$sanPhotos = lh_sanitize_restored_kind('photos', [[
+    'id' => 'alb_1001',
+    'title' => 'BigAlbum',
+    'photos' => [],
+    'timeline' => [['id' => 'node_1', 'title' => 'N1', 'photos' => $photos1001]],
+]]);
+if (count($sanPhotos[0]['timeline'][0]['photos'] ?? []) !== 1001) {
+    fwrite(STDERR, "FAIL php photos restore silently truncated 1001 timeline photos\\n"); exit(26);
+}
+$tooManyAlbums = array_fill(0, 5001, ['id' => 'a', 'title' => 'A', 'photos' => [], 'timeline' => []]);
+$albumLimitCaught = false;
+try {
+    lh_sanitize_restored_kind('photos', $tooManyAlbums);
+} catch (InvalidArgumentException $e) {
+    $albumLimitCaught = true;
+}
+if (!$albumLimitCaught) {
+    fwrite(STDERR, "FAIL php photos restore did not reject >5000 albums\\n"); exit(27);
 }
 
 echo "UNIT_OK\\n";
@@ -1030,12 +1069,37 @@ async function runDriverSuite(driver) {
     assert.ok([301, 302].includes((await admin2.request('POST', '/admin/index.php', { form: { csrf_token: loginCsrf, username: 'ciadmin', password: 'StrongPass!2026' } })).status));
     assert.equal((await admin2.request('GET', '/admin/api.php?action=get_overview')).status, 200);
 
+    // 更换头像后旧头像被存活 content 历史快照保留，恢复历史快照不破图
+    const avPngBuf = Buffer.from(PNG_1X1_B64, 'base64');
+    const fdAv1 = new FormData();
+    fdAv1.append('avatar', new Blob([avPngBuf], { type: 'image/png' }), 'av1.png');
+    fdAv1.append('csrf_token', csrf);
+    const av1Res = (await admin.request('POST', '/admin/api.php?action=upload_avatar', { body: fdAv1 })).json();
+    assert.equal(av1Res.success, true);
+    const av1Path = av1Res.data.avatar;
+
+    const fdAv2 = new FormData();
+    fdAv2.append('avatar', new Blob([avPngBuf], { type: 'image/png' }), 'av2.png');
+    fdAv2.append('csrf_token', csrf);
+    const av2Res = (await admin.request('POST', '/admin/api.php?action=upload_avatar', { body: fdAv2 })).json();
+    assert.equal(av2Res.success, true);
+    assert.notEqual(av2Res.data.avatar, av1Path);
+    assert.equal((await anon.request('GET', '/' + av1Path)).status, 200, 'Old avatar referenced by live content snapshot must be retained');
+    const contentHistAfterAv = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+    const avSnap = contentHistAfterAv.find((h) => h.kind === 'content' && h.label.includes('更换站点头像'));
+    assert.ok(avSnap);
+    assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+        json: { id: avSnap.id }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.equal((await anon.request('GET', '/admin/api.php?action=get_content')).json().data.avatar, av1Path);
+    assert.equal((await anon.request('GET', '/' + av1Path)).status, 200);
+
     // Online updater endpoint security checks (auth + disabled write gate by default)
     assert.equal((await anon.request('GET', '/admin/updater.php?action=status')).status, 401);
     const updStatusRes = await admin.request('GET', '/admin/updater.php?action=status');
     assert.equal(updStatusRes.status, 200);
     assert.equal(updStatusRes.json().data.runtime, 'php');
-    assert.equal(updStatusRes.json().data.current_version, '1.5.3');
+    assert.equal(updStatusRes.json().data.current_version, '1.5.4');
     assert.equal(updStatusRes.json().data.web_updater_enabled, false);
     assert.equal((await admin.request('POST', '/admin/updater.php?action=apply_release', {
         json: { current_password: 'StrongPass!2026' },

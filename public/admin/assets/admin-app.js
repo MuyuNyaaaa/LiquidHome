@@ -2929,7 +2929,7 @@
         if (!st) return;
 
         const isCf = st.runtime === 'cloudflare';
-        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.3')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
+        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.4')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
 
         $('#updaterCfBox').hidden = !isCf;
         $('#updaterPhpBox').hidden = isCf;
@@ -3101,10 +3101,11 @@
         }
     }
 
-    function startDeployPolling(prevRunId = 0, dispatchedAt = '') {
+    function startDeployPolling(workflowRunId = 0, prevRunId = 0, dispatchedAt = '') {
         stopDeployPolling();
         let attempts = 0;
-        let targetRunId = '';
+        const lockedRunId = workflowRunId ? String(workflowRunId) : '';
+        let targetRunId = lockedRunId;
         updaterState.pollTimer = setInterval(async () => {
             attempts++;
             try {
@@ -3112,8 +3113,9 @@
                 const runs = Array.isArray(data.runs) ? data.runs : [];
                 if (!targetRunId) {
                     const matched = runs.find((r) => {
+                        if (r.event !== 'workflow_dispatch') return false;
                         if (prevRunId && Number(r.id) > Number(prevRunId)) return true;
-                        if (dispatchedAt && r.created_at && r.event === 'workflow_dispatch') {
+                        if (dispatchedAt && r.created_at) {
                             return Date.parse(r.created_at) >= (Date.parse(dispatchedAt) - 10000);
                         }
                         return false;
@@ -3363,8 +3365,8 @@
                 });
                 $('#updaterPassInput').value = '';
                 toast(res.message);
-                await loadDeployRuns().catch(() => {});
-                startDeployPolling(res.data?.prev_run_id || 0, res.data?.dispatched_at || '');
+                await loadDeployRuns(res.data?.workflow_run_id || '').catch(() => {});
+                startDeployPolling(res.data?.workflow_run_id || 0, res.data?.prev_run_id || 0, res.data?.dispatched_at || '');
             } catch (e) {
                 toast(e.message, true);
             } finally {

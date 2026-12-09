@@ -496,7 +496,7 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
 
         let mergeStatus = 'skipped_same_repo';
         let mergeMessage = '当前配置为上游主仓库，已跳过 Fork 同步步骤。';
-        let dispatchPayload: Record<string, unknown> = { ref: 'main' };
+        let dispatchPayload: Record<string, unknown> = { ref: 'main', return_run_details: true };
 
         if (repoInfo.slug.toLowerCase() !== UPSTREAM_SLUG.toLowerCase()) {
             const repoMeta = await fetchGithubJson(`${GITHUB_API_BASE}/repos/${repoInfo.slug}`, {
@@ -535,10 +535,10 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
                     }, 502);
                 }
             } else {
-                // Deploy to Cloudflare 按钮生成的独立仓库副本（非 GitHub Fork），通过工作流输入参数在 Runner 内快进同步上游
+                // Deploy to Cloudflare 按钮生成的独立仓库副本（非 GitHub Fork），通过工作流输入参数在 Runner 内同步上游并保留自定义 wrangler.jsonc
                 mergeStatus = 'standalone_sync_requested';
-                mergeMessage = '检测到独立仓库副本，已请求部署工作流自动拉取上游最新 main 提交并重部署。';
-                dispatchPayload = { ref: 'main', inputs: { sync_upstream: true } };
+                mergeMessage = '检测到独立仓库副本，已请求部署工作流自动拉取上游最新代码并部署（自动保留本地自定义 wrangler.jsonc）。';
+                dispatchPayload = { ref: 'main', inputs: { sync_upstream: true }, return_run_details: true };
             }
         }
 
@@ -565,12 +565,21 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
             dispRes = await fetchGithubJson(dispatchUrl, {
                 method: 'POST',
                 headers,
-                body: JSON.stringify({ ref: 'main' }),
+                body: JSON.stringify({ ref: 'main', return_run_details: true }),
             });
             if (dispRes.ok || dispRes.status === 204) {
                 mergeStatus = 'standalone_redeploy_only';
                 mergeMessage = '检测到独立仓库的工作流仍为旧版，本次仅触发重新部署；请同步最新 .github/workflows/deploy-cloudflare.yml 以开启全自动拉取上游更新。';
             }
+        }
+        // 兼容未支持 return_run_details 参数的极少数情况
+        if (!dispRes.ok && dispRes.status === 422 && String(dispRes.message || '').includes('return_run_details')) {
+            const { return_run_details: _drop, ...compatPayload } = dispatchPayload;
+            dispRes = await fetchGithubJson(dispatchUrl, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(compatPayload),
+            });
         }
 
         if (!dispRes.ok && dispRes.status !== 204) {
@@ -584,13 +593,18 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
             return jsonResponse({ success: false, message: hint }, 502);
         }
 
+        const workflowRunId = Number(dispRes.data?.workflow_run_id || 0) || 0;
+        const runHtmlUrl = typeof dispRes.data?.html_url === 'string'
+            ? dispRes.data.html_url
+            : (workflowRunId ? `https://github.com/${repoInfo.slug}/actions/runs/${workflowRunId}` : `https://github.com/${repoInfo.slug}/actions`);
+
         const successMsg = mergeStatus === 'standalone_redeploy_only'
             ? mergeMessage
             : (mergeStatus === 'standalone_sync_requested'
                 ? '已触发独立仓库副本的上游同步与 Cloudflare 自动部署工作流，通常 1–2 分钟内完成生效。'
                 : '已触发 GitHub 同步与 Cloudflare 自动构建部署，通常 1–2 分钟内完成生效。');
 
-        await logOperation(env, ip, auth.session.username, 'cf_update', `已同步 ${repoInfo.slug} (${mergeStatus}) 并触发工作流 ${deployWorkflow}`, 'ok');
+        await logOperation(env, ip, auth.session.username, 'cf_update', `已同步 ${repoInfo.slug} (${mergeStatus}) 并触发工作流 ${deployWorkflow}${workflowRunId ? ` (#${workflowRunId})` : ''}`, 'ok');
         return jsonResponse({
             success: true,
             message: successMsg,
@@ -599,7 +613,8 @@ export async function handleUpdater(req: Request, env: Env): Promise<Response> {
                 deploy_workflow: deployWorkflow,
                 merge_status: mergeStatus,
                 merge_message: mergeMessage,
-                actions_url: `https://github.com/${repoInfo.slug}/actions`,
+                actions_url: runHtmlUrl,
+                workflow_run_id: workflowRunId,
                 prev_run_id: prevRunId,
                 dispatched_at: dispatchedAt,
             },

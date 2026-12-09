@@ -110,8 +110,8 @@ try {
         lh_json_response(['success' => false, 'message' => '相册数据格式有误。'], 422);
     }
     $albums = $body['albums'];
-    if (count($albums) > 100) {
-        lh_json_response(['success' => false, 'message' => '相册数量最多支持 100 组。'], 422);
+    if (count($albums) > 5000) {
+        lh_json_response(['success' => false, 'message' => '相册数量最多支持 5000 组。'], 422);
     }
 
     $clean = [];
@@ -123,7 +123,7 @@ try {
         if ($title === '') {
             lh_json_response(['success' => false, 'message' => '相册标题不能为空。'], 422);
         }
-        if (!is_array($album['photos'] ?? []) || count($album['photos'] ?? []) > 1000 || !is_array($album['timeline'] ?? []) || count($album['timeline'] ?? []) > 300) {
+        if (!is_array($album['photos'] ?? []) || count($album['photos'] ?? []) > 50000 || !is_array($album['timeline'] ?? []) || count($album['timeline'] ?? []) > 5000) {
             lh_json_response(['success' => false, 'message' => '照片或时间线数量超出限制。'], 422);
         }
 
@@ -144,6 +144,9 @@ try {
             $nodeTitle = trim((string) ($node['title'] ?? ''));
             if ($nodeTitle === '') {
                 lh_json_response(['success' => false, 'message' => '时间线节点标题不能为空。'], 422);
+            }
+            if (!is_array($node['photos'] ?? []) || count($node['photos'] ?? []) > 50000) {
+                lh_json_response(['success' => false, 'message' => '单个时间线节点照片数量不能超过 50000 张。'], 422);
             }
             $nodePhotos = [];
             foreach ((array) ($node['photos'] ?? []) as $photo) {

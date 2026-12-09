@@ -576,9 +576,7 @@ try {
                 return $base;
             }, true, '保存站点与外观设置');
 
-            if ($oldBgToClean !== '') {
-                lh_delete_local_upload($oldBgToClean, 'backgrounds');
-            }
+            lh_cleanup_orphaned_content_media('backgrounds', $oldBgToClean);
             lh_append_log('save_content', '更新了站点设置与外观配置');
             lh_json_response(['success' => true, 'message' => '站点设置已保存。', 'data' => $updated]);
         }
@@ -591,7 +589,7 @@ try {
                 $current['avatar'] = $relPath;
                 return $current;
             }, true, '更换站点头像');
-            lh_delete_local_upload($oldAvatar, 'avatars');
+            lh_cleanup_orphaned_content_media('avatars', $oldAvatar);
             lh_append_log('upload_avatar', '上传了新头像');
             lh_json_response(['success' => true, 'message' => '头像已更新。', 'data' => ['avatar' => $relPath]]);
         }
@@ -603,7 +601,7 @@ try {
                 $current['avatar'] = 'assets/avatar-default.svg';
                 return $current;
             }, true, '恢复默认头像');
-            lh_delete_local_upload($oldAvatar, 'avatars');
+            lh_cleanup_orphaned_content_media('avatars', $oldAvatar);
             lh_append_log('delete_avatar', '恢复默认头像');
             lh_json_response(['success' => true, 'message' => '已恢复默认头像。', 'data' => ['avatar' => 'assets/avatar-default.svg']]);
         }
@@ -617,7 +615,7 @@ try {
                 $current['bg_updated_at'] = time();
                 return $current;
             }, true, '重置前台背景');
-            lh_delete_local_upload($oldBg, 'backgrounds');
+            lh_cleanup_orphaned_content_media('backgrounds', $oldBg);
             lh_append_log('delete_bg', '重置前台背景为默认流动渐变');
             lh_json_response(['success' => true, 'message' => '已恢复默认背景。']);
         }
@@ -917,10 +915,20 @@ try {
         }
 
         case 'restore_backup': {
+            if (!empty($_FILES['backup'])) {
+                $bkErr = (int) ($_FILES['backup']['error'] ?? UPLOAD_ERR_NO_FILE);
+                if (in_array($bkErr, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+                    $limits = function_exists('lh_server_upload_limits') ? lh_server_upload_limits() : ['upload_max_raw' => ini_get('upload_max_filesize'), 'post_max_raw' => ini_get('post_max_size')];
+                    lh_json_response([
+                        'success' => false,
+                        'message' => '上传的备份超过当前服务器 PHP 限制（upload_max_filesize=' . $limits['upload_max_raw'] . ', post_max_size=' . $limits['post_max_raw'] . '）。若备份大于 HTTP 上传上限，可直接将备份文件放入私有目录 storage/backups/backup_YYYYMMDD_HHMMSS_xxxxxxxx.json 后点击列表中的「恢复」完成服务端本地导入。',
+                    ], 422);
+                }
+            }
             if (!empty($_FILES['backup']['tmp_name']) && is_uploaded_file((string) $_FILES['backup']['tmp_name'])) {
                 $size = (int) ($_FILES['backup']['size'] ?? 0);
-                if ($size <= 0 || $size > 20 * 1024 * 1024) {
-                    lh_json_response(['success' => false, 'message' => '备份文件体积无效或超过 20MB 限制。'], 422);
+                if ($size <= 0 || $size > 100 * 1024 * 1024) {
+                    lh_json_response(['success' => false, 'message' => '上传的备份文件体积无效或超过 100MB 网页上传限制（更大备份请放入 storage/backups/ 直接服务端恢复）。'], 422);
                 }
                 $raw = @file_get_contents((string) $_FILES['backup']['tmp_name']);
                 $bundle = json_decode((string) $raw, true);
@@ -930,7 +938,7 @@ try {
             } else {
                 $file = basename((string) ($_POST['file'] ?? ''));
                 if (!preg_match('/^backup_\d{8}_\d{6}_[a-f0-9]{8}\.json$/', $file)) {
-                    lh_json_response(['success' => false, 'message' => '请选择备份文件或上传备份 JSON。'], 422);
+                    lh_json_response(['success' => false, 'message' => '请选择备份文件或上传备份 JSON（大于 PHP 上传限制的备份可放入 storage/backups/ 后从下方列表直接恢复）。'], 422);
                 }
                 $bundle = lh_read_json_file(lh_backups_dir() . '/' . $file);
             }

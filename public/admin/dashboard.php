@@ -28,7 +28,7 @@ $pageNonce = lh_admin_page_nonce();
     <link rel="stylesheet" href="../style/glass-tokens.css?v=20261208-1">
     <link rel="stylesheet" href="../style/admin-glass.css?v=20261209-1">
     <script src="../js/site-library.js?v=20261208-2" defer></script>
-    <script src="assets/admin-app.js?v=20261209-6" defer></script>
+    <script src="assets/admin-app.js?v=20261209-7" defer></script>
 </head>
 <body>
     <div class="lh-bg" aria-hidden="true"></div>
@@ -615,7 +615,7 @@ $pageNonce = lh_admin_page_nonce();
 
                 <div class="lh-card" data-subpane="sec-backup" hidden>
                     <div class="lh-row" style="justify-content:space-between;margin-bottom:14px;">
-                        <div><h2 class="lh-card-title" style="margin:0;">内容 JSON 备份与恢复（不含媒体文件）</h2><p class="lh-card-desc" style="margin:4px 0 0;">含 SHA-256 校验和验证，恢复前会自动为当前数据建立快照。</p></div>
+                        <div><h2 class="lh-card-title" style="margin:0;">内容 JSON 备份与恢复（不含媒体文件）</h2><p class="lh-card-desc" style="margin:4px 0 0;">含 SHA-256 校验和验证，恢复前会自动为当前数据建立快照。PHP 若恢复大于 HTTP 上传上限的超大备份，请直接将文件放入 <code>storage/backups/</code> 目录后刷新并在下方列表点击「恢复」。</p></div>
                         <div class="lh-row">
                             <input type="file" id="restoreFileInput" accept=".json,application/json" hidden>
                             <button type="button" class="lh-btn" id="uploadRestoreBtn">上传备份 JSON 恢复</button>

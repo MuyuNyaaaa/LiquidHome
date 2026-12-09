@@ -737,11 +737,37 @@ function lh_updater_rollback(string $backupId): array
         throw new RuntimeException('回滚备份中没有任何有效程序文件，已中止回滚。');
     }
 
-    // 阶段二：确认整份备份完整无缺后，先写入全部旧版文件，再清理新版引入的新增文件
+    // 阶段二：记录每个目标文件回滚前状态并原子覆盖，任一失败立即逆序撤销，绝不留下新旧混合版本
+    $writtenUndo = [];
     $restored = 0;
-    foreach ($toRestore as $item) {
-        lh_updater_atomic_copy_bytes($item['dest'], $item['bytes']);
-        $restored++;
+    try {
+        foreach ($toRestore as $item) {
+            $dest = $item['dest'];
+            $existed = is_file($dest);
+            $prevBytes = $existed ? @file_get_contents($dest) : null;
+            if ($existed && $prevBytes === false) {
+                throw new RuntimeException('无法读取待替换文件的原状态：' . $dest);
+            }
+            $writtenUndo[] = [
+                'dest' => $dest,
+                'existed' => $existed,
+                'bytes' => is_string($prevBytes) ? $prevBytes : '',
+            ];
+            lh_updater_atomic_copy_bytes($dest, $item['bytes']);
+            $restored++;
+        }
+    } catch (Throwable $e) {
+        foreach (array_reverse($writtenUndo) as $undo) {
+            try {
+                if ($undo['existed']) {
+                    lh_updater_atomic_copy_bytes($undo['dest'], $undo['bytes']);
+                } elseif (is_file($undo['dest'])) {
+                    @unlink($undo['dest']);
+                }
+            } catch (Throwable $ignored) {
+            }
+        }
+        throw new RuntimeException('回滚写入文件失败，已自动撤销本次改动并恢复更新前状态：' . $e->getMessage());
     }
 
     // 清理目标备份及其之后升级过程中新增的、且不在目标备份清单内的文件

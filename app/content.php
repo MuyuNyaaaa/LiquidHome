@@ -699,7 +699,11 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
         foreach (['show_qq', 'show_wechat', 'show_email', 'show_github'] as $sk) {
             if (array_key_exists($sk, $contact)) $clean['contact'][$sk] = !empty($contact[$sk]);
         }
-        foreach (array_slice((array) ($payload['projects'] ?? []), 0, 50) as $project) {
+        $rawProjects = (array) ($payload['projects'] ?? []);
+        if (count($rawProjects) > 500) {
+            throw new InvalidArgumentException('备份中友链数量超过上限 (500)。');
+        }
+        foreach ($rawProjects as $project) {
             if (!is_array($project)) continue;
             $link = $url($project['link'] ?? '', false, true);
             $title = trim($text($project['title'] ?? '', 80));
@@ -715,7 +719,11 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
         $clean['music_player']['mode'] = in_array($player['mode'] ?? '', ['list', 'random', 'single'], true) ? $player['mode'] : 'list';
         $clean['music_player']['autoplay'] = !empty($player['autoplay']);
         $clean['music_player']['default_volume'] = max(0, min(100, is_numeric($player['default_volume'] ?? null) ? (int) $player['default_volume'] : 30));
-        foreach (array_slice((array) ($player['playlist'] ?? []), 0, 200) as $song) {
+        $rawPlaylist = (array) ($player['playlist'] ?? []);
+        if (count($rawPlaylist) > 2000) {
+            throw new InvalidArgumentException('备份中音乐歌单曲目超过上限 (2000)。');
+        }
+        foreach ($rawPlaylist as $song) {
             if (!is_array($song)) continue;
             $media = $url($song['url'] ?? '', true);
             if ($media === '') continue;
@@ -748,21 +756,36 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
             }
             return $out;
         };
+        if (count($payload) > 5000) {
+            throw new InvalidArgumentException('备份中相册数量超过允许上限 (5000)。');
+        }
         $cleanAlbums = [];
-        foreach (array_slice($payload, 0, 100) as $album) {
+        foreach ($payload as $album) {
             if (!is_array($album)) {
                 continue;
             }
-            $album['photos'] = array_values(array_filter(array_map($cleanPhotoItem, array_slice((array) ($album['photos'] ?? []), 0, 1000))));
+            $rawAlbumPhotos = (array) ($album['photos'] ?? []);
+            if (count($rawAlbumPhotos) > 50000) {
+                throw new InvalidArgumentException('备份中单个相册直接照片数量超过上限 (50000)。');
+            }
+            $album['photos'] = array_values(array_filter(array_map($cleanPhotoItem, $rawAlbumPhotos)));
+            $rawTimeline = (array) ($album['timeline'] ?? []);
+            if (count($rawTimeline) > 5000) {
+                throw new InvalidArgumentException('备份中单个相册时间线节点数量超过上限 (5000)。');
+            }
             $cleanTimeline = [];
-            foreach (array_slice((array) ($album['timeline'] ?? []), 0, 300) as $node) {
+            foreach ($rawTimeline as $node) {
                 if (!is_array($node)) {
                     continue;
+                }
+                $rawNodePhotos = (array) ($node['photos'] ?? []);
+                if (count($rawNodePhotos) > 50000) {
+                    throw new InvalidArgumentException('备份中单个时间线节点照片数量超过上限 (50000)。');
                 }
                 $cleanTimeline[] = [
                     'id' => $text($node['id'] ?? '', 80), 'date' => $text($node['date'] ?? '', 30),
                     'title' => $text($node['title'] ?? '', 100), 'description' => $text($node['description'] ?? '', 500),
-                    'photos' => array_values(array_filter(array_map($cleanPhotoItem, array_slice((array) ($node['photos'] ?? []), 0, 1000)))),
+                    'photos' => array_values(array_filter(array_map($cleanPhotoItem, $rawNodePhotos))),
                 ];
             }
             $cleanAlbums[] = [
@@ -801,7 +824,10 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
         ];
         foreach (['album_ids', 'node_keys', 'photo_keys'] as $field) {
             $pattern = $field === 'album_ids' ? '/^[a-zA-Z0-9_-]{1,80}$/D' : '/^[a-f0-9]{64}$/D';
-            $keys = array_slice((array) ($payload[$field] ?? []), 0, 5000);
+            $keys = (array) ($payload[$field] ?? []);
+            if (count($keys) > 50000) {
+                throw new InvalidArgumentException('备份中轮播列表条目数量超过上限 (50000)。');
+            }
             $clean[$field] = array_values(array_unique(array_filter($keys, static fn($key): bool => is_string($key) && preg_match($pattern, $key))));
         }
         return $clean;
@@ -813,19 +839,26 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
             if (!is_array($entry) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', (string) $day)) {
                 continue;
             }
-            $uv = array_slice((array) ($entry['uv'] ?? []), 0, 50000);
+            $uv = (array) ($entry['uv'] ?? []);
+            if (count($uv) > 50000) {
+                throw new InvalidArgumentException('备份中单日统计访客数超过上限 (50000)。');
+            }
             $stats[$day] = [
                 'pv' => is_numeric($entry['pv'] ?? null) ? max(0, (int) $entry['pv']) : 0,
                 'uv' => array_values(array_unique(array_filter($uv, static fn($key): bool => is_string($key) && preg_match('/^[a-f0-9]{64}$/D', $key)))),
             ];
         }
         ksort($stats);
-        return array_slice($stats, -90, 90, true);
+        return array_slice($stats, -3650, null, true);
     }
 
     $records = [];
-    $limits = ['wall' => 5000, 'messages' => 1000, 'guest_messages' => 500, 'favorability' => 10000];
-    foreach (array_slice($payload, 0, $limits[$kind] ?? 0) as $row) {
+    $limits = ['wall' => 50000, 'messages' => 10000, 'guest_messages' => 10000, 'favorability' => 50000];
+    $kindLimit = $limits[$kind] ?? 0;
+    if (count($payload) > $kindLimit) {
+        throw new InvalidArgumentException("备份中 {$kind} 记录数 (" . count($payload) . ") 超过上限 ({$kindLimit})，已中止恢复。");
+    }
+    foreach ($payload as $row) {
         if (!is_array($row)) {
             continue;
         }
@@ -848,7 +881,11 @@ function lh_sanitize_restored_kind(string $kind, array $payload): array
         if ($kind === 'wall') {
             $emojis = ['heart', 'hug', 'sparkles'];
             $votes = [];
-            foreach (array_slice((array) ($row['votes'] ?? []), 0, 1000, true) as $key => $choices) {
+            $rawVotes = (array) ($row['votes'] ?? []);
+            if (count($rawVotes) > 10000) {
+                throw new InvalidArgumentException('备份中单条留言点赞数超过上限 (10000)。');
+            }
+            foreach ($rawVotes as $key => $choices) {
                 if (is_string($key) && preg_match('/^[a-f0-9]{64}$/D', $key) && is_array($choices)) {
                     $selected = array_values(array_intersect($emojis, $choices));
                     if ($selected) $votes[$key] = $selected;
@@ -906,5 +943,61 @@ function lh_restore_backup_array(array $bundle): void
         lh_db_restore_kinds_atomic($staged, '恢复内容备份前自动快照');
     } else {
         lh_file_restore_kinds_atomic($staged, '恢复内容备份前自动快照');
+    }
+}
+
+/**
+ * 清理不再被当前配置或任何存活 content 历史快照引用的头像/背景旧图片，防止历史回滚后破图
+ */
+function lh_cleanup_orphaned_content_media(string $subDir, string $candidatePath = ''): void
+{
+    if (!in_array($subDir, ['avatars', 'backgrounds'], true)) {
+        return;
+    }
+    $field = $subDir === 'avatars' ? 'avatar' : 'bg_image';
+    $keep = [];
+
+    $cur = lh_read('content');
+    $curVal = is_array($cur) ? (string) ($cur[$field] ?? '') : '';
+    if (str_starts_with($curVal, 'uploads/' . $subDir . '/')) {
+        $keep[$curVal] = true;
+    }
+
+    foreach (lh_versions('content', null) as $meta) {
+        $vid = (string) ($meta['id'] ?? '');
+        if ($vid === '') {
+            continue;
+        }
+        try {
+            $snap = lh_version($vid);
+            $snapData = is_array($snap['data'] ?? null) ? $snap['data'] : [];
+            $ref = (string) ($snapData[$field] ?? '');
+            if (str_starts_with($ref, 'uploads/' . $subDir . '/')) {
+                $keep[$ref] = true;
+            }
+        } catch (Throwable $e) {
+            // 读取单个历史损坏快照时不误删候选文件
+            if ($candidatePath !== '') {
+                $keep[$candidatePath] = true;
+            }
+        }
+    }
+
+    if ($candidatePath !== '' && str_starts_with($candidatePath, 'uploads/' . $subDir . '/') && !isset($keep[$candidatePath])) {
+        lh_delete_local_upload($candidatePath, $subDir);
+    }
+
+    $dir = rtrim(LH_UPLOADS_DIR, '/\\') . '/' . $subDir;
+    if (!is_dir($dir)) {
+        return;
+    }
+    foreach (glob($dir . '/*') ?: [] as $diskFile) {
+        if (!is_file($diskFile) || is_link($diskFile)) {
+            continue;
+        }
+        $rel = 'uploads/' . $subDir . '/' . basename($diskFile);
+        if (!isset($keep[$rel])) {
+            @unlink($diskFile);
+        }
     }
 }
