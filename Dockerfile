@@ -14,8 +14,9 @@ RUN apk add --no-cache \
         libwebp-dev \
         oniguruma-dev \
         sqlite-dev \
+        libzip-dev \
     && docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp \
-    && docker-php-ext-install -j"$(nproc)" gd exif mbstring pdo_mysql pdo_sqlite \
+    && docker-php-ext-install -j"$(nproc)" gd exif mbstring pdo_mysql pdo_sqlite zip \
     && rm -rf /var/cache/apk/*
 
 # 调整 PHP 上传与内存限制以支持高清照片墙上传
