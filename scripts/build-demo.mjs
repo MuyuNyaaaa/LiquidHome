@@ -560,7 +560,7 @@ function buildDemoMockJs() {
                     success: true,
                     data: {
                         runtime: 'cloudflare',
-                        current_version: '1.5.7',
+                        current_version: '1.0.0',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
                         github_repo: 'demo-user/LiquidHome',
                         github_repo_valid: true,
@@ -581,10 +581,10 @@ function buildDemoMockJs() {
                     data: {
                         source: 'release',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
-                        current_version: '1.5.7',
-                        latest_version: '1.5.7',
-                        tag_name: 'v1.5.7',
-                        release_name: 'LiquidHome v1.5.7（静态演示）',
+                        current_version: '1.0.0',
+                        latest_version: '1.0.0',
+                        tag_name: 'v1.0.0',
+                        release_name: 'LiquidHome v1.0.0（静态演示）',
                         release_notes: '包含 Round 7 数据无损恢复、PHP 回滚事务回撤与历史头像/背景保护等全部修复。',
                         published_at: '2026-12-09T00:00:00Z',
                         html_url: 'https://github.com/XiGuaOhh/LiquidHome/releases',
