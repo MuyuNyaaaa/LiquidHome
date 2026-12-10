@@ -316,6 +316,12 @@ if (lh_updater_enabled() !== false) {
 if (lh_updater_compare_version('1.6.0', '1.5.0') !== 1 || lh_updater_compare_version('1.5.0', '1.5.0') !== 0) {
     fwrite(STDERR, "FAIL lh_updater_compare_version invalid\\n"); exit(20);
 }
+if (lh_updater_classify_level('Fix SSRF 安全漏洞') !== 'security' || lh_updater_classify_level('重要更新：修复死锁') !== 'important' || lh_updater_classify_level('样式微调') !== 'normal') {
+    fwrite(STDERR, "FAIL lh_updater_classify_level invalid\\n"); exit(24);
+}
+if (strpos(lh_updater_build_advisory('security', true, 2), '强烈建议立即更新') === false || lh_updater_build_advisory('security', false, 0) !== '') {
+    fwrite(STDERR, "FAIL lh_updater_build_advisory invalid\\n"); exit(25);
+}
 $travCaught = false;
 $tSize = 0; $tCount = 0;
 try {
@@ -341,13 +347,9 @@ $tmpUpdRoot = sys_get_temp_dir() . '/lh_upd_test_' . bin2hex(random_bytes(4));
 mkdir($tmpUpdRoot . '/app', 0750, true);
 mkdir($tmpUpdRoot . '/public/uploads', 0750, true);
 mkdir($tmpUpdRoot . '/storage', 0750, true);
-copy('${rootFwd}/app/bootstrap.php', $tmpUpdRoot . '/app/bootstrap.php');
-copy('${rootFwd}/app/database.php', $tmpUpdRoot . '/app/database.php');
-copy('${rootFwd}/app/storage.php', $tmpUpdRoot . '/app/storage.php');
-copy('${rootFwd}/app/security.php', $tmpUpdRoot . '/app/security.php');
-copy('${rootFwd}/app/auth.php', $tmpUpdRoot . '/app/auth.php');
-copy('${rootFwd}/app/content.php', $tmpUpdRoot . '/app/content.php');
-copy('${rootFwd}/app/updater.php', $tmpUpdRoot . '/app/updater.php');
+foreach (glob('${rootFwd}/app/*.php') ?: [] as $appFile) {
+    copy($appFile, $tmpUpdRoot . '/app/' . basename($appFile));
+}
 file_put_contents($tmpUpdRoot . '/app/marker.php', "<?php // OLD_APP\\n");
 file_put_contents($tmpUpdRoot . '/public/marker.txt', 'OLD_PUB');
 file_put_contents($tmpUpdRoot . '/public/uploads/user.jpg', 'KEEP_IMG');
@@ -380,6 +382,32 @@ if (strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'OLD_APP') ==
 if ((string) file_get_contents(LH_PUBLIC_DIR . '/marker.txt') !== 'OLD_PUB') { exit(37); }
 if (file_exists(LH_APP_DIR . '/added_v2.php') || file_exists(LH_PUBLIC_DIR . '/added_dir/extra.js') || is_dir(LH_PUBLIC_DIR . '/added_dir')) { exit(38); }
 if ((int) ($rb['removed_files'] ?? 0) !== 2) { exit(39); }
+
+// 再次应用更新包后故意破坏备份缺失文件，验证两阶段回滚直接报错且不删新版文件
+$res2 = lh_updater_apply_zip(getenv('LH_UPD_ZIP'), 'unit_test_corrupt');
+@unlink(lh_updater_backups_dir() . '/' . $res2['backup_id'] . '/files/public/marker.txt');
+$corruptCaught = false;
+try {
+    lh_updater_rollback($res2['backup_id']);
+} catch (RuntimeException $e) {
+    $corruptCaught = true;
+}
+if (!$corruptCaught) { exit(40); }
+if (!is_file(LH_APP_DIR . '/added_v2.php') || strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'NEW_APP') === false) { exit(41); }
+
+// 阶段二写入第二个文件失败时必须自动撤销第一个已覆盖的文件，绝不留下混合版本
+$res3 = lh_updater_apply_zip(getenv('LH_UPD_ZIP'), 'unit_test_midfail');
+@unlink(LH_PUBLIC_DIR . '/marker.txt');
+@mkdir(LH_PUBLIC_DIR . '/marker.txt', 0750, true);
+$midFailCaught = false;
+try {
+    lh_updater_rollback($res3['backup_id']);
+} catch (RuntimeException $e) {
+    $midFailCaught = true;
+}
+@rmdir(LH_PUBLIC_DIR . '/marker.txt');
+if (!$midFailCaught) { exit(42); }
+if (strpos((string) file_get_contents(LH_APP_DIR . '/marker.php'), 'NEW_APP') === false) { exit(43); }
 echo "UPD_ZIP_OK\\n";
 PHP;
     $tmpUpdScript = $tmpUpdRoot . '/run_upd.php';
@@ -441,6 +469,79 @@ $hRc = proc_close($procHist);
 lh_updater_delete_dir($tmpHistSto);
 if ($hRc !== 0 || strpos($hOut, 'HIST_SCOPE_OK') === false) {
     fwrite(STDERR, "FAIL history kind scope subtest rc=$hRc out=$hOut err=$hErr\\n"); exit(24);
+}
+
+// JSON 文件模式下原子恢复中途失败不得淘汰既有的 40 条历史快照
+$tmpDeferSto = sys_get_temp_dir() . '/lh_defer_prune_' . bin2hex(random_bytes(4));
+mkdir($tmpDeferSto, 0750, true);
+$runDeferSub = <<<'PHP'
+$storage = getenv('LH_TEST_STORAGE');
+define('STORAGE_DIR', $storage);
+require getenv('LH_TEST_ROOT') . '/app/bootstrap.php';
+lh_atomic_write(LH_STORAGE_DIR . '/content.json', ['site_name' => 'OrigContent'], 0600);
+lh_atomic_write(LH_STORAGE_DIR . '/posts.json', [], 0600);
+$keepIds = [];
+for ($i = 0; $i < 40; $i++) {
+    $id = sprintf('20261201%06d_content_%012x', $i, $i + 1);
+    $keepIds[] = $id;
+    lh_atomic_write(lh_history_dir() . '/' . $id . '.json', ['id' => $id, 'kind' => 'content', 'created_unix' => 1000 + $i, 'data' => ['site_name' => 'S' . $i]], 0600);
+}
+// 制造第二个栏目写入失败（posts.json 为目录）
+unlink(LH_STORAGE_DIR . '/posts.json');
+mkdir(LH_STORAGE_DIR . '/posts.json', 0750, true);
+$threw = false;
+try {
+    lh_write_kinds_atomic([
+        'content' => ['site_name' => 'NewContent'],
+        'posts' => [['id' => 'p1', 'title' => 'T']],
+    ], 'rollback_prune_check');
+} catch (Throwable $e) {
+    $threw = true;
+}
+if (!$threw) { exit(51); }
+foreach ($keepIds as $kid) {
+    if (!is_file(lh_history_dir() . '/' . $kid . '.json')) { exit(52); }
+}
+if (count(glob(lh_history_dir() . '/*_content_*.json') ?: []) !== 40) { exit(53); }
+if ((lh_read('content')['site_name'] ?? '') !== 'OrigContent') { exit(54); }
+echo "DEFER_PRUNE_OK\\n";
+PHP;
+$tmpDeferScript = $tmpDeferSto . '/run_defer.php';
+file_put_contents($tmpDeferScript, "<?php\\n" . $runDeferSub);
+$envDefer = array_merge(getenv(), ['STORAGE_DIR' => $tmpDeferSto, 'LH_TEST_STORAGE' => $tmpDeferSto, 'LH_TEST_ROOT' => '${rootFwd}']);
+$procDefer = proc_open(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($tmpDeferScript), $procSpec, $pipesDefer, null, $envDefer);
+fclose($pipesDefer[0]);
+$dOut = stream_get_contents($pipesDefer[1]); fclose($pipesDefer[1]);
+$dErr = stream_get_contents($pipesDefer[2]); fclose($pipesDefer[2]);
+$dRc = proc_close($procDefer);
+lh_updater_delete_dir($tmpDeferSto);
+if ($dRc !== 0 || strpos($dOut, 'DEFER_PRUNE_OK') === false) {
+    fwrite(STDERR, "FAIL deferred history prune subtest rc=$dRc out=$dOut err=$dErr\\n"); exit(25);
+}
+
+// 1,001 张时间线照片恢复无静默截断 & 超 5,000 本相册抛错拒收
+$photos1001 = [];
+for ($pi = 0; $pi < 1001; $pi++) {
+    $photos1001[] = ['url' => 'uploads/photo_wall/p_' . $pi . '.jpg', 'caption' => 'c' . $pi];
+}
+$sanPhotos = lh_sanitize_restored_kind('photos', [[
+    'id' => 'alb_1001',
+    'title' => 'BigAlbum',
+    'photos' => [],
+    'timeline' => [['id' => 'node_1', 'title' => 'N1', 'photos' => $photos1001]],
+]]);
+if (count($sanPhotos[0]['timeline'][0]['photos'] ?? []) !== 1001) {
+    fwrite(STDERR, "FAIL php photos restore silently truncated 1001 timeline photos\\n"); exit(26);
+}
+$tooManyAlbums = array_fill(0, 5001, ['id' => 'a', 'title' => 'A', 'photos' => [], 'timeline' => []]);
+$albumLimitCaught = false;
+try {
+    lh_sanitize_restored_kind('photos', $tooManyAlbums);
+} catch (InvalidArgumentException $e) {
+    $albumLimitCaught = true;
+}
+if (!$albumLimitCaught) {
+    fwrite(STDERR, "FAIL php photos restore did not reject >5000 albums\\n"); exit(27);
 }
 
 echo "UNIT_OK\\n";
@@ -684,6 +785,30 @@ async function runDriverSuite(driver) {
 
     await admin.request('POST', '/admin/api.php?action=delete_message', { json: { id: msgId }, headers: { 'X-CSRF-Token': csrf } });
     assert.ok(!fs.existsSync(privPath));
+
+    // 4b. Community wall submit -> approve -> delete removes from both public and admin lists
+    assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { module_switches: { community: true } }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    const wallInit = (await anon.request('GET', '/admin/community.php?action=list')).json();
+    assert.ok(wallInit.token);
+    const wallSub = (await anon.request('POST', '/admin/community.php?action=submit', {
+        json: { name: 'CIWallUser', message: 'WallDeleteCheck', public: true },
+        headers: { 'X-Wall-Token': wallInit.token },
+    })).json();
+    assert.equal(wallSub.success, true);
+    const wallAdmList = (await admin.request('GET', '/admin/community.php?action=admin')).json().data;
+    const wallDelId = wallAdmList.find((w) => w.message === 'WallDeleteCheck')?.id;
+    assert.ok(wallDelId);
+    assert.equal((await admin.request('POST', '/admin/community.php?action=moderate', {
+        json: { id: wallDelId, status: 'approved' }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.ok((await anon.request('GET', '/admin/community.php?action=list')).json().data.some((w) => w.id === wallDelId));
+    assert.equal((await admin.request('POST', '/admin/community.php?action=moderate', {
+        json: { id: wallDelId, deleted: true }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.ok(!(await anon.request('GET', '/admin/community.php?action=list')).json().data.some((w) => w.id === wallDelId), 'PHP deleted wall item must not appear publicly');
+    assert.ok(!(await admin.request('GET', '/admin/community.php?action=admin')).json().data.some((w) => w.id === wallDelId), 'PHP deleted wall item must not remain in admin list');
 
     // 5. Draft post cover isolation (reverting published post to draft hides cover URL from public/)
     const covFd = new FormData();
@@ -964,12 +1089,62 @@ async function runDriverSuite(driver) {
     assert.ok([301, 302].includes((await admin2.request('POST', '/admin/index.php', { form: { csrf_token: loginCsrf, username: 'ciadmin', password: 'StrongPass!2026' } })).status));
     assert.equal((await admin2.request('GET', '/admin/api.php?action=get_overview')).status, 200);
 
+    // 更换头像后旧头像被存活 content 历史快照保留，恢复历史快照不破图
+    const avPngBuf = Buffer.from(PNG_1X1_B64, 'base64');
+    const fdAv1 = new FormData();
+    fdAv1.append('avatar', new Blob([avPngBuf], { type: 'image/png' }), 'av1.png');
+    fdAv1.append('csrf_token', csrf);
+    const av1Res = (await admin.request('POST', '/admin/api.php?action=upload_avatar', { body: fdAv1 })).json();
+    assert.equal(av1Res.success, true);
+    const av1Path = av1Res.data.avatar;
+
+    const fdAv2 = new FormData();
+    fdAv2.append('avatar', new Blob([avPngBuf], { type: 'image/png' }), 'av2.png');
+    fdAv2.append('csrf_token', csrf);
+    const av2Res = (await admin.request('POST', '/admin/api.php?action=upload_avatar', { body: fdAv2 })).json();
+    assert.equal(av2Res.success, true);
+    assert.notEqual(av2Res.data.avatar, av1Path);
+    assert.equal((await anon.request('GET', '/' + av1Path)).status, 200, 'Old avatar referenced by live content snapshot must be retained');
+    const contentHistAfterAv = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+    const avSnap = contentHistAfterAv.find((h) => h.kind === 'content' && h.label.includes('更换站点头像'));
+    assert.ok(avSnap);
+    assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+        json: { id: avSnap.id }, headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    assert.equal((await anon.request('GET', '/admin/api.php?action=get_content')).json().data.avatar, av1Path);
+    assert.equal((await anon.request('GET', '/' + av1Path)).status, 200);
+
+    // PHP 动态分享 Meta 验证（public/index.php 与 public/post.php）
+    const staticIndexHtml = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+    assert.ok(!staticIndexHtml.split('</head>')[0].includes('XiGua_Ohh'), 'Static index.html head must not hardcode author nickname');
+    assert.ok(staticIndexHtml.includes('<span class="xh-nav-brand-text">LiquidHome</span>'), 'Static index.html nav brand must be neutral');
+    assert.ok(!fs.readFileSync(path.join(PUBLIC_DIR, 'manifest.webmanifest'), 'utf8').includes('XiGua_Ohh'), 'Static manifest must not hardcode author nickname');
+    assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+        json: { site_name: 'PHP_Share_Site', intro: 'PHP Meta Intro $1 & <ok>', posts_enabled: true },
+        headers: { 'X-CSRF-Token': csrf },
+    })).status, 200);
+    const phpHome = await anon.request('GET', '/index.php');
+    assert.equal(phpHome.status, 200);
+    const phpHomeCsp = phpHome.headers.get('Content-Security-Policy') || '';
+    assert.ok(phpHomeCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(phpHomeCsp), 'PHP index.php must enforce strict script-src CSP');
+    assert.ok(!/<script(?![^>]*\bsrc=)/i.test(phpHome.text()), 'PHP index.php must not contain inline scripts');
+    assert.ok(phpHome.text().includes('<title>PHP_Share_Site</title>'));
+    assert.ok(phpHome.text().includes('itemprop="name" content="PHP_Share_Site"'));
+    assert.ok(phpHome.text().includes('PHP Meta Intro $1 &amp; &lt;ok&gt;'));
+    assert.ok(phpHome.text().includes(`content="${BASE}/${av1Path}"`), 'PHP index.php must inject absolute avatar share image URL');
+    assert.ok(phpHome.text().includes('<span class="xh-nav-brand-text">PHP_Share_Site</span>'));
+    assert.ok(!phpHome.text().split('</head>')[0].includes('XiGua_Ohh'), 'PHP index.php head must not leak author nickname');
+    const phpPostShare = await anon.request('GET', '/post.php?id=post_ci_xss');
+    assert.equal(phpPostShare.status, 200);
+    assert.ok(phpPostShare.text().includes('<span class="xh-nav-brand-text">PHP_Share_Site</span>') && phpPostShare.text().includes(`content="${BASE}/${av1Path}"`));
+    assert.ok(!phpPostShare.text().split('</head>')[0].includes('XiGua_Ohh'), 'PHP post.php head must not leak author nickname');
+
     // Online updater endpoint security checks (auth + disabled write gate by default)
     assert.equal((await anon.request('GET', '/admin/updater.php?action=status')).status, 401);
     const updStatusRes = await admin.request('GET', '/admin/updater.php?action=status');
     assert.equal(updStatusRes.status, 200);
     assert.equal(updStatusRes.json().data.runtime, 'php');
-    assert.equal(updStatusRes.json().data.current_version, '1.5.1');
+    assert.equal(updStatusRes.json().data.current_version, '1.5.7');
     assert.equal(updStatusRes.json().data.web_updater_enabled, false);
     assert.equal((await admin.request('POST', '/admin/updater.php?action=apply_release', {
         json: { current_password: 'StrongPass!2026' },

@@ -209,7 +209,9 @@ async function main() {
         const homeCsp = homeRes.headers.get('Content-Security-Policy') || '';
         assert.ok(homeCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(homeCsp), 'Public HTML must enforce strict script-src CSP');
         assert.ok(!/<script(?![^>]*\bsrc=)/i.test(homeRes.text()), 'Public HTML must not contain inline scripts');
-        assert.ok(homeRes.text().includes('XiGua_Ohh'));
+        assert.ok(homeRes.text().includes('LiquidHome'));
+        assert.ok(!homeRes.text().split('</head>')[0].includes('XiGua_Ohh'), 'Static index.html head must not hardcode author nickname');
+        assert.ok(homeRes.text().includes('<span class="xh-nav-brand-text">LiquidHome</span>'), 'Static index.html nav brand must be neutral');
 
         // 未安装时进入登录页必须重定向安装页，且未安装 API 返回 503
         const preLogin = await admin.request('GET', '/admin/index.php');
@@ -429,6 +431,8 @@ async function main() {
         assert.ok(ssrCsp.includes("script-src 'self'") && !/script-src[^;]*'unsafe-inline'/.test(ssrCsp), 'SSR post.php must enforce strict script-src CSP');
         assert.ok(!/<script(?![^>]*\bsrc=)/i.test(ssrPost.text()), 'SSR post.php must not contain inline scripts');
         assert.ok(ssrPost.text().includes('Serverless Test Post'));
+        assert.ok(ssrPost.text().includes('<span class="xh-nav-brand-text">CF_Site</span>') && !ssrPost.text().split('</head>')[0].includes('XiGua_Ohh'), 'SSR post.php must render configured site_name');
+        assert.ok(ssrPost.text().includes('itemprop="name"') && ssrPost.text().includes(`content="${baseUrl}/${coverRel}"`), 'SSR post.php must inject absolute cover image for QQ/OG crawlers');
         assert.ok(ssrPost.text().includes('data-intro-off="1"'), 'SSR post.php must respect intro_animation=false');
 
         // 恶意 SVG 伪装成头像上传必须被 422 拒绝
@@ -479,6 +483,14 @@ async function main() {
         });
         const wallPublic = (await anon.request('GET', '/admin/community.php?action=list')).json().data;
         assert.equal(wallPublic.find((item) => item.id === wallId)?.reply, 'Welcome');
+        assert.equal((await admin.request('POST', '/admin/community.php?action=moderate', {
+            json: { id: wallId, deleted: true },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        const wallPublicAfterDel = (await anon.request('GET', '/admin/community.php?action=list')).json().data;
+        const wallAdmAfterDel = (await admin.request('GET', '/admin/community.php?action=admin')).json().data;
+        assert.ok(!wallPublicAfterDel.some((item) => item.id === wallId), 'Deleted wall entry must disappear from public list');
+        assert.ok(!wallAdmAfterDel.some((item) => item.id === wallId), 'Deleted wall entry must disappear from admin list');
 
         const msgSave = (await anon.request('POST', '/admin/api.php?action=save_message', {
             json: { name: 'Alice', contact: 'alice@example.com', message: 'Private pic', image: `data:image/png;base64,${TINY_PNG.toString('base64')}` },
@@ -619,7 +631,7 @@ async function main() {
         const cfUpdStatus = await admin.request('GET', '/admin/updater.php?action=status');
         assert.equal(cfUpdStatus.status, 200);
         assert.equal(cfUpdStatus.json().data.runtime, 'cloudflare');
-        assert.equal(cfUpdStatus.json().data.current_version, '1.5.1');
+        assert.equal(cfUpdStatus.json().data.current_version, '1.5.7');
         assert.equal(cfUpdStatus.json().data.cf_one_click_ready, false);
         assert.equal((await admin.request('POST', '/admin/updater.php?action=trigger_cf_update', {
             json: { current_password: 'WrongPassword!' },
@@ -684,7 +696,97 @@ async function main() {
             json: { id: deltaSnap.id }, headers: { 'X-CSRF-Token': csrf },
         })).status, 200);
         const postDeltaRestore = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
-        assert.ok(postDeltaRestore.some((p) => p.id === 'cf_mega_18') && postDeltaRestore.some((p) => p.id === 'cf_mega_0'), 'Restoring delta snapshot must restore deleted post while keeping existing posts');
+        const restoredMega = postDeltaRestore.find((p) => p.id === 'cf_mega_18');
+        assert.ok(restoredMega && postDeltaRestore.some((p) => p.id === 'cf_mega_0'), 'Restoring delta snapshot must restore deleted post while keeping existing posts');
+        assert.equal(restoredMega.content, `<p>${megaChunk}</p>`, 'Long post content >400KB must preserve full text without silent truncation');
+
+        // 13. 超 20 MiB 文章现状下恢复有效旧备份（分块生成 posts_delta） & 超 1.5 MiB 单篇拒绝校验
+        const fd85Again = new FormData();
+        fd85Again.append('backup', new Blob([JSON.stringify(batch85Bundle)], { type: 'application/json' }), 'backup85_over20m.json');
+        fd85Again.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: fd85Again })).status, 200, 'Valid backup restore must succeed even when current posts exceed 20 MiB');
+        const restored85AfterMega = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
+        assert.equal(restored85AfterMega.length, 85);
+        const histChunked = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+        assert.ok(histChunked.some((h) => h.kind === 'posts' && h.label.includes('增量分块')), 'Restoring over >20 MiB posts must emit chunked posts_delta snapshots');
+
+        const oversizeHtml = 'Z'.repeat(1700000); // > 1.5 MiB
+        tplBackup.data.posts = [{ id: 'cf_too_big', title: 'Too Big', format: 'html', content: `<p>${oversizeHtml}</p>`, published: true }];
+        const oversizeBundle = {
+            format: 'liquidhome-backup-v1',
+            created_at: new Date().toISOString(),
+            checksum: crypto.createHash('sha256').update(JSON.stringify(tplBackup.data)).digest('hex'),
+            data: tplBackup.data,
+        };
+        const fdOversize = new FormData();
+        fdOversize.append('backup', new Blob([JSON.stringify(oversizeBundle)], { type: 'application/json' }), 'oversize.json');
+        fdOversize.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: fdOversize })).status, 422, 'Backup containing a post exceeding 1.5 MiB must be rejected instead of silently truncated');
+
+        // 14. 5,001 篇短文恢复无静默截断 & 更换头像后旧头像被存活历史快照保留
+        const posts5001 = Array.from({ length: 5001 }, (_, i) => ({
+            id: `cf_p5001_${i}`,
+            title: `P${i}`,
+            format: 'html',
+            content: `<p>${i}</p>`,
+            published: true,
+        }));
+        tplBackup.data.posts = posts5001;
+        const bundle5001 = {
+            format: 'liquidhome-backup-v1',
+            created_at: new Date().toISOString(),
+            checksum: crypto.createHash('sha256').update(JSON.stringify(tplBackup.data)).digest('hex'),
+            data: tplBackup.data,
+        };
+        const fd5001 = new FormData();
+        fd5001.append('backup', new Blob([JSON.stringify(bundle5001)], { type: 'application/json' }), 'backup5001.json');
+        fd5001.append('csrf_token', csrf);
+        assert.equal((await admin.request('POST', '/admin/api.php?action=restore_backup', { body: fd5001 })).status, 200, 'Restoring 5,001 short posts must succeed without truncation');
+        const restored5001 = (await admin.request('GET', '/admin/api.php?action=get_all_posts')).json().data;
+        assert.equal(restored5001.length, 5001, 'All 5,001 restored posts must be preserved without truncating to 5,000');
+
+        const fdCfAv1 = new FormData();
+        fdCfAv1.append('avatar', new Blob([TINY_PNG], { type: 'image/png' }), 'cf_av1.png');
+        fdCfAv1.append('csrf_token', csrf);
+        const cfAv1 = (await admin.request('POST', '/admin/api.php?action=upload_avatar', { body: fdCfAv1 })).json().data.avatar;
+        const fdCfAv2 = new FormData();
+        fdCfAv2.append('avatar', new Blob([TINY_PNG], { type: 'image/png' }), 'cf_av2.png');
+        fdCfAv2.append('csrf_token', csrf);
+        const cfAv2 = (await admin.request('POST', '/admin/api.php?action=upload_avatar', { body: fdCfAv2 })).json().data.avatar;
+        assert.notEqual(cfAv2, cfAv1);
+        assert.equal((await anon.request('GET', '/' + cfAv1)).status, 200, 'CF old avatar referenced by surviving content snapshot must not be deleted');
+        const cfHistAv = (await admin.request('GET', '/admin/content-history.php?action=list')).json().data;
+        const cfAvSnap = cfHistAv.find((h) => h.kind === 'content' && h.label.includes('更换头像前'));
+        assert.ok(cfAvSnap);
+        assert.equal((await admin.request('POST', '/admin/content-history.php?action=restore', {
+            json: { id: cfAvSnap.id }, headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        assert.equal((await anon.request('GET', '/admin/api.php?action=get_content')).json().data.avatar, cfAv1);
+        assert.equal((await anon.request('GET', '/' + cfAv1)).status, 200);
+
+        // 动态社交分享 Meta & PWA Manifest 验证（无 JS 爬虫可见）
+        assert.equal((await admin.request('POST', '/admin/api.php?action=save_content', {
+            json: { site_name: 'CF_Share_Site', intro: 'Share Meta Intro $1 & <safe>' },
+            headers: { 'X-CSRF-Token': csrf },
+        })).status, 200);
+        for (const p of ['/', '/index.html', '/posts.html']) {
+            const pageRes = await anon.request('GET', p);
+            assert.equal(pageRes.status, 200);
+            const html = pageRes.text();
+            const headHtml = html.split('</head>')[0];
+            assert.ok(headHtml.includes('CF_Share_Site'), `${p} head must inject configured site_name`);
+            assert.ok(html.includes('<span class="xh-nav-brand-text">CF_Share_Site</span>'), `${p} nav brand must inject configured site_name`);
+            assert.ok(!headHtml.includes('XiGua_Ohh'), `${p} head must not leak author nickname`);
+            assert.ok(html.includes(`content="${baseUrl}/${cfAv1}"`), `${p} must inject absolute avatar share image URL`);
+            assert.ok(html.includes(`href="${baseUrl}/${cfAv1}"`), `${p} must update icon href to uploaded raster avatar`);
+        }
+        const homeHtml = (await anon.request('GET', '/')).text();
+        assert.ok(homeHtml.includes('Share Meta Intro $1 &amp; &lt;safe&gt;'), 'Home meta description must safely escape HTML and preserve $1');
+        const manifestRes = await anon.request('GET', '/manifest.webmanifest');
+        assert.equal(manifestRes.status, 200);
+        const manifestJson = manifestRes.json();
+        assert.equal(manifestJson.name, 'CF_Share_Site');
+        assert.equal(manifestJson.icons[0].src, cfAv1);
 
         console.log('[cf-e2e] ALL CLOUDFLARE WORKERS + D1 + R2 E2E SUITES PASSED!');
     } finally {
