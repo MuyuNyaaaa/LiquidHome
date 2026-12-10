@@ -184,8 +184,7 @@ try {
     $found = false;
     lh_update('wall', static function (array $items) use ($body, &$found): array {
         $targetId = (string) ($body['id'] ?? '');
-        $remove = ($body['deleted'] ?? null) === true;
-        if ($remove) {
+        if (($body['deleted'] ?? null) === true) {
             $next = [];
             foreach ($items as $item) {
                 if (is_array($item) && ($item['id'] ?? '') === $targetId) {

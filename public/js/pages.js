@@ -37,6 +37,7 @@
         var nextPhoto = document.getElementById('lightboxNext');
         var searchEmpty = document.getElementById('albumSearchEmpty');
         var resultCount = document.getElementById('albumResultCount');
+        var galleryDesc = document.getElementById('galleryDesc');
         if (!albumList || !albumGrid || !gallery || !photoGrid || albumList.dataset.initialized === '1') return;
         albumList.dataset.initialized = '1';
         // Fixed overlays must sit outside the page's stacking context.
@@ -277,6 +278,60 @@
             parent.appendChild(timeline);
         }
 
+        function albumOkKey(album) { return 'lh-album-ok:' + ((album && album.id) || ''); }
+        function isAlbumConfirmed(album) {
+            try { return sessionStorage.getItem(albumOkKey(album)) === '1'; } catch (e) { return false; }
+        }
+        function markAlbumConfirmed(album) {
+            try { sessionStorage.setItem(albumOkKey(album), '1'); } catch (e) {}
+        }
+
+        var albumGate = null;
+        function closeAlbumGate() {
+            if (!albumGate) return;
+            albumGate.hidden = true;
+            document.body.classList.remove('album-gate-locked');
+            if (activeCard) activeCard.focus({ preventScroll: true });
+        }
+        function showAlbumGate(album, onConfirm) {
+            if (!albumGate) {
+                albumGate = document.createElement('div');
+                albumGate.className = 'album-gate';
+                albumGate.hidden = true;
+                albumGate.setAttribute('role', 'dialog');
+                albumGate.setAttribute('aria-modal', 'true');
+                albumGate.innerHTML = '<div class="album-gate-panel">' +
+                    '<p class="album-gate-kicker">Confirm to view</p>' +
+                    '<h2 class="album-gate-title"></h2>' +
+                    '<p class="album-gate-desc"></p>' +
+                    '<div class="album-gate-actions">' +
+                    '<button type="button" class="album-gate-btn album-gate-cancel">先不看</button>' +
+                    '<button type="button" class="album-gate-btn is-primary album-gate-ok">确认查看</button>' +
+                    '</div></div>';
+                document.body.appendChild(albumGate);
+                albumGate.addEventListener('click', function (event) {
+                    if (event.target === albumGate || event.target.closest('.album-gate-cancel')) closeAlbumGate();
+                });
+                albumGate.querySelector('.album-gate-ok').addEventListener('click', function () {
+                    var fn = albumGate.confirmAction;
+                    closeAlbumGate();
+                    if (typeof fn === 'function') fn();
+                });
+                document.addEventListener('keydown', function (event) {
+                    if (albumGate.hidden) return;
+                    if (event.key === 'Escape') { event.preventDefault(); closeAlbumGate(); }
+                });
+            }
+            albumGate.querySelector('.album-gate-title').textContent = album.title || '未命名相册';
+            albumGate.querySelector('.album-gate-desc').textContent =
+                album.description || '这本相册需要确认后才能查看里面的照片。';
+            albumGate.confirmAction = onConfirm;
+            albumGate.hidden = false;
+            document.body.classList.add('album-gate-locked');
+            var okBtn = albumGate.querySelector('.album-gate-ok');
+            if (okBtn) okBtn.focus({ preventScroll: true });
+        }
+
         function bindCards() {
             var cards = Array.prototype.slice.call(albumGrid.querySelectorAll('.album-card'));
             cards.forEach(function (card) {
@@ -284,10 +339,18 @@
                     var album = albums[Number(card.getAttribute('data-album-index'))];
                     if (!album) return;
                     activeCard = card;
+                    if (album.confirm_view && !isAlbumConfirmed(album)) {
+                        showAlbumGate(album, function () { markAlbumConfirmed(album); card.classList.remove('is-gated'); openAlbum(); });
+                        return;
+                    }
                     lightboxPhotos = [];
                     var legacyPhotos = Array.isArray(album.photos) ? album.photos : [];
                     var archivedPhotos = getTimelinePhotos(album);
                     galleryName.textContent = album.title;
+                    if (galleryDesc) {
+                        galleryDesc.textContent = album.description || '';
+                        galleryDesc.hidden = !album.description;
+                    }
                     galleryCount.textContent = '共 ' + (legacyPhotos.length + archivedPhotos.length) + ' 张照片';
                     photoGrid.innerHTML = '';
                     renderTimelineNav(album);
@@ -319,6 +382,7 @@
             var card = albumGrid.querySelector('[data-album-index="' + index + '"]');
             if (!card) return;
             card.click();
+            if (!gallery.classList.contains('is-visible')) return;
             var photo = params.get('photo');
             if (photo !== null && /^\d+$/.test(photo)) openLightbox(Number(photo));
         }
@@ -391,10 +455,11 @@
                 var photos = Array.isArray(album.photos) ? album.photos : [];
                 var allPhotos = photos.concat(getTimelinePhotos(album));
                 var nodes = Array.isArray(album.timeline) ? album.timeline : [];
+                var gated = !!album.confirm_view && !isAlbumConfirmed(album);
                 var searchText = [album.title, album.description, album.date].concat(nodes.reduce(function (values, node) {
                     return values.concat([node.date, node.title, node.description], (node.photos || []).map(function (photo) { return photo.caption; }));
                 }, [])).concat(photos.map(function (photo) { return photo.caption; })).join(' ').toLowerCase();
-                return '<article class="album-card" role="button" aria-label="打开相册：' + escapeHtml(album.title || '未命名分组') + '" data-album-index="' + index + '" data-search="' + escapeHtml(searchText) + '" tabindex="0"><div class="album-stack"><div class="album-layer back">' + imageTag(allPhotos[2] || allPhotos[0]) + '</div><div class="album-layer middle">' + imageTag(allPhotos[1] || allPhotos[0]) + '</div><div class="album-cover">' + imageTag(allPhotos[0]) + '</div></div><div class="album-meta"><h2 class="album-title">' + escapeHtml(album.title || '未命名分组') + '</h2><span class="album-date">' + escapeHtml(album.date || '') + '</span><p class="album-description">' + escapeHtml(album.description || '') + '</p><span class="album-photo-count">' + allPhotos.length + ' 张照片</span></div></article>';
+                return '<article class="album-card' + (gated ? ' is-gated' : '') + '" role="button" aria-label="打开相册：' + escapeHtml(album.title || '未命名分组') + '" data-album-index="' + index + '" data-search="' + escapeHtml(searchText) + '" tabindex="0"><div class="album-stack"><div class="album-layer back">' + imageTag(allPhotos[2] || allPhotos[0]) + '</div><div class="album-layer middle">' + imageTag(allPhotos[1] || allPhotos[0]) + '</div><div class="album-cover">' + imageTag(allPhotos[0]) + (gated ? '<div class="album-gate-veil"><span>确认后查看</span></div>' : '') + '</div></div><div class="album-meta"><h2 class="album-title">' + escapeHtml(album.title || '未命名分组') + '</h2><span class="album-date">' + escapeHtml(album.date || '') + '</span><p class="album-description">' + escapeHtml(album.description || '') + '</p>' + (album.confirm_view ? '<span class="album-confirm-tag">确认后查看</span>' : '') + '<span class="album-photo-count">' + allPhotos.length + ' 张照片</span></div></article>';
             }).join('');
             albumGrid.querySelectorAll('img[data-original]').forEach(function (image) {
                 image.addEventListener('error', function () { image.src = image.getAttribute('data-original'); }, { once: true });

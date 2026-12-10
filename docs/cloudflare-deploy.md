@@ -27,10 +27,6 @@ Cloudflare 免费赠送的 `*.workers.dev` 子域名在中国大陆部分地区�
 2. 打开 **Cloudflare 控制台 -> Workers & Pages -> `liquid-home` -> 设置（Settings）-> 域与路由（Domains & Routes）**。
 3. 点击 **添加 -> 自定义域（Custom domain）**，填入例如 `home.你的域名.com`，Cloudflare 会自动签发免费 HTTPS 证书，通常 1 分钟生效。
 
-> [!TIP]
-> **没有个人域名？** 本项目同时提供 **[https://kipfel.fans](https://kipfel.fans)** 免费二级域名自助分发（凭 GitHub 账号每人可免费申领 **1 个** `你的名字.kipfel.fans`，支持原版与二改）。
-> 需注意由于 Cloudflare 平台禁止跨账号直接 `CNAME` 指向 `*.workers.dev`（会触发 Error 1014），`kipfel.fans` 更适合改用 **[服务器 / Docker / 1Panel 部署](php-deploy.md)** 或其他支持自定义域名的托管平台时绑定；使用 Cloudflare Workers 模式仍需绑定托管在自己 Cloudflare 账号下的域名。
-
 ---
 
 ## 三、环境变量（在 Cloudflare Worker 控制台设置）
@@ -59,7 +55,7 @@ Cloudflare 免费赠送的 `*.workers.dev` 子域名在中国大陆部分地区�
    - Cloudflare 版内置了 100% 协议兼容的 `/admin/vrc-ingest.php` 与 `/admin/vrc-status.php`。
    - 你只需在 `vrc-cloud-bridge`（或 VRCX 本地脚本）配置里，把目标网址改成你绑定好的 Cloudflare 自定义域名 + 后台生成的 `VRC Bridge 密钥` 即可正常工作。
 
-整站内容 JSON 备份存于绑定的私有 R2（不含媒体文件；上传的图片/媒体独立保存于 R2 存储桶）。请保持 R2 存储桶的公开访问关闭。后台可下载最近 20 份内容 JSON 备份，每份最大 20 MiB。
+整站备份新增文件存于绑定的私有 R2，D1 保留索引和已有备份。请保持 R2 存储桶的公开访问关闭。后台可下载最近 20 份备份，每份最大 20 MiB。
 
 ---
 
@@ -68,13 +64,12 @@ Cloudflare 免费赠送的 `*.workers.dev` 子域名在中国大陆部分地区�
 使用 Cloudflare 无服务器部署时，你无需登录服务器手动解压或覆盖文件。你可以直接进入网页后台 **安全与维护 → 在线更新** 检查上游最新版本；如需在后台点击按钮**一键同步上游仓库并触发 Cloudflare 自动重部署**，只需完成下面三步：
 
 1. **确认你拥有自己的 GitHub 仓库副本**：
-   - 使用官方 **Deploy to Cloudflare** 按钮部署时，Cloudflare 会在你的 GitHub 下生成一个**独立克隆仓库**（非 GitHub Fork）；如果是自己在 GitHub 点击 Fork，则是 **Fork 仓库**。两者均支持后台一键更新（Fork 仓库由 GitHub API 直接 `merge-upstream`；独立克隆仓库通过下方第 2 步的 `.github/workflows/deploy-cloudflare.yml` 在 Actions 中自动同步上游最新代码，即使你在本地自定义并提交过 `wrangler.jsonc` 中的 Worker 名称或 D1/R2 绑定，工作流也会自动保留你的 `wrangler.jsonc` 并继续完成部署）。
+   - 使用官方 **Deploy to Cloudflare** 按钮部署时，Cloudflare 会在你的 GitHub 下生成一个**独立克隆仓库**（非 GitHub Fork）；如果是自己在 GitHub 点击 Fork，则是 **Fork 仓库**。两者均支持后台一键更新（Fork 仓库由 GitHub API 直接 `merge-upstream`；独立克隆仓库通过下方第 2 步的 `.github/workflows/deploy-cloudflare.yml` 在 Actions 中自动快进同步上游并推回你的仓库）。
    - 如果你的独立克隆仓库是在旧版本时创建的，建议先手动把本仓库最新版 `.github/workflows/deploy-cloudflare.yml` 同步一次到你的仓库，之后即可全自动一键升级。
 2. **给 GitHub 仓库配置自动化部署密钥**：
    - 打开你自己的 GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret**：
      - 添加 `CLOUDFLARE_API_TOKEN`（在 Cloudflare 控制台 → `My Profile → API Tokens` 使用 **Edit Cloudflare Workers** 模板生成）。
      - （可选，多账号时必填）添加 `CLOUDFLARE_ACCOUNT_ID`（你的 Cloudflare 账号 ID）。
-     - （独立克隆仓库可选）如需在遇到 `.github/workflows/*` 更新时也一并把工作流改动写回你的仓库 `main` 分支，可补充一个具备 `Contents: Read and write` 与 `Workflows: Read and write` 权限的 PAT 到 `UPSTREAM_SYNC_TOKEN`；未配置时系统依然会正常部署上游最新代码，不会阻断升级。
    - 配置后，每次仓库推送代码或被工作流触发时，[`.github/workflows/deploy-cloudflare.yml`](../.github/workflows/deploy-cloudflare.yml) 会自动执行 `npm run cf:prepare && npx wrangler deploy`。
 3. **（可选）打通网页后台一键触发按钮**：
    - 前往 GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens**，创建一个只授权该仓库以下权限的 Token：

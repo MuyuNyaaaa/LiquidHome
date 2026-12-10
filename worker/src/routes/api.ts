@@ -3,7 +3,6 @@ import {
     batchDeletePosts,
     batchUpdatePostsStatus,
     checkRateLimit,
-    cleanupOrphanedContentMedia,
     deleteBackup,
     deletePostById,
     exportFullBackup,
@@ -14,7 +13,6 @@ import {
     listBackups,
     logOperation,
     readKind,
-    snapshotKindBeforeRestore,
     togglePostPin,
     updateKind,
     upsertPost,
@@ -502,7 +500,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                     return base;
                 }, true, '保存站点设置前', env.MEDIA
             );
-            await cleanupOrphanedContentMedia(env, 'uploads/backgrounds/', oldBackground);
+            if (oldBackground.startsWith('uploads/backgrounds/')) await env.MEDIA.delete(oldBackground);
             await logOperation(env, ip, session.username, 'save_content', '更新站点设置', 'ok');
             return jsonResponse({ success: true, message: '站点设置已保存。', data: saved });
         }
@@ -511,63 +509,36 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
             const img = await readImageFile('avatar', 5 * 1024 * 1024);
             const relPath = `uploads/avatars/avatar_${randomHex(8)}.${img.ext}`;
             await env.MEDIA.put(relPath, img.bytes, { httpMetadata: { contentType: img.mime } });
-            let oldAvatar = '';
-            await updateKind(
-                env.DB,
-                'content',
-                await getAdminContent(env),
-                (current) => {
-                    oldAvatar = typeof current?.avatar === 'string' ? current.avatar : '';
-                    return { ...current, avatar: relPath };
-                },
-                true,
-                '更换头像前',
-                env.MEDIA
-            );
-            await cleanupOrphanedContentMedia(env, 'uploads/avatars/', oldAvatar);
+            const prev = await getAdminContent(env);
+            if (prev.avatar && prev.avatar.startsWith('uploads/avatars/')) {
+                await env.MEDIA.delete(prev.avatar);
+            }
+            prev.avatar = relPath;
+            await updateKind(env.DB, 'content', prev, () => prev, true, '更换头像前', env.MEDIA);
             await logOperation(env, ip, session.username, 'upload_avatar', relPath, 'ok');
             return jsonResponse({ success: true, message: '头像已更新。', data: { avatar: relPath } });
         }
 
         if (action === 'delete_avatar') {
-            let oldAvatar = '';
-            await updateKind(
-                env.DB,
-                'content',
-                await getAdminContent(env),
-                (current) => {
-                    oldAvatar = typeof current?.avatar === 'string' ? current.avatar : '';
-                    return { ...current, avatar: 'assets/avatar-default.svg' };
-                },
-                true,
-                '恢复默认头像前',
-                env.MEDIA
-            );
-            await cleanupOrphanedContentMedia(env, 'uploads/avatars/', oldAvatar);
+            const prev = await getAdminContent(env);
+            if (prev.avatar && prev.avatar.startsWith('uploads/avatars/')) {
+                await env.MEDIA.delete(prev.avatar);
+            }
+            prev.avatar = 'assets/avatar-default.svg';
+            await updateKind(env.DB, 'content', prev, () => prev, true, '恢复默认头像前', env.MEDIA);
             await logOperation(env, ip, session.username, 'delete_avatar', '恢复默认头像', 'ok');
             return jsonResponse({ success: true, message: '已恢复默认头像。', data: { avatar: 'assets/avatar-default.svg' } });
         }
 
         if (action === 'delete_bg') {
-            let oldBg = '';
-            await updateKind(
-                env.DB,
-                'content',
-                await getAdminContent(env),
-                (current) => {
-                    oldBg = typeof current?.bg_image === 'string' ? current.bg_image : '';
-                    return {
-                        ...current,
-                        bg_mode: 'default',
-                        bg_image: '',
-                        bg_updated_at: Math.floor(Date.now() / 1000),
-                    };
-                },
-                true,
-                '恢复默认背景前',
-                env.MEDIA
-            );
-            await cleanupOrphanedContentMedia(env, 'uploads/backgrounds/', oldBg);
+            const prev = await getAdminContent(env);
+            if (prev.bg_image && prev.bg_image.startsWith('uploads/backgrounds/')) {
+                await env.MEDIA.delete(prev.bg_image);
+            }
+            prev.bg_mode = 'default';
+            prev.bg_image = '';
+            prev.bg_updated_at = Math.floor(Date.now() / 1000);
+            await updateKind(env.DB, 'content', prev, () => prev, true, '恢复默认背景前', env.MEDIA);
             await logOperation(env, ip, session.username, 'delete_bg', '恢复默认背景', 'ok');
             return jsonResponse({ success: true, message: '已恢复默认背景。' });
         }
@@ -842,7 +813,7 @@ export async function handleApiRoute(req: Request, env: Env): Promise<Response> 
                 if (!(ALLOWED_SNAPSHOT_KINDS as readonly string[]).includes(kind)) continue;
                 const current = await readKind<unknown>(env.DB, kind, null);
                 if (current !== null) {
-                    await snapshotKindBeforeRestore(env, kind, current, '恢复内容 JSON 备份前');
+                    await insertSnapshot(env, kind, current, '恢复整站备份前');
                 }
             }
             await writeKindsAtomic(env.DB, staged);

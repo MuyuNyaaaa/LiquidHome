@@ -10,7 +10,7 @@ declare(strict_types=1);
  * - 自动排除并保护 .env / .htaccess / storage / uploads / storage.example
  */
 
-const LH_UPSTREAM_REPO = 'XiGuaOhh/LiquidHome';
+const LH_UPSTREAM_REPO = 'MuyuNyaaaa/LiquidHome';
 const LH_UPDATER_MAX_ZIP_BYTES = 30 * 1024 * 1024;
 const LH_UPDATER_MAX_UNZIPPED_BYTES = 50 * 1024 * 1024;
 const LH_UPDATER_MAX_FILE_BYTES = 10 * 1024 * 1024;

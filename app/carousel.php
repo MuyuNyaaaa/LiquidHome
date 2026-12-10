@@ -42,11 +42,12 @@ function lh_carousel_catalog(): array
         }
         $id = (string) ($album['id'] ?? 'album_' . $albumIndex);
         $title = lh_limit_str((string) ($album['title'] ?? '未命名相册'), 100);
+        $confirm = !empty($album['confirm_view']);
         $nodes = [];
         $photoIndex = 0;
         $total = 0;
 
-        $append = static function ($items, string $nodeKey, string $nodeTitle) use (&$photos, &$photoIndex, &$total, $id, $title): int {
+        $append = static function ($items, string $nodeKey, string $nodeTitle) use (&$photos, &$photoIndex, &$total, $id, $title, $confirm): int {
             $count = 0;
             foreach ((array) $items as $photo) {
                 $index = $photoIndex++;
@@ -63,6 +64,7 @@ function lh_carousel_catalog(): array
                     'caption'     => lh_limit_str((string) ($photo['caption'] ?? ''), 200),
                     'album_id'    => $id,
                     'album_title' => $title,
+                    'confirm'     => $confirm,
                     'node_key'    => $nodeKey,
                     'node_title'  => $nodeTitle,
                     'link'        => 'photowall.html?album=' . rawurlencode($id) . '&photo=' . $index,

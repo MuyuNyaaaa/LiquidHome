@@ -477,7 +477,7 @@ function buildDemoMockJs() {
         if (ep === 'community.php') {
             const wall = await getStore('wall');
             if (method === 'GET') {
-                if (action === 'admin') return jsonRes({ success: true, data: wall.filter((w) => !w.deleted).slice().reverse() });
+                if (action === 'admin') return jsonRes({ success: true, data: wall.slice().reverse() });
                 const pubWall = wall
                     .filter((w) => w.visibility === 'public' && w.status === 'approved' && !w.deleted)
                     .map((w) => Object.assign({}, w, {
@@ -508,11 +508,8 @@ function buildDemoMockJs() {
                 return jsonRes({ success: true, data: target || {} });
             }
             if (action === 'moderate') {
-                const idx = wall.findIndex((w) => w.id === body.id);
-                if (idx >= 0) {
-                    if (body.deleted === true) wall.splice(idx, 1);
-                    else Object.assign(wall[idx], body);
-                }
+                const target = wall.find((w) => w.id === body.id);
+                if (target) Object.assign(target, body);
                 setStore('wall', wall);
                 return jsonRes({ success: true, message: '留言审核状态已更新' });
             }
@@ -546,7 +543,7 @@ function buildDemoMockJs() {
         }
 
         if (ep === 'netease-public.php') return jsonRes({ success: true, data: { enabled: false, playlists: [] } });
-        if (ep === 'netease.php') return jsonRes({ success: true, data: { endpoint: '', connected: false, profile: null, enabled: false, use_cookie_for_tracks: false, selected: [], catalog: [], synced_at: '' }, message: '演示环境未连接外部网易云服务' });
+        if (ep === 'netease.php') return jsonRes({ success: true, data: { endpoint: '', connected: false, profile: null, enabled: false, selected: [], catalog: [], synced_at: '' }, message: '演示环境未连接外部网易云服务' });
         if (ep === 'content-history.php') {
             if (action === 'list') return jsonRes({ success: true, data: await getStore('history'), storage: { temporary: false, message: '' } });
             return jsonRes({ success: true, message: '演示快照操作已完成' });
@@ -560,7 +557,7 @@ function buildDemoMockJs() {
                     success: true,
                     data: {
                         runtime: 'cloudflare',
-                        current_version: '1.5.7',
+                        current_version: '1.5.5',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
                         github_repo: 'demo-user/LiquidHome',
                         github_repo_valid: true,
@@ -581,10 +578,10 @@ function buildDemoMockJs() {
                     data: {
                         source: 'release',
                         upstream_repo: 'XiGuaOhh/LiquidHome',
-                        current_version: '1.5.7',
-                        latest_version: '1.5.7',
-                        tag_name: 'v1.5.7',
-                        release_name: 'LiquidHome v1.5.7（静态演示）',
+                        current_version: '1.5.5',
+                        latest_version: '1.5.5',
+                        tag_name: 'v1.5.5',
+                        release_name: 'LiquidHome v1.5.5（静态演示）',
                         release_notes: '包含 Round 7 数据无损恢复、PHP 回滚事务回撤与历史头像/背景保护等全部修复。',
                         published_at: '2026-12-09T00:00:00Z',
                         html_url: 'https://github.com/XiGuaOhh/LiquidHome/releases',
@@ -647,7 +644,7 @@ function buildDemoMockJs() {
                         ],
                         counts: {
                             posts: posts.length, albums: albums.length,
-                            pending_wall: wall.filter((w) => w.status === 'pending' && !w.deleted).length,
+                            pending_wall: wall.filter((w) => w.status === 'pending').length,
                             unread_guest: gs.filter((g) => !g.read).length,
                             unread_msg: msgs.filter((m) => !m.read).length
                         },

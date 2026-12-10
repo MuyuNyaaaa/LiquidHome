@@ -27,13 +27,12 @@ try {
                 return $latest;
             }
             return [
-                'endpoint'              => $endpoint,
-                'revision'              => bin2hex(random_bytes(12)),
-                'enabled'               => false,
-                'use_cookie_for_tracks' => false,
-                'selected'              => [],
-                'catalog'               => [],
-                'tracks'                => [],
+                'endpoint' => $endpoint,
+                'revision' => bin2hex(random_bytes(12)),
+                'enabled'  => false,
+                'selected' => [],
+                'catalog'  => [],
+                'tracks'   => [],
             ];
         });
         unset($_SESSION['netease_qr']);
@@ -80,15 +79,14 @@ try {
                 throw new RuntimeException('关联设置已变更，请重新扫码。');
             }
             return [
-                'endpoint'              => $latest['endpoint'],
-                'revision'              => bin2hex(random_bytes(12)),
-                'cookie'                => $bound['cookie'],
-                'profile'               => $profile,
-                'enabled'               => false,
-                'use_cookie_for_tracks' => false,
-                'selected'              => [],
-                'catalog'               => [],
-                'tracks'                => [],
+                'endpoint' => $latest['endpoint'],
+                'revision' => bin2hex(random_bytes(12)),
+                'cookie'   => $bound['cookie'],
+                'profile'  => $profile,
+                'enabled'  => false,
+                'selected' => [],
+                'catalog'  => [],
+                'tracks'   => [],
             ];
         });
         unset($_SESSION['netease_qr']);
@@ -118,12 +116,10 @@ try {
         }
         $selected = array_values(array_unique(array_map('lh_nc_id', $body['selected'])));
         $enabled = $body['enabled'];
-        $hasUseCookieFlag = array_key_exists('use_cookie_for_tracks', $body) && is_bool($body['use_cookie_for_tracks']);
-        $useCookieForTracks = $hasUseCookieFlag ? $body['use_cookie_for_tracks'] : null;
         if ($enabled && empty(lh_public_content()['music_player']['enabled'])) {
             throw new InvalidArgumentException('请先在音乐设置中开启“启用音乐播放器”。');
         }
-        $state = lh_nc_update(static function (array $latest) use ($selected, $enabled, $useCookieForTracks): array {
+        $state = lh_nc_update(static function (array $latest) use ($selected, $enabled): array {
             if ($enabled && (empty($latest['cookie']) || !$selected)) {
                 throw new InvalidArgumentException('请先绑定账号并勾选至少一个歌单。');
             }
@@ -134,11 +130,7 @@ try {
             }
             $latest['selected'] = $selected;
             $latest['enabled'] = $enabled;
-            if ($useCookieForTracks !== null) {
-                $latest['use_cookie_for_tracks'] = $useCookieForTracks;
-            }
             $latest['tracks'] = [];
-            $latest['media'] = [];
             $latest['revision'] = bin2hex(random_bytes(12));
             return $latest;
         });
@@ -146,13 +138,12 @@ try {
     } elseif ($action === 'disconnect') {
         $state = lh_nc_update(static function (array $latest): array {
             return [
-                'endpoint'              => $latest['endpoint'] ?? '',
-                'revision'              => bin2hex(random_bytes(12)),
-                'enabled'               => false,
-                'use_cookie_for_tracks' => false,
-                'selected'              => [],
-                'catalog'               => [],
-                'tracks'                => [],
+                'endpoint' => $latest['endpoint'] ?? '',
+                'revision' => bin2hex(random_bytes(12)),
+                'enabled'  => false,
+                'selected' => [],
+                'catalog'  => [],
+                'tracks'   => [],
             ];
         });
         unset($_SESSION['netease_qr']);

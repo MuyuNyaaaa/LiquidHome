@@ -170,6 +170,7 @@ try {
             'title'       => lh_limit_str($title, 100),
             'description' => lh_limit_str(trim((string) ($album['description'] ?? '')), 300),
             'date'        => lh_limit_str(trim((string) ($album['date'] ?? '')), 30),
+            'confirm_view' => !empty($album['confirm_view']),
             'photos'      => $photos,
             'timeline'    => $timeline,
         ];

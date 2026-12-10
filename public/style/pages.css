@@ -599,3 +599,29 @@
 @media (prefers-reduced-motion: reduce) {
     .page-heading, .project-entry, .album-card, .gallery-view, .contact-panel { animation: none; }
 }
+
+/* ===== 相册确认查看（站点自定义功能） ===== */
+.album-confirm-tag { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; margin-right: 8px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; letter-spacing: .04em; color: #ffd9f2; background: rgba(255, 120, 200, .16); border: 1px solid rgba(255, 120, 200, .35); }
+body.album-gate-locked { overflow: hidden; }
+.album-gate { position: fixed; inset: 0; z-index: 2147483100; display: grid; place-items: center; padding: 24px; background: rgba(12, 7, 18, .72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.album-gate[hidden] { display: none; }
+.album-gate-panel { width: min(440px, 100%); padding: 26px 26px 22px; border-radius: 22px; background: linear-gradient(165deg, rgba(42, 27, 55, .97), rgba(22, 14, 30, .98)); border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 30px 80px rgba(0, 0, 0, .55); animation: albumGateIn .22s ease; }
+@keyframes albumGateIn { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+.album-gate-kicker { margin: 0 0 6px; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: rgba(255, 180, 230, .8); }
+.album-gate-title { margin: 0 0 8px; font-size: 20px; color: #fff; }
+.album-gate-desc { margin: 0; font-size: 14px; line-height: 1.7; color: rgba(255, 255, 255, .74); white-space: pre-wrap; }
+.album-gate-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
+.album-gate-btn { padding: 9px 18px; border-radius: 999px; font-size: 14px; cursor: pointer; color: #fff; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .18); }
+.album-gate-btn:hover { background: rgba(255, 255, 255, .14); }
+.album-gate-btn.is-primary { border: 0; background: linear-gradient(120deg, #ff8ecb, #a78bff); color: #1a0f22; font-weight: 600; }
+.gallery-desc { margin: 6px 0 0; font-size: 13.5px; line-height: 1.7; color: rgba(255, 255, 255, .62); white-space: pre-wrap; max-width: 70ch; }
+@media (max-width: 640px) { .album-gate-panel { padding: 22px 20px 18px; } .album-gate-title { font-size: 18px; } }
+
+/* 未确认相册：封面毛玻璃 */
+.album-card.is-gated .album-cover img,
+.album-card.is-gated .album-layer img { filter: blur(18px) saturate(1.25) brightness(.97); transform: scale(1.1); }
+.album-card.is-gated .album-cover::after { content: none; }
+.album-card.is-gated .album-cover:hover { transform: none; }
+.album-gate-veil { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: rgba(255, 255, 255, .05); backdrop-filter: blur(2px) saturate(1.05); -webkit-backdrop-filter: blur(2px) saturate(1.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .35); }
+.album-card:not(.is-gated) .album-gate-veil { display: none; }
+.album-gate-veil span { padding: 8px 16px; border-radius: 999px; font-size: 12.5px; letter-spacing: .06em; color: #6b4b7a; background: rgba(255, 255, 255, .78); border: 1px solid rgba(255, 255, 255, .95); box-shadow: 0 8px 20px rgba(60, 30, 70, .18); }

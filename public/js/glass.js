@@ -571,6 +571,25 @@
             delete input.dataset.dragging;
         });
     }
+    function bindVolume(input) {
+        if (!input || input.dataset.gVolBound) return;
+        var audio = mEl('musicAudio');
+        if (!audio) return;
+        input.dataset.gVolBound = '1';
+        function paint() {
+            var v = Math.round((audio.muted ? 0 : audio.volume) * 100);
+            input.value = String(v);
+            input.style.setProperty('--v', v + '%');
+        }
+        paint();
+        input.addEventListener('input', function () {
+            var v = Math.max(0, Math.min(100, Number(input.value) || 0));
+            audio.muted = false;
+            audio.volume = v / 100;
+            input.style.setProperty('--v', v + '%');
+        });
+        audio.addEventListener('volumechange', paint);
+    }
     function setCover(node, src) {
         var key = src || 'none';
         if (!node || node.dataset.key === key) return;
@@ -700,6 +719,7 @@
                 '<input class="g-range g-bar-seek" type="range" min="0" max="1000" value="0" aria-label="播放进度" data-seek>' +
             '</div>' +
             '<div class="g-bar-ctl">' + ctlButtons() +
+                '<span class="g-vol"><input class="g-range g-vol-range" type="range" min="0" max="100" step="1" value="50" aria-label="音量" data-vol></span>' +
                 '<button class="g-ctl g-bar-lib" type="button" data-act="library" aria-label="最近播放与曲库">' + icon(I2.history, '') + '</button>' +
             '</div>';
         document.body.appendChild(el);
@@ -709,6 +729,7 @@
             if (b) { e.stopPropagation(); handleAct(b); }
         });
         bindSeek($('[data-seek]', el));
+        bindVolume($('[data-vol]', el));
         var audio = mEl('musicAudio');
         if (audio) audio.addEventListener('play', function () { pushRecent(nowSong()); });
         onMusic(paintBar);
@@ -1769,7 +1790,32 @@
     /* ============================================================ HOME */
     var home = { alive: false, cleanups: [] };
     function on(target, type, fn, opts) { target.addEventListener(type, fn, opts); home.cleanups.push(function () { target.removeEventListener(type, fn, opts); }); }
-    function stopHome() { home.alive = false; home.cleanups.splice(0).forEach(function (fn) { try { fn(); } catch (e) {} }); }
+    function stopHome() { home.alive = false; home.cleanups.splice(0).forEach(function (fn) { try { fn(); } catch (e) {} }); var wx = document.getElementById('gWeather'); if (wx) wx.remove(); }
+
+    function loadWeatherCard() {
+        fetch('admin/weather-public.php', { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                var d = res && res.data;
+                var el = document.getElementById('gWeather');
+                if (!d || !d.enabled || !d.available) { if (el) el.remove(); return; }
+                if (!el) {
+                    el = document.createElement('aside');
+                    el.className = 'g-weather g-glass';
+                    el.id = 'gWeather';
+                    el.setAttribute('data-g-reveal', '');
+                    el.setAttribute('role', 'status');
+                    el.setAttribute('aria-label', '当地天气');
+                    document.body.appendChild(el);
+                }
+                var temp = (d.temp == null) ? '--' : (Math.round(Number(d.temp) * 10) / 10);
+                el.innerHTML = '<span class="g-weather-icon">' + esc(d.icon || '🌡️') + '</span>' +
+                    '<span class="g-weather-main"><b>' + temp + '°</b><small>' + esc(d.city || '') +
+                    (d.text ? ' · ' + esc(d.text) : '') + '</small></span>';
+                reveal(document.body);
+            })
+            .catch(function () {});
+    }
 
     function heroTitle() {
         var title = $('#gTitle');
@@ -2318,6 +2364,9 @@
             if (thumb && need <= 1000 && safeUrl(thumb, true)) return thumb;
             return photo.preview_url || photo.url;
         }
+        function albumConfirmed(id) {
+            try { return sessionStorage.getItem('lh-album-ok:' + id) === '1'; } catch (e) { return false; }
+        }
         function meaningful(caption) { caption = String(caption || '').trim(); return caption && !/^(photo_[a-f0-9]+|[a-f0-9]{24,}|\d{8,})$/i.test(caption) ? caption : ''; }
         getJson('admin/public-content.php?action=carousel').then(function (result) {
             if (!home.alive) return;
@@ -2328,8 +2377,11 @@
             if (data.order === 'random') for (var i = photos.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = photos[i]; photos[i] = photos[j]; photos[j] = t; }
             strip.innerHTML = photos.slice(0, 16).map(function (p) {
                 var label = meaningful(p.caption) || p.node_title || p.album_title || '照片';
-                return '<a class="g-shot" href="' + esc(p.link) + '" data-global-navigation draggable="false" aria-label="在照片墙查看：' + esc(label) + '">' +
-                    '<img src="' + esc(pick(p)) + '" alt="" loading="lazy" decoding="async" draggable="false"><figcaption>' + esc(label) + '</figcaption></a>';
+                var gated = !!p.confirm && !albumConfirmed(p.album_id);
+                return '<a class="g-shot' + (gated ? ' is-gated' : '') + '" href="' + esc(p.link) + '" data-global-navigation draggable="false" aria-label="在照片墙查看：' + esc(label) + '">' +
+                    '<img src="' + esc(pick(p)) + '" alt="" loading="lazy" decoding="async" draggable="false">' +
+                    (gated ? '<span class="g-shot-veil"><span>确认后查看</span></span>' : '') +
+                    '<figcaption>' + esc(label) + '</figcaption></a>';
             }).join('');
             autoAdvance(data.interval);
         }).catch(function () {
@@ -2354,6 +2406,7 @@
         liquid($('.g-me'), { radius: 999 });
         $$('.g-actions .g-btn:not(.g-btn-primary)').forEach(function (b) { liquid(b, { radius: 999 }); });
         photoStrip();
+        loadWeatherCard();
         contentPromise().then(renderContent).catch(function () { renderIntro(''); });
         if (vrc.data !== undefined) renderVrcHome(vrc.data);
         siteCalls();

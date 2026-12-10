@@ -20,8 +20,6 @@ try {
         lh_json_response(['success' => true, 'data' => lh_nc_public_song($id)]);
     }
     throw new InvalidArgumentException('不支持的音乐请求。');
-} catch (DomainException $e) {
-    lh_json_response(['success' => false, 'code' => 'TRACK_UNAVAILABLE', 'message' => $e->getMessage()], 422);
 } catch (InvalidArgumentException $e) {
     lh_json_response(['success' => false, 'message' => $e->getMessage()], 404);
 } catch (Throwable $e) {

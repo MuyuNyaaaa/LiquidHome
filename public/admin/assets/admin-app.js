@@ -195,6 +195,8 @@
             media: '音乐与状态联动',
             smtp: '邮件通知',
             security: '数据与安全',
+            weather: '天气预报',
+            ai: 'AI 翻译',
         };
 
         $('#lhNav').addEventListener('click', (e) => {
@@ -231,6 +233,8 @@
         try {
             if (sec === 'overview') await loadOverview();
             else if (sec === 'site') await loadSiteAndCarousel();
+            else if (sec === 'weather') await loadWeather();
+            else if (sec === 'ai') await loadAi();
             else if (sec === 'posts') await loadPosts();
             else if (sec === 'photos') await loadPhotos();
             else if (sec === 'interactions') await loadInteractions();
@@ -346,6 +350,8 @@
         $('#cSiteName').value = c.site_name || '';
         $('#cTitlePrefix').value = c.title_prefix || '';
         $('#cTitle').value = c.title || '';
+        $('#cMetaTitle').value = c.meta_title || '';
+        $('#cShareTitle').value = c.share_title || '';
         $('#cIntro').value = c.intro || '';
         state.introBlocks = Array.isArray(c.intro_blocks) ? structuredClone(c.intro_blocks) : [];
         renderBioBlocks();
@@ -906,6 +912,8 @@
                         site_name: $('#cSiteName').value.trim(),
                         title_prefix: $('#cTitlePrefix').value.trim(),
                         title: $('#cTitle').value.trim(),
+                        meta_title: $('#cMetaTitle').value.trim(),
+                        share_title: $('#cShareTitle').value.trim(),
                         intro: $('#cIntro').value,
                         intro_blocks: state.introBlocks,
                         icp_text: $('#cIcpText').value.trim(),
@@ -1031,13 +1039,26 @@
             e.target.closest('[data-proj-idx]').remove();
         });
         $('#saveProjectsBtn').addEventListener('click', async () => {
+            // 服务器会静默丢弃「缺名称」或「链接不是完整 http(s) 地址」的条目，这里先拦住
+            const problems = [];
+            $$('[data-proj-idx]', $('#projectsList')).forEach((row, i) => {
+                const title = $('.proj-title', row).value.trim();
+                const link = $('.proj-link', row).value.trim();
+                if (!title && !link) return;
+                if (!title) problems.push(`第 ${i + 1} 条缺少名称`);
+                let ok = false;
+                try { const u = new URL(link); ok = u.protocol === 'http:' || u.protocol === 'https:'; } catch (err) { ok = false; }
+                if (!ok) problems.push(`第 ${i + 1} 条的链接不是完整网址（要 https:// 开头）`);
+            });
+            if (problems.length) { toast(problems.join('；'), true); return; }
+            const friendsOn = $('#projSectionEnabled') ? $('#projSectionEnabled').checked : true;
+            const prevMs = (state.content && state.content.module_switches) || {};
+            const sent = collectProjects();
             try {
-                const friendsOn = $('#projSectionEnabled') ? $('#projSectionEnabled').checked : true;
-                const prevMs = (state.content && state.content.module_switches) || {};
-                await request('api.php?action=save_content', {
+                const res = await request('api.php?action=save_content', {
                     method: 'POST',
                     json: {
-                        projects: collectProjects(),
+                        projects: sent,
                         module_switches: { ...prevMs, friends: friendsOn },
                         contact: {
                             qq: $('#ctQq').value.trim(),
@@ -1051,8 +1072,16 @@
                         },
                     },
                 });
+                const saved = res && res.data && Array.isArray(res.data.projects) ? res.data.projects : null;
+                if (saved) {
+                    renderProjects(saved);
+                    const dropped = sent.length - saved.length;
+                    if (dropped > 0) toast(`只保存了 ${saved.length} 条，服务器丢弃了 ${dropped} 条无效友链`, true);
+                    else toast(saved.length ? `已保存 ${saved.length} 条友链` : '已清空友链');
+                } else {
+                    toast('友链与联系方式已保存');
+                }
                 if ($('#mFriendsEnabled')) $('#mFriendsEnabled').checked = friendsOn;
-                toast('友链与联系方式已保存');
             } catch (e) { toast(e.message, true); }
         });
 
@@ -1672,7 +1701,7 @@
                                 <strong style="font-size:15px;">${esc(album.title || '未命名相册')}</strong>
                                 ${album.date ? `<span class="lh-badge">${esc(album.date)}</span>` : ''}
                                 <span class="lh-badge lh-badge-accent">${allPhotos.length} 张</span>
-                                <span class="lh-badge">${nodes.length} 节点</span>
+                                <span class="lh-badge">${nodes.length} 节点</span>${album.confirm_view ? '<span class="lh-badge">需确认</span>' : ''}
                             </div>
                             ${album.description ? `<div style="font-size:12.5px;color:var(--g-text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(album.description)}</div>` : ''}
                         </div>
@@ -1689,8 +1718,9 @@
                     <div class="lh-grid-3">
                         <div class="lh-field" style="margin:0;"><label>相册标题</label><input class="lh-input alb-title" placeholder="相册标题" value="${esc(album.title)}"></div>
                         <div class="lh-field" style="margin:0;"><label>相册日期</label><input class="lh-input alb-date" placeholder="例如 2026.12" value="${esc(album.date || '')}"></div>
-                        <div class="lh-field" style="margin:0;"><label>相册简介</label><input class="lh-input alb-desc" placeholder="相册简介（可选）" value="${esc(album.description || '')}"></div>
+                        <div class="lh-field" style="margin:0;"><label>相册简介 / 确认说明</label><textarea class="lh-input alb-desc" rows="2" style="height:auto;min-height:64px;resize:vertical;" placeholder="显示在相册卡片上；开启确认查看时作为提示语">${esc(album.description || '')}</textarea></div>
                     </div>
+                    <label class="lh-switch" style="margin:12px 0 4px;"><input type="checkbox" class="alb-confirm" ${album.confirm_view ? 'checked' : ''}><span>查看前需要确认（前台先显示上面的说明，点确认后才展示照片）</span></label>
 
                     <div class="lh-row" style="justify-content:space-between;">
                         <strong style="font-size:14px;">时间线节点（${nodes.length} 个）</strong>
@@ -1747,7 +1777,7 @@
 
     function bindPhotoEvents() {
         $('#newAlbumBtn').addEventListener('click', () => {
-            state.albums.unshift({ id: genClientId('album'), title: '新相册', date: '', description: '', photos: [], timeline: [] });
+            state.albums.unshift({ id: genClientId('album'), title: '新相册', date: '', description: '', confirm_view: false, photos: [], timeline: [] });
             const shifted = new Set([0]);
             state.albumOpen.forEach((idx) => shifted.add(idx + 1));
             state.albumOpen = shifted;
@@ -1983,6 +2013,7 @@
             if (e.target.classList.contains('alb-title')) state.albums[ai].title = e.target.value;
             if (e.target.classList.contains('alb-date')) state.albums[ai].date = e.target.value;
             if (e.target.classList.contains('alb-desc')) state.albums[ai].description = e.target.value;
+            if (e.target.classList.contains('alb-confirm')) state.albums[ai].confirm_view = e.target.checked;
             if (e.target.classList.contains('ph-caption')) {
                 const pi = parseInt(e.target.closest('[data-photo-idx]').getAttribute('data-photo-idx'), 10);
                 state.albums[ai].photos[pi].caption = e.target.value;
@@ -2202,7 +2233,8 @@
                     ${item.visibility === 'public' && item.status !== 'approved' ? '<button type="button" class="lh-btn lh-btn-sm lh-btn-primary wall-approve">通过公开</button>' : ''}
                     ${item.status !== 'rejected' ? '<button type="button" class="lh-btn lh-btn-sm wall-reject">隐藏</button>' : ''}
                     <button type="button" class="lh-btn lh-btn-sm wall-pin">${item.pinned ? '取消置顶' : '置顶'}</button>
-                    <button type="button" class="lh-btn lh-btn-sm wall-reply">回复</button>
+                    <button type="button" class="lh-btn lh-btn-sm wall-reply">${item.reply ? '改回复' : '回复'}</button>
+                    ${item.reply ? '<button type="button" class="lh-btn lh-btn-sm lh-btn-danger wall-clear-reply">清空回复</button>' : ''}
                     <button type="button" class="lh-btn lh-btn-sm lh-btn-danger wall-del">移除</button>
                 </div>
             </div>
@@ -2292,9 +2324,13 @@
                     if (!confirm('确定移除这条留言？')) return;
                     await request('community.php?action=moderate', { method: 'POST', json: { id, deleted: true } });
                 } else if (e.target.classList.contains('wall-reply')) {
-                    const reply = prompt('输入站长回复内容：');
+                    const current = state.wall.find((w) => w.id === id);
+                    const reply = prompt('输入站长回复内容（留空并确定 = 删除回复）：', (current && current.reply) || '');
                     if (reply === null) return;
                     await request('community.php?action=moderate', { method: 'POST', json: { id, reply } });
+                } else if (e.target.classList.contains('wall-clear-reply')) {
+                    if (!confirm('确定删除这条留言的站长回复？')) return;
+                    await request('community.php?action=moderate', { method: 'POST', json: { id, reply: '' } });
                 } else {
                     return;
                 }
@@ -2939,7 +2975,7 @@
         if (!st) return;
 
         const isCf = st.runtime === 'cloudflare';
-        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.7')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'XiGuaOhh/LiquidHome')}</code>`;
+        $('#updaterEnvSummary').innerHTML = `当前版本：<strong>v${esc(st.current_version || '1.5.6')}</strong> &nbsp;|&nbsp; 运行模式：<strong>${isCf ? 'Cloudflare 无服务器模式' : 'PHP 服务器模式'}</strong> &nbsp;|&nbsp; 上游仓库：<code>${esc(st.upstream_repo || 'MuyuNyaaaa/LiquidHome')}</code>`;
 
         $('#updaterCfBox').hidden = !isCf;
         $('#updaterPhpBox').hidden = isCf;
@@ -2985,65 +3021,20 @@
     function renderUpdaterCheckResult() {
         const chk = updaterState.check;
         if (!chk) return;
-        const banner = $('#updaterAdvisoryBanner');
-        const pendingBox = $('#updaterPendingList');
         const safeLink = safeGithubUrl(chk.html_url);
-        const safeCompare = safeGithubUrl(chk.compare_url);
         const linkHtml = safeLink ? `<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">在 GitHub 查看 ↗</a>` : '';
-        const compareHtml = safeCompare ? `<a href="${esc(safeCompare)}" target="_blank" rel="noopener noreferrer">对比源码差异 ↗</a>` : '';
-
-        if (chk.advisory) {
-            const lvl = chk.update_level || 'normal';
-            const styleMap = {
-                security: 'background:rgba(220,38,38,.12);border:1px solid rgba(220,38,38,.38);color:#991b1b;',
-                important: 'background:rgba(217,119,6,.12);border:1px solid rgba(217,119,6,.36);color:#92400e;',
-                normal: 'background:rgba(37,99,235,.10);border:1px solid rgba(37,99,235,.28);color:#1e40af;',
-            };
-            banner.setAttribute('style', `${styleMap[lvl] || styleMap.normal}padding:10px 14px;border-radius:12px;margin-bottom:12px;font-size:13px;line-height:1.6;font-weight:600;`);
-            banner.textContent = chk.advisory;
-            banner.hidden = false;
-        } else {
-            banner.hidden = true;
-            banner.textContent = '';
-        }
-
         if (chk.source === 'main-branch') {
             $('#updaterCheckTitle').innerHTML = `当前跟踪上游 main 分支（最新提交：<code>${esc(chk.commit_short || '')}</code>）`;
             $('#updaterCheckMeta').innerHTML = `<span>本地版本：v${esc(chk.current_version || '')}</span><span>提交时间：${esc(chk.published_at || '')}</span>${linkHtml ? `<span>${linkHtml}</span>` : ''}`;
             $('#updaterCheckNotes').textContent = chk.release_notes || '上游尚未发布正式 Release Tag；如使用 Cloudflare 模式，可直接点击下方按钮同步 main 分支最新改进。';
-            pendingBox.innerHTML = '';
             return;
         }
         const badge = chk.has_update
             ? `<span style="color:#15803d;font-weight:600;">发现新版本 ${esc(chk.tag_name || chk.latest_version || '')}</span>`
             : `<span style="color:#4b5563;">当前已是最新正式版本（${esc(chk.tag_name || '')}）</span>`;
         $('#updaterCheckTitle').innerHTML = `${badge} — ${esc(chk.release_name || '')}`;
-        $('#updaterCheckMeta').innerHTML = `<span>当前：v${esc(chk.current_version || '')}</span><span>发布时间：${esc(chk.published_at || '')}</span><span>完整性校验：${chk.has_checksum ? '✅ SHA256SUMS.txt' : '无'}</span>${compareHtml ? `<span>${compareHtml}</span>` : ''}${linkHtml ? `<span>${linkHtml}</span>` : ''}`;
-
-        const pending = Array.isArray(chk.pending_releases) ? chk.pending_releases : [];
-        if (chk.has_update && pending.length > 0) {
-            $('#updaterCheckNotes').textContent = `从当前 v${chk.current_version || ''} 升级到 ${chk.tag_name || ''} 共包含以下 ${pending.length} 个版本的改动报告：`;
-            const tagBadge = {
-                security: '<span style="display:inline-block;padding:1px 7px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:700;">安全修复</span>',
-                important: '<span style="display:inline-block;padding:1px 7px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:11px;font-weight:700;">重要更新</span>',
-                normal: '<span style="display:inline-block;padding:1px 7px;border-radius:999px;background:#e0e7ff;color:#3730a3;font-size:11px;font-weight:700;">常规更新</span>',
-            };
-            pendingBox.innerHTML = pending.map((rel) => {
-                const relUrl = safeGithubUrl(rel.html_url);
-                return `
-                    <div style="padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.35);border:1px solid rgba(15,23,42,.1);">
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-                            <strong style="font-size:13.5px;">${esc(rel.name || rel.tag_name || '')} ${tagBadge[rel.level] || tagBadge.normal}</strong>
-                            <span class="lh-muted" style="font-size:12px;">${esc(rel.published_at || '')}${relUrl ? ` · <a href="${esc(relUrl)}" target="_blank" rel="noopener noreferrer">详情 ↗</a>` : ''}</span>
-                        </div>
-                        <div style="white-space:pre-wrap;font-size:12.5px;line-height:1.6;">${esc(rel.notes || '无详细文字说明')}</div>
-                    </div>
-                `;
-            }).join('');
-        } else {
-            $('#updaterCheckNotes').textContent = chk.release_notes || '无额外更新说明。';
-            pendingBox.innerHTML = '';
-        }
+        $('#updaterCheckMeta').innerHTML = `<span>当前：v${esc(chk.current_version || '')}</span><span>发布时间：${esc(chk.published_at || '')}</span><span>完整性校验：${chk.has_checksum ? '✅ SHA256SUMS.txt' : '无'}</span>${linkHtml ? `<span>${linkHtml}</span>` : ''}`;
+        $('#updaterCheckNotes').textContent = chk.release_notes || '无额外更新说明。';
     }
 
     function renderCfDeployRuns() {
@@ -3061,14 +3052,8 @@
         }
         box.innerHTML = runs.map((r) => {
             const safeLink = safeGithubUrl(r.html_url);
-            const deployStepDone = r.deploy_step_conclusion === 'success';
-            const deployStepSkipped = r.deploy_step_conclusion === 'skipped';
             const stateLabel = r.status === 'completed'
-                ? (deployStepSkipped
-                    ? '⚠️ 未实际部署（部署步骤已跳过）'
-                    : (r.conclusion === 'success' && (!r.deploy_step_conclusion || deployStepDone)
-                        ? '✅ 部署成功'
-                        : `❌ 结束 (${esc(r.deploy_step_conclusion || r.conclusion || 'unknown')})`))
+                ? (r.conclusion === 'success' ? '✅ 部署成功' : `❌ 结束 (${esc(r.conclusion || 'unknown')})`)
                 : `⏳ 进行中 (${esc(r.status || 'queued')})`;
             return `
                 <div class="lh-item">
@@ -3090,18 +3075,13 @@
         }
     }
 
-    async function loadDeployRuns(runId = '') {
-        const qs = runId ? `updater.php?action=deploy_status&run_id=${encodeURIComponent(String(runId))}` : 'updater.php?action=deploy_status';
-        const res = await request(qs);
+    async function loadDeployRuns() {
+        const res = await request('updater.php?action=deploy_status');
         if (res.data && Array.isArray(res.data.runs)) {
             updaterState.deployRuns = res.data.runs;
-            if (res.data.tracked_run) {
-                const idx = updaterState.deployRuns.findIndex((x) => String(x.id) === String(res.data.tracked_run.id));
-                if (idx >= 0) updaterState.deployRuns[idx] = res.data.tracked_run;
-            }
             renderCfDeployRuns();
         }
-        return res.data || { runs: [], tracked_run: null };
+        return res.data?.runs || [];
     }
 
     function stopDeployPolling() {
@@ -3111,49 +3091,22 @@
         }
     }
 
-    function startDeployPolling(workflowRunId = 0, prevRunId = 0, dispatchedAt = '') {
+    function startDeployPolling() {
         stopDeployPolling();
         let attempts = 0;
-        const lockedRunId = workflowRunId ? String(workflowRunId) : '';
-        let targetRunId = lockedRunId;
         updaterState.pollTimer = setInterval(async () => {
             attempts++;
             try {
-                const data = await loadDeployRuns(targetRunId);
-                const runs = Array.isArray(data.runs) ? data.runs : [];
-                if (!targetRunId) {
-                    const matched = runs.find((r) => {
-                        if (r.event !== 'workflow_dispatch') return false;
-                        if (prevRunId && Number(r.id) > Number(prevRunId)) return true;
-                        if (dispatchedAt && r.created_at) {
-                            return Date.parse(r.created_at) >= (Date.parse(dispatchedAt) - 10000);
-                        }
-                        return false;
-                    });
-                    if (matched && matched.id) {
-                        targetRunId = String(matched.id);
-                    }
-                }
-                const tracked = targetRunId
-                    ? ((data.tracked_run && String(data.tracked_run.id) === targetRunId)
-                        ? data.tracked_run
-                        : runs.find((r) => String(r.id) === targetRunId))
-                    : null;
-                if (tracked && tracked.status === 'completed') {
+                const runs = await loadDeployRuns();
+                const latest = runs[0];
+                if (latest && latest.status === 'completed' && attempts >= 2) {
                     stopDeployPolling();
-                    if (tracked.deploy_step_conclusion === 'skipped') {
-                        toast('工作流已运行结束，但 Deploy Worker with Wrangler 步骤被跳过，请检查 Actions Secret 是否已配置 CLOUDFLARE_API_TOKEN。', true);
-                    } else if (tracked.conclusion === 'success' && tracked.deploy_step_conclusion === 'success') {
-                        toast('Cloudflare 云端自动部署已实际完成！刷新页面即可生效。');
-                    } else {
-                        toast(`部署工作流未成功完成（${tracked.deploy_step_conclusion || tracked.conclusion || 'unknown'}），请查看 GitHub Actions 日志。`, true);
-                    }
+                    toast(latest.conclusion === 'success' ? 'Cloudflare 云端自动部署已完成！刷新页面即可生效。' : `部署工作流已结束：${latest.conclusion || 'unknown'}`, latest.conclusion !== 'success');
                     return;
                 }
             } catch {}
-            if (attempts >= 36) {
+            if (attempts >= 24) {
                 stopDeployPolling();
-                toast('部署轮询已超时，请点击「刷新部署工作流进度」或前往 GitHub Actions 查看结果。', true);
             }
         }, 5000);
     }
@@ -3313,49 +3266,22 @@
         $('#refreshUpdaterBtn').addEventListener('click', () => {
             loadUpdaterStatus().then(() => toast('更新器状态已刷新')).catch((e) => toast(e.message, true));
         });
-        $('#updaterQuickBackupBtn').addEventListener('click', async () => {
-            const btn = $('#updaterQuickBackupBtn');
-            btn.disabled = true;
-            btn.textContent = '备份生成中...';
-            try {
-                const res = await request('api.php?action=export_backup', {
-                    method: 'POST',
-                    json: { note: '在线更新前内容备份' },
-                });
-                const fn = res.data?.filename || '';
-                const safeFile = /^[a-zA-Z0-9_.-]+$/.test(fn) ? fn : '';
-                $('#updaterQuickBackupHint').innerHTML = safeFile
-                    ? `✅ 已生成内容 JSON 备份（不含媒体文件）<code>${esc(safeFile)}</code> —— <a href="api.php?action=download_backup&file=${encodeURIComponent(safeFile)}" target="_blank" rel="noopener noreferrer">点击立即下载到本地 ↗</a>`
-                    : '✅ 已生成内容 JSON 备份（可在「内容 JSON 备份与恢复」中下载）。';
-                toast('更新前内容 JSON 备份已生成');
-                loadSecurity().catch(() => {});
-            } catch (e) {
-                toast(e.message, true);
-            } finally {
-                btn.disabled = false;
-                btn.textContent = '一键生成内容 JSON 备份';
-            }
-        });
         $('#checkUpdateBtn').addEventListener('click', async () => {
             const btn = $('#checkUpdateBtn');
             btn.disabled = true;
             btn.textContent = '检查中...';
-            $('#updaterAdvisoryBanner').hidden = true;
-            $('#updaterCheckTitle').innerHTML = '正在连接上游检查最新版本与变更报告...';
+            $('#updaterCheckTitle').innerHTML = '正在连接上游检查最新版本...';
             $('#updaterCheckMeta').innerHTML = '';
             $('#updaterCheckNotes').textContent = '';
-            $('#updaterPendingList').innerHTML = '';
             try {
                 const res = await request('updater.php?action=check');
                 updaterState.check = res.data || null;
                 renderUpdaterCheckResult();
                 toast('已完成上游版本检查');
             } catch (e) {
-                $('#updaterAdvisoryBanner').hidden = true;
                 $('#updaterCheckTitle').innerHTML = `<span style="color:#b91c1c;font-weight:600;">检查失败：${esc(e.message || '请求异常')}</span>`;
                 $('#updaterCheckMeta').innerHTML = '';
                 $('#updaterCheckNotes').textContent = '若提示 GitHub API 请求达到限额，在 Worker 中配置 GITHUB_UPDATE_TOKEN 后即可解除匿名限流。';
-                $('#updaterPendingList').innerHTML = '';
                 toast(e.message, true);
             } finally {
                 btn.disabled = false;
@@ -3375,8 +3301,8 @@
                 });
                 $('#updaterPassInput').value = '';
                 toast(res.message);
-                await loadDeployRuns(res.data?.workflow_run_id || '').catch(() => {});
-                startDeployPolling(res.data?.workflow_run_id || 0, res.data?.prev_run_id || 0, res.data?.dispatched_at || '');
+                await loadDeployRuns().catch(() => {});
+                startDeployPolling();
             } catch (e) {
                 toast(e.message, true);
             } finally {
@@ -3461,6 +3387,150 @@
         });
     }
 
+    // ---------- 天气预报 ----------
+    let wxState = { lat: null, lon: null };
+
+    function wxSetCoords(lat, lon) {
+        wxState.lat = (lat == null || lat === '') ? null : Number(lat);
+        wxState.lon = (lon == null || lon === '') ? null : Number(lon);
+        const el = $('#wxCoords');
+        if (!el) return;
+        el.textContent = (wxState.lat != null && wxState.lon != null)
+            ? `坐标：${Number(wxState.lat).toFixed(3)}, ${Number(wxState.lon).toFixed(3)}`
+            : '尚未设置坐标';
+    }
+
+    function wxRenderPreview(weather) {
+        const box = $('#wxPreview');
+        if (!box) return;
+        const data = weather && weather.ok ? weather.data : null;
+        if (!data) { box.hidden = true; return; }
+        const temp = data.temp == null ? '--' : Math.round(data.temp) + '°C';
+        box.hidden = false;
+        box.textContent = `${data.icon || ''} ${temp} · ${data.text || ''} · 湿度 ${data.humidity ?? '--'}% · 风速 ${data.wind ?? '--'} km/h`;
+    }
+
+    function wxRenderResults(list) {
+        const wrap = $('#wxResults');
+        if (!wrap) return;
+        if (!Array.isArray(list) || !list.length) {
+            wrap.innerHTML = '<div class="lh-empty" style="flex:1;">没有匹配的城市，试试换个写法</div>';
+            return;
+        }
+        wrap.innerHTML = list.map((r, i) => `<button type="button" class="lh-btn lh-btn-sm wx-pick" data-i="${i}">${esc(r.label)}</button>`).join('');
+        $$('.wx-pick', wrap).forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const r = list[Number(btn.getAttribute('data-i'))];
+                $('#wxCity').value = r.name;
+                wxSetCoords(r.lat, r.lon);
+                toast(`已选择：${r.label}`);
+            });
+        });
+    }
+
+    async function loadWeather() {
+        try {
+            const res = await request('weather.php?action=state');
+            const data = res.data || {};
+            const cfg = data.config || {};
+            $('#wxEnabled').checked = !!cfg.enabled;
+            $('#wxCity').value = cfg.city || '';
+            wxSetCoords(cfg.lat, cfg.lon);
+            wxRenderPreview(data.weather);
+        } catch (e) { toast(e.message, true); }
+    }
+
+    function bindWeather() {
+        $('#wxSearchBtn').addEventListener('click', async () => {
+            const q = $('#wxQuery').value.trim();
+            if (!q) return toast('先输入城市名', true);
+            try {
+                const res = await request('weather.php', { method: 'POST', json: { action: 'search', query: q } });
+                wxRenderResults(res.data);
+            } catch (e) { toast(e.message, true); }
+        });
+        $('#wxLocateBtn').addEventListener('click', () => {
+            if (!navigator.geolocation) return toast('浏览器不支持定位', true);
+            toast('正在请求定位权限…');
+            navigator.geolocation.getCurrentPosition(async (pos) => {
+                try {
+                    const lat = pos.coords.latitude;
+                    const lon = pos.coords.longitude;
+                    const res = await request('weather.php', { method: 'POST', json: { action: 'locate', lat, lon } });
+                    const d = res.data || {};
+                    if (d.city) $('#wxCity').value = d.city;
+                    wxSetCoords(lat, lon);
+                    toast(d.label ? `已定位：${d.label}` : '已获取坐标');
+                } catch (e) { toast(e.message, true); }
+            }, () => toast('定位失败或被拒绝，可手动搜索城市', true), { timeout: 8000, maximumAge: 60000 });
+        });
+        $('#wxTestBtn').addEventListener('click', async () => {
+            try {
+                const res = await request('weather.php', { method: 'POST', json: { action: 'test' } });
+                wxRenderPreview(res.data);
+                toast(res.success ? '天气已刷新' : '暂未获取到天气', !res.success);
+            } catch (e) { toast(e.message, true); }
+        });
+        $('#wxSaveBtn').addEventListener('click', async () => {
+            try {
+                await request('weather.php', {
+                    method: 'POST',
+                    json: {
+                        action: 'save',
+                        enabled: $('#wxEnabled').checked,
+                        city: $('#wxCity').value.trim(),
+                        lat: wxState.lat,
+                        lon: wxState.lon,
+                    },
+                });
+                toast('天气设置已保存');
+                await loadWeather();
+            } catch (e) { toast(e.message, true); }
+        });
+    }
+
+    // ---------- AI 翻译 ----------
+    async function loadAi() {
+        try {
+            const res = await request('ai.php');
+            const d = res.data || {};
+            $('#aiEnabled').checked = !!d.enabled;
+            $('#aiBaseUrl').value = d.base_url || '';
+            $('#aiModel').value = d.model || '';
+            $('#aiKey').value = '';
+            $('#aiKey').placeholder = d.has_key ? '已保存（留空不修改）' : 'sk-...';
+            $('#aiStatus').textContent = d.available
+                ? '已接入，切换语言时由 AI 翻译剩余文字'
+                : (d.enabled ? '已开启，但配置不完整' : '未接入，使用内置词典');
+        } catch (e) { toast(e.message, true); }
+    }
+
+    function bindAi() {
+        $('#aiSaveBtn').addEventListener('click', async () => {
+            try {
+                const res = await request('ai.php', {
+                    method: 'POST',
+                    json: {
+                        action: 'save',
+                        enabled: $('#aiEnabled').checked,
+                        base_url: $('#aiBaseUrl').value.trim(),
+                        model: $('#aiModel').value.trim(),
+                        api_key: $('#aiKey').value.trim(),
+                        keep_key: true,
+                    },
+                });
+                toast(res.message || '已保存');
+                await loadAi();
+            } catch (e) { toast(e.message, true); }
+        });
+        $('#aiTestBtn').addEventListener('click', async () => {
+            try {
+                const res = await request('ai.php', { method: 'POST', json: { action: 'test' } });
+                toast(res.message || (res.success ? '接口可用' : '接口调用失败'), !res.success);
+            } catch (e) { toast(e.message, true); }
+        });
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         initChrome();
         bindSiteEvents();
@@ -3470,6 +3540,8 @@
         bindMediaEvents();
         bindSmtpEvents();
         bindSecurityEvents();
+        bindWeather();
+        bindAi();
         loadOverview().catch((e) => toast(e.message, true));
     });
 })();

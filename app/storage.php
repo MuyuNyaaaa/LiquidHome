@@ -24,6 +24,10 @@ function lh_storage_files(): array
         'limits'         => 'feature_limits.json',
         'vrc_status'     => 'vrc_status.json',
         'netease'        => 'netease.json',
+        'weather'        => 'weather.json',
+        'weather_cache'  => 'weather_cache.json',
+        'ai'             => 'ai.json',
+        'ai_cache'       => 'ai_cache.json',
     ];
 }
 

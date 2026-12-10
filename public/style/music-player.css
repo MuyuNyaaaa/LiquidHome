@@ -492,3 +492,30 @@
         width: calc(100vw - 16px);
     }
 }
+
+/* 音量滑条：桌面端常驻显示（站点自定义） */
+@media (min-width: 760px) {
+    .music-volume-control { gap: 6px; }
+    .music-volume-popover {
+        position: static;
+        width: auto;
+        height: auto;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        opacity: 1;
+        pointer-events: auto;
+        transform: none;
+        z-index: auto;
+    }
+    .music-volume-control.open .music-volume-popover { transform: none; }
+    .music-volume-slider {
+        width: 96px;
+        height: 4px;
+        transform: none;
+    }
+}

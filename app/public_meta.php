@@ -98,7 +98,14 @@ function lh_render_public_html_with_meta(string $htmlFile, string $pageKind = 'h
         $siteName = 'LiquidHome';
     }
 
-    $title = $siteName;
+    $tabTitle = trim((string) ($content['meta_title'] ?? ''));
+    if ($tabTitle === '') {
+        $tabTitle = $siteName;
+    }
+    $shareTitle = trim((string) ($content['share_title'] ?? ''));
+    if ($shareTitle === '') {
+        $shareTitle = $tabTitle;
+    }
     $description = lh_extract_site_description($content, '个人主页 · 动态、照片与日常记录');
     $isHome = $pageKind === 'home';
 
@@ -114,7 +121,8 @@ function lh_render_public_html_with_meta(string $htmlFile, string $pageKind = 'h
     }
     $canonicalUrl = $origin !== '' ? ($origin . $reqPath) : $reqPath;
 
-    $safeTitle = lh_escape($title);
+    $safeTabTitle = lh_escape($tabTitle);
+    $safeShareTitle = lh_escape($shareTitle);
     $safeDesc = lh_escape($description);
     $safeSite = lh_escape($siteName);
     $safeImg = lh_escape($shareImage);
@@ -138,17 +146,17 @@ function lh_render_public_html_with_meta(string $htmlFile, string $pageKind = 'h
     $html = (string) preg_replace_callback('/<meta\b[^>]*name="description"[^>]*>/i', static fn(): string => '<meta name="description" content="' . $safeDesc . '">', $html, 1);
 
     $shareBlock = implode("\n", [
-        '<title>' . $safeTitle . '</title>',
-        '    <meta itemprop="name" content="' . $safeTitle . '">',
+        '<title>' . $safeTabTitle . '</title>',
+        '    <meta itemprop="name" content="' . $safeShareTitle . '">',
         '    <meta itemprop="description" content="' . $safeDesc . '">',
         '    <meta itemprop="image" content="' . $safeImg . '">',
-        '    <meta property="og:title" content="' . $safeTitle . '">',
+        '    <meta property="og:title" content="' . $safeShareTitle . '">',
         '    <meta property="og:description" content="' . $safeDesc . '">',
         '    <meta property="og:type" content="website">',
         '    <meta property="og:url" content="' . $safeUrl . '">',
         '    <meta property="og:image" content="' . $safeImg . '">',
         '    <meta name="twitter:card" content="summary">',
-        '    <meta name="twitter:title" content="' . $safeTitle . '">',
+        '    <meta name="twitter:title" content="' . $safeShareTitle . '">',
         '    <meta name="twitter:description" content="' . $safeDesc . '">',
         '    <meta name="twitter:image" content="' . $safeImg . '">',
     ]);

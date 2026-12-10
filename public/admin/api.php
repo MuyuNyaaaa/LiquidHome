@@ -399,7 +399,7 @@ try {
             $oldBgToClean = '';
             $updated = lh_update('content', static function (array $current) use ($body, &$oldBgToClean): array {
                 $base = array_replace_recursive(lh_default_content(), $current);
-                foreach (['site_name' => 60, 'title_prefix' => 60, 'title' => 100, 'icp_text' => 120] as $k => $lim) {
+                foreach (['site_name' => 60, 'title_prefix' => 60, 'title' => 100, 'meta_title' => 100, 'share_title' => 100, 'icp_text' => 120] as $k => $lim) {
                     if (isset($body[$k])) {
                         $base[$k] = lh_limit_str(trim((string) $body[$k]), $lim);
                     }

@@ -4,7 +4,11 @@
     window.__communityReady = true;
     function init() {
         var form = document.getElementById('wallForm');
-        if (!form || form.dataset.ready === '1') return;
+        if (!form) return;
+        if (form.dataset.ready === '1') {
+            if (typeof form.__wallReload === 'function') form.__wallReload();
+            return;
+        }
         form.dataset.ready = '1';
         var feed = document.getElementById('wallFeed');
         var status = document.getElementById('wallStatus');
@@ -101,6 +105,21 @@
             });
         });
         document.getElementById('wallRefresh').addEventListener('click', load);
+        form.__wallReload = load;
+        // 后台改完回到这个页面（含浏览器前进/后退缓存、切回标签页）时重新拉最新留言
+        if (!window.__wallVisibilityBound) {
+            window.__wallVisibilityBound = true;
+            window.addEventListener('pageshow', function (event) {
+                if (!event.persisted) return;
+                var f = document.getElementById('wallForm');
+                if (f && typeof f.__wallReload === 'function') f.__wallReload();
+            });
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) return;
+                var f = document.getElementById('wallForm');
+                if (f && typeof f.__wallReload === 'function') f.__wallReload();
+            });
+        }
         load();
     }
     document.addEventListener('globalpagechange', init);

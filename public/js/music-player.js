@@ -51,8 +51,6 @@
     var restoreListener = null;
     var statusMessage = '';
     var playMode = 'list';
-    var unavailableTrackIds = {};
-    var consecutiveUnavailable = 0;
 
     audio.volume = DEFAULT_VOLUME;
 
@@ -126,15 +124,7 @@
         var controller = new AbortController(); var timer = setTimeout(function () { controller.abort(); }, timeout || 22000);
         var url = 'admin/netease-public.php?action=' + action + (id ? '&id=' + encodeURIComponent(id) : '');
         return fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: controller.signal }).then(function (response) {
-            return response.json().then(function (result) {
-                if (!response.ok || !result.success) {
-                    var err = new Error((result && result.message) || '网易云暂不可用');
-                    err.status = response.status;
-                    err.code = (result && result.code) || '';
-                    throw err;
-                }
-                return result.data;
-            });
+            return response.json().then(function (result) { if (!response.ok || !result.success) throw new Error(result.message || '网易云暂不可用'); return result.data; });
         }).finally(function () { clearTimeout(timer); });
     }
     // NetEase first on every visit; the local songs are only the fallback when NetEase can't be
@@ -142,8 +132,6 @@
     function initialPlaylist(config) {
         localPlaylist = normalizePlaylist(config.playlist);
         restoredState = readPlayerState();
-        unavailableTrackIds = {};
-        consecutiveUnavailable = 0;
         return remoteData('catalog', '', 10000).then(function (data) {
             if (!data.enabled || !Array.isArray(data.playlists) || !data.playlists.length) return localPlaylist;
             remoteAlbums = data.playlists;
@@ -164,7 +152,6 @@
             if (request !== albumRequest) return false;
             var wasPlaying = isPlaying;
             playRequest++; playPending = false; audio.pause(); restoredState = null;
-            unavailableTrackIds = {}; consecutiveUnavailable = 0; neteaseFailures = 0;
             albumId = id; playlist = normalizePlaylist(data.tracks); plIdx = -1; loadSong('init'); savePlayerState(true);
             document.dispatchEvent(new CustomEvent('sitemusicplaylistchange'));
             musicStatus(data.stale ? '正在显示上次同步的歌单。' : data.truncated ? '歌单较大，当前展示前 2000 首。' : '');
@@ -261,22 +248,9 @@
             return;
         }
 
-        if (direction === 'next' || direction === 'prev') {
-            var step = direction === 'next' ? 1 : -1;
-            var attempts = 0;
-            do {
-                plIdx = (plIdx + step + playlist.length) % playlist.length;
-                attempts++;
-            } while (
-                albumId !== 'local'
-                && attempts < playlist.length
-                && playlist[plIdx]
-                && playlist[plIdx].id
-                && unavailableTrackIds[playlist[plIdx].id]
-            );
-        } else if (plIdx < 0) {
-            plIdx = 0;
-        }
+        if (direction === 'next') plIdx = (plIdx + 1) % playlist.length;
+        else if (direction === 'prev') plIdx = (plIdx - 1 + playlist.length) % playlist.length;
+        else if (plIdx < 0) plIdx = 0;
 
         applySong(playlist[plIdx]);
     }
@@ -298,28 +272,15 @@
             musicStatus('正在连接网易云…');
             if (!resolvePromise) resolvePromise = remoteData('track', song.id, 12000).then(function (data) {
                 if (epoch !== songEpoch) return;
-                if (!data || !data.url) {
-                    var noUrlErr = new Error('该曲目暂不提供可播直链（可能需 VIP 或无版权）。');
-                    noUrlErr.code = 'TRACK_UNAVAILABLE';
-                    noUrlErr.status = 422;
-                    throw noUrlErr;
-                }
                 var url = new URL(data.url);
                 if (url.protocol !== 'https:' || !/(^|\.)music\.(126\.net|163\.com)$/.test(url.hostname)) throw new Error('歌曲地址无效');
-                audio.src = url.href; resolvedUntil = Date.now() + 180000; song.lyrics = data.lyrics || '';
+                audio.src = url.href; resolvedUntil = Date.now() + 60000; song.lyrics = data.lyrics || '';
                 document.dispatchEvent(new CustomEvent('sitemusiclyrics'));
                 musicStatus(data.trial ? '这首歌当前提供试听片段，可前往网易云收听完整版。' : '');
             }).finally(function () { if (epoch === songEpoch) resolvePromise = null; });
             // Tag lookup failures (including its timeout, which surfaces as an AbortError) so they
             // are told apart from a play() that was merely interrupted.
-            ready = resolvePromise.catch(function (e) {
-                var err = new Error(e && e.message || '网易云暂不可用');
-                err.name = 'NeteaseError';
-                err.status = e && e.status;
-                err.code = e && e.code;
-                err.isTrackUnavailable = Boolean(e && (e.code === 'TRACK_UNAVAILABLE' || e.status === 422));
-                throw err;
-            });
+            ready = resolvePromise.catch(function (e) { var err = new Error(e && e.message || '网易云暂不可用'); err.name = 'NeteaseError'; throw err; });
         }
         return ready.then(function () {
             if (request !== playRequest || epoch !== songEpoch) return false;
@@ -328,7 +289,7 @@
             if (!played) return false;
             autoplayRetryPending = false;
             removeAutoplayRetry();
-            if (song.provider === 'netease') { neteaseFailures = 0; consecutiveUnavailable = 0; }
+            if (song.provider === 'netease') neteaseFailures = 0;
             return true;
         }).catch(function(error) {
             if (request !== playRequest) return false;
@@ -338,49 +299,20 @@
                 addAutoplayRetry();
                 return false;
             }
-            if (song.provider === 'netease' && error.name !== 'AbortError') return neteaseFailed(song, error);
+            if (song.provider === 'netease' && error.name !== 'AbortError') return neteaseFailed();
             return false;
         }).finally(function () {
             if (request === playRequest) { playPending = false; playBtn.removeAttribute('aria-busy'); }
         });
     }
 
-    // Tracks without a playable URL are skipped within the NetEase playlist; only real upstream
-    // failures (3 in a row) or an entirely unplayable playlist fall back to the local list.
+    // A NetEase song that won't play is skipped. Several failures in a row mean NetEase itself
+    // can't be reached (the proxy reports both cases the same way), so switch to the local songs.
     var neteaseFailures = 0;
-    function neteaseFailed(song, error) {
-        var isUnavailable = Boolean(error && (error.isTrackUnavailable || error.code === 'TRACK_UNAVAILABLE' || error.status === 422));
-        if (isUnavailable) {
-            if (song && song.id) unavailableTrackIds[song.id] = true;
-            consecutiveUnavailable++;
-            var hasCandidate = playlist.some(function (s, idx) {
-                return idx !== plIdx && (!s.id || !unavailableTrackIds[s.id]);
-            });
-            var maxSkip = Math.min(playlist.length, 15);
-            if (!hasCandidate || consecutiveUnavailable >= maxSkip) {
-                consecutiveUnavailable = 0;
-                neteaseFailures = 0;
-                if (!localPlaylist.length || albumId === 'local') {
-                    musicStatus('当前网易云歌单暂无可播直链，可切换其他歌单或稍后再试。');
-                    return false;
-                }
-                return selectAlbum('local').then(function (ok) {
-                    if (!ok) return false;
-                    musicStatus('当前网易云歌单暂无可播直链，已切回原有歌单（可在后台开启“携带账号 Cookie 取链”）。');
-                    return play(false);
-                });
-            }
-            musicStatus('该曲目暂无播放直链，已自动跳过。');
-            playRequest++; playPending = false;
-            loadSong('next');
-            savePlayerState(true);
-            return play(false);
-        }
-
+    function neteaseFailed() {
         neteaseFailures++;
-        if (neteaseFailures >= 3 || navigator.onLine === false) {
+        if (neteaseFailures >= 2 || navigator.onLine === false) {
             neteaseFailures = 0;
-            consecutiveUnavailable = 0;
             if (!localPlaylist.length || albumId === 'local') {
                 musicStatus('网易云暂时连不上，可稍后再试。');
                 return false;
@@ -510,16 +442,8 @@
     });
     audio.addEventListener('seeked', updateProgress);
     audio.addEventListener('error', function () {
-        if (!audio.getAttribute('src')) return;
         resolvedUntil = 0;
-        var cur = playlist[plIdx];
-        if (cur && cur.provider === 'netease') {
-            if (isPlaying || playPending) {
-                neteaseFailed(cur, { isTrackUnavailable: false });
-            } else {
-                musicStatus('歌曲连接中断，可再次播放或前往网易云收听。');
-            }
-        }
+        if (playlist[plIdx] && playlist[plIdx].provider === 'netease') musicStatus('歌曲连接中断，可再次播放或前往网易云收听。');
     });
     audio.addEventListener('timeupdate', function() { savePlayerState(false); });
     audio.addEventListener('volumechange', function() { savePlayerState(false); });

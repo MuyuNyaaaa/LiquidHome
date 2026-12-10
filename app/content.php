@@ -309,6 +309,8 @@ function lh_default_content(): array
     return [
         'site_name'         => 'XiGua_Ohh',
         'title_prefix'      => '欢迎来到',
+        'meta_title'        => '',
+        'share_title'       => '',
         'title'             => 'XiGua_Ohh 的主页',
         'intro'             => "你好，这里是 XiGua_Ohh 制作的 LiquidHome 开源个人主页默认模板。\n可以在后台自由修改昵称、简介、照片墙、音乐与互动配置。",
         'intro_blocks'      => [],

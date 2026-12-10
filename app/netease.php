@@ -8,13 +8,12 @@ declare(strict_types=1);
 function lh_nc_state(): array
 {
     return lh_read('netease', [
-        'endpoint'              => '',
-        'revision'              => '',
-        'enabled'               => false,
-        'use_cookie_for_tracks' => false,
-        'selected'              => [],
-        'catalog'               => [],
-        'tracks'                => [],
+        'endpoint' => '',
+        'revision' => '',
+        'enabled'  => false,
+        'selected' => [],
+        'catalog'  => [],
+        'tracks'   => [],
     ]);
 }
 
@@ -22,13 +21,12 @@ function lh_nc_update(callable $mutator): array
 {
     return lh_update('netease', static function (array $current) use ($mutator): array {
         $base = array_replace([
-            'endpoint'              => '',
-            'revision'              => '',
-            'enabled'               => false,
-            'use_cookie_for_tracks' => false,
-            'selected'              => [],
-            'catalog'               => [],
-            'tracks'                => [],
+            'endpoint' => '',
+            'revision' => '',
+            'enabled'  => false,
+            'selected' => [],
+            'catalog'  => [],
+            'tracks'   => [],
         ], $current);
         return $mutator($base);
     });
@@ -52,7 +50,7 @@ function lh_nc_endpoint($value): string
 
 function lh_nc_api(array $state, string $route, array $params = [], bool $account = true): array
 {
-    $allowedRoutes = ['login/status', 'login/qr/key', 'login/qr/create', 'login/qr/check', 'user/playlist', 'playlist/track/all', 'song/url/v1', 'lyric'];
+    $allowedRoutes = ['login/status', 'login/qr/key', 'login/qr/create', 'login/qr/check', 'user/playlist', 'playlist/track/all', 'song/url/v1', 'song/url', 'lyric'];
     if (!in_array($route, $allowedRoutes, true)) {
         throw new InvalidArgumentException('不支持的音乐接口路由。');
     }
@@ -192,14 +190,13 @@ function lh_nc_catalog(array $state): array
 function lh_nc_admin_view(array $state): array
 {
     return [
-        'endpoint'              => (string) ($state['endpoint'] ?? ''),
-        'connected'             => !empty($state['cookie']) && !empty($state['profile']),
-        'profile'               => $state['profile'] ?? null,
-        'enabled'               => !empty($state['enabled']),
-        'use_cookie_for_tracks' => !empty($state['use_cookie_for_tracks']),
-        'selected'              => $state['selected'] ?? [],
-        'catalog'               => $state['catalog'] ?? [],
-        'synced_at'             => (string) ($state['synced_at'] ?? ''),
+        'endpoint'  => (string) ($state['endpoint'] ?? ''),
+        'connected' => !empty($state['cookie']) && !empty($state['profile']),
+        'profile'   => $state['profile'] ?? null,
+        'enabled'   => !empty($state['enabled']),
+        'selected'  => $state['selected'] ?? [],
+        'catalog'   => $state['catalog'] ?? [],
+        'synced_at' => (string) ($state['synced_at'] ?? ''),
     ];
 }
 
@@ -338,11 +335,22 @@ function lh_nc_public_song(string $id): array
     }
 
     lh_rate_limit('netease_upstream', 60, 60);
-    $result = lh_nc_api($state, 'song/url/v1', ['id' => $id, 'level' => 'standard', 'unblock' => 'false'], !empty($state['use_cookie_for_tracks']));
-    $track = $result['data'][0] ?? [];
-    $url = lh_nc_media($track['url'] ?? '');
+    // 优先用 v1；不少云服务器 IP 会被网易云风控（-460 网络环境风险），自动退回 v0 接口
+    $url = '';
+    foreach ([['song/url/v1', false], ['song/url', false], ['song/url', true]] as $attempt) {
+        try {
+            $result = lh_nc_api($state, $attempt[0], ['id' => $id, 'level' => 'standard', 'unblock' => 'false'], $attempt[1]);
+            $track = $result['data'][0] ?? [];
+            $url = lh_nc_media($track['url'] ?? '');
+        } catch (Throwable $e) {
+            $url = '';
+        }
+        if ($url !== '') {
+            break;
+        }
+    }
     if ($url === '') {
-        throw new DomainException('该曲目暂不提供可播直链（可能需 VIP 或无版权）。');
+        throw new RuntimeException('上游音乐平台暂不提供此曲目的直链播放。');
     }
     $lyrics = '';
     try {
