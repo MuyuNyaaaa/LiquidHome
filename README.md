@@ -6,9 +6,9 @@
 
 用液态玻璃风格做一个属于自己的个人主页，展示简介、照片和动态，让朋友来留言。换头像、发动态、审核留言，都可以在网页后台完成。
 
-**[看首页效果](https://xiguaohh.github.io/LiquidHome/)** · [免登录体验后台](https://xiguaohh.github.io/LiquidHome/admin/dashboard.html) · **[部署我的主页](#cloudflare-deploy)**
+**[看首页效果](https://muyunyaaaa.github.io/)** · [免登录体验后台](https://muyunyaaaa.github.io/admin/dashboard.html) · **[部署我的主页](docs/php-deploy.md#docker-compose)**
 
-![LiquidHome 演示首页，展示液态玻璃导航、照片墙和留言入口](docs/images/liquidhome-preview.jpg)
+![LiquidHome 暮雨修改版演示首页（深色主题），展示液态玻璃导航、天气卡片与留言入口](docs/images/liquidhome-preview.png)
 
 可以在演示后台试着发一条动态。改动只保存在当前浏览器，可随时重置。
 
